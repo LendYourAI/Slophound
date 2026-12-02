@@ -1,0 +1,12 @@
+try { work(); } catch (err) {}
+try {
+    work();
+} catch (err) {
+}
+try:
+    work()
+except: pass
+try:
+    work()
+except Exception:
+    pass

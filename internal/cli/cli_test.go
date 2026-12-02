@@ -173,3 +173,82 @@ func TestCheckInvalidFormatReturns2(t *testing.T) {
 		t.Fatalf("code = %d, want 2", code)
 	}
 }
+
+func TestCheckEndToEndSlopAndAutoDetectedPacksGitHubFormat(t *testing.T) {
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, "go.mod", "module example.com/e2e\n\ngo 1.21\n")
+	writeFileCLI(t, dir, "requirements.txt", "pytest==8.0.0\n")
+	writeFileCLI(t, dir, "Cargo.toml", "[package]\nname = \"e2e\"\nversion = \"0.1.0\"\n")
+	writeFileCLI(t, dir, "tsconfig.json", "{}\n")
+	writeFileCLI(t, dir, "src/base.go", "package base\n// slophound-ignore: GO-TODO-CONTEXT tracked in follow-up\n")
+	runGitCLI(t, dir, "add", "-A")
+	runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+	// Add files with universal slop + pack findings (plus one disk-suppressed line).
+	writeFileCLI(t, dir, "src/base.go", "package base\n// slophound-ignore: GO-TODO-CONTEXT tracked in follow-up\nfunc f() { _ = context.TODO() }\n")
+	writeFileCLI(t, dir, "src/worker.go", "package worker\nfunc run() {\n\tpanic(\"bad\")\n}\n")
+	writeFileCLI(t, dir, "src/job.py", "import subprocess\nsubprocess.run('ls', shell=True)\n")
+	writeFileCLI(t, dir, "src/lib.rs", "pub fn val(x: Option<i32>) -> i32 { x.unwrap() }\n")
+	writeFileCLI(t, dir, "src/app.ts", "// @ts-ignore\nexport const x: any = 1;\n")
+	runGitCLI(t, dir, "add", "-A")
+
+	summaryFile := filepath.Join(t.TempDir(), "summary.md")
+	var out, errBuf bytes.Buffer
+	app := &App{Stdout: &out, Stderr: &errBuf, StepSummaryPath: summaryFile}
+	code := app.Run([]string{
+		"check",
+		"--repo-dir", dir,
+		"--staged",
+		"--allowed", "src/**",
+		"--format", "github",
+	})
+	if code != 1 {
+		t.Fatalf("code = %d, want 1 (stderr=%s, stdout=%s)", code, errBuf.String(), out.String())
+	}
+
+	got := out.String()
+	wantAnnotations := []string{
+		"::error file=src/app.ts,line=1,title=[SLOP-SILENCE]::",
+		"::error file=src/worker.go,line=3,title=[GO-PROD-PANIC]::",
+		"::error file=src/job.py,line=2,title=[PY-SHELL-INJECT]::",
+		"::error file=src/lib.rs,line=1,title=[RS-UNWRAP]::",
+		"::error file=src/app.ts,line=2,title=[TS-ANY]::",
+	}
+	for _, want := range wantAnnotations {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing annotation %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "GO-TODO-CONTEXT") {
+		t.Fatalf("expected disk-based preceding slophound-ignore to suppress GO-TODO-CONTEXT, got:\n%s", got)
+	}
+
+	// Verify --skip-slop and --skip-packs isolate engines cleanly.
+	out.Reset()
+	errBuf.Reset()
+	code = app.Run([]string{
+		"check",
+		"--repo-dir", dir,
+		"--staged",
+		"--allowed", "src/**",
+		"--skip-slop",
+		"--skip-packs",
+		"--format", "json",
+	})
+	if code != 0 {
+		t.Fatalf("expected code 0 with --skip-slop --skip-packs, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+
+	// Verify unknown --pack fails with exit code 2.
+	out.Reset()
+	errBuf.Reset()
+	code = app.Run([]string{
+		"check",
+		"--repo-dir", dir,
+		"--staged",
+		"--pack", "nonexistent-pack",
+	})
+	if code != 2 {
+		t.Fatalf("expected code 2 for unknown --pack, got %d", code)
+	}
+}

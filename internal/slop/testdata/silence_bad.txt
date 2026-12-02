@@ -1,0 +1,13 @@
+// @ts-ignore
+// @ts-nocheck
+// eslint-disable
+// eslint-disable-next-line no-console
+// biome-ignore lint/suspicious/noExplicitAny
+x = parse(raw)  # type: ignore
+y = 1  # noqa
+return nil //nolint
+return nil //nolint:errcheck
+#[allow(warnings)]
+// @phpstan-ignore
+// @phpstan-ignore-next-line
+/** @psalm-suppress MixedAssignment */

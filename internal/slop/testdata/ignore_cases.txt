@@ -1,0 +1,11 @@
+// slophound-ignore: SLOP-STUB
+throw new Error("Not implemented");
+/* slophound-ignore: SLOP-STUB */
+throw new Error("Not implemented");
+// slophound-ignore: SLOP-STUB intentional adapter stub for v2 protocol
+throw new Error("Not implemented");
+throw new Error("Not implemented"); // slophound-ignore: SLOP-STUB inline adapter
+// slophound-ignore: SLOP-SILENCE
+// @ts-ignore
+// slophound-ignore: SLOP-SILENCE legacy sdk
+// @ts-ignore

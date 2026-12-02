@@ -1,0 +1,10 @@
+it.skip("breaks in CI", () => {});
+test.skip("flaky test", () => {});
+describe.skip("auth suite", () => {});
+xit("old behavior", () => {});
+xdescribe("legacy", () => {});
+@pytest.mark.skip
+@unittest.skip("broken")
+t.Skip("flaky")
+#[ignore]
+$this->markTestSkipped('todo');
