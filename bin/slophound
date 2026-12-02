@@ -7,6 +7,7 @@ SLOPHOUND_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
 . "$SLOPHOUND_ROOT/lib/json.sh"
 . "$SLOPHOUND_ROOT/lib/config.sh"
+. "$SLOPHOUND_ROOT/lib/board.sh"
 
 usage() {
   cat <<'EOF'
@@ -16,10 +17,14 @@ Commands:
   init [--force] [--no-labels] [--pack <name>] [target-dir]
       Install canonical skills, personas, .claude/agents/ shims,
       .github/ templates, CODEOWNERS, and .slophound.json into target-dir.
-  sweep       Sweep expired task-board leases (planned)
-  claim       Claim a status:ready issue safely (planned)
-  ping        Renew an active task lease (planned)
-  pause       Pause active work under status:paused-quota (planned)
+  sweep [--now <ISO8601>] [--dry-run] [--repo <owner/repo>]
+      Sweep expired status:in-progress (3h) and status:paused-quota (6h) claims.
+  claim <N> [--type feat] [--slug <slug>] [--agent <name>] [--base main] [--no-sweep] [--resume] [--now <ISO8601>] [--repo <owner/repo>]
+      Sweep stale claims, verify status:ready + unassigned, and claim issue <N>.
+  ping <N> [note...] [--repo <owner/repo>]
+      Post a /ping heartbeat comment to extend the active lease on issue <N>.
+  pause <N> --completed <text> --next <text> --verification <text> [--pr <PR>] [--branch <branch>] [--now <ISO8601>] [--repo <owner/repo>]
+      Transition issue <N> to status:paused-quota (6h hold) with handoff notes.
   check       Run configured repository guardrails (planned)
   pr-meta     Validate PR metadata and verification block (planned)
   contract    Validate task contract JSON/issue fields (planned)
@@ -307,7 +312,23 @@ main() {
       cmd_init "$@"
       return $?
       ;;
-    sweep|claim|ping|pause|check|pr-meta|contract|verify|sync)
+    sweep)
+      cmd_sweep "$@"
+      return $?
+      ;;
+    claim)
+      cmd_claim "$@"
+      return $?
+      ;;
+    ping)
+      cmd_ping "$@"
+      return $?
+      ;;
+    pause)
+      cmd_pause "$@"
+      return $?
+      ;;
+    check|pr-meta|contract|verify|sync)
       printf 'slophound: subcommand %s is not implemented yet\n' "$cmd" >&2
       return 2
       ;;
