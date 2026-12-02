@@ -1,0 +1,20 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Runtime, temp, and verification artifacts
+.tmp/
+.backups/
+.slophound-ledger.json
+.phpunit.cache/
+.phpstan-cache/
+
+# Local agent and editor files
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp

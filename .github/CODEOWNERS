@@ -1,0 +1,14 @@
+# Protected tooling, workflow, and core rule files require human co-owner review.
+/.github/                  @Babyhamsta @3rdit
+/.agents/                  @Babyhamsta @3rdit
+/.claude/                  @Babyhamsta @3rdit
+/AGENTS.md                 @Babyhamsta @3rdit
+/CLAUDE.md                 @Babyhamsta @3rdit
+/bin/                      @Babyhamsta @3rdit
+/lib/                      @Babyhamsta @3rdit
+/schema/                   @Babyhamsta @3rdit
+/skills/                   @Babyhamsta @3rdit
+/personas/                 @Babyhamsta @3rdit
+/packs/                    @Babyhamsta @3rdit
+/templates/                @Babyhamsta @3rdit
+/docs/                     @Babyhamsta @3rdit
