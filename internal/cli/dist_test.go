@@ -156,6 +156,15 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 	if regexp.MustCompile(`\beval\b`).MatchString(actionYML) {
 		t.Errorf("action.yml must not use eval")
 	}
+	if strings.Contains(actionYML, "'$archive_path'") || strings.Contains(actionYML, "'$extract_dir'") {
+		t.Errorf("action.yml must pass ARCHIVE_PATH/EXTRACT_DIR via env rather than inline PowerShell string interpolation")
+	}
+	for _, requiredEnv := range []string{"ARCHIVE_PATH=", "EXTRACT_DIR=", "$env:ARCHIVE_PATH", "$env:EXTRACT_DIR"} {
+		if !strings.Contains(actionYML, requiredEnv) {
+			t.Errorf("action.yml missing env-bound Expand-Archive parameter %q", requiredEnv)
+		}
+	}
+	assertNoGNUSedExtensions(t, "action.yml", actionYML)
 
 	// Validate release.yml contract.
 	releaseYML := readRepoFileForDistTests(t, root, ".github/workflows/release.yml")
@@ -164,6 +173,7 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 		"'v*'",
 		"contents: write",
 		"RELEASE_TAG: ${{ github.ref_name }}",
+		"^[A-Za-z0-9._+-]+$",
 		"go test -race ./...",
 		"CGO_ENABLED=0",
 		"github.com/LendYourAI/slophound/internal/cli.Version",
@@ -187,6 +197,14 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 	}
 }
 
+func assertNoGNUSedExtensions(t *testing.T, rel, content string) {
+	t.Helper()
+	gnuSedRe := regexp.MustCompile(`sed\s+[^\n]*(\\\?|\\\+|\\\|)`)
+	if match := gnuSedRe.FindString(content); match != "" {
+		t.Errorf("%s uses GNU-only sed BRE extension (%q) which fails on macOS BSD sed", rel, match)
+	}
+}
+
 func TestInstallersSafetyInvariants(t *testing.T) {
 	root := repoRootForDistTests(t)
 
@@ -196,6 +214,10 @@ func TestInstallersSafetyInvariants(t *testing.T) {
 	}
 	if regexp.MustCompile(`\beval\b`).MatchString(installSH) {
 		t.Errorf("install.sh must not use eval")
+	}
+	assertNoGNUSedExtensions(t, "install.sh", installSH)
+	if !strings.Contains(installSH, `cd -- "$SLOPHOUND_INSTALL_DIR" && pwd`) {
+		t.Errorf("install.sh must resolve SLOPHOUND_INSTALL_DIR to an absolute path before setting GOBIN")
 	}
 	for _, required := range []string{
 		"SLOPHOUND_VERSION",
@@ -233,11 +255,38 @@ func TestInstallersSafetyInvariants(t *testing.T) {
 		if out, err := badCmd.CombinedOutput(); err == nil {
 			t.Errorf("install.sh --version ../evil unexpectedly succeeded: %s", string(out))
 		}
+
+		// Verify POSIX checksums.txt parsing handles two-space and '*' binary markers cleanly.
+		checksumScript := `
+set -eu
+parse_line() {
+  line=$1
+  sha="${line%%[[:space:]]*}"
+  rest="${line#"$sha"}"
+  file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//; s/^\*//')
+  printf '%s|%s\n' "$sha" "$file"
+}
+parse_line "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  slophound_0.2.0_linux_amd64.tar.gz"
+parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *slophound_0.2.0_darwin_arm64.tar.gz"
+`
+		out, err := exec.Command(shBin, "-c", checksumScript).CombinedOutput()
+		if err != nil {
+			t.Errorf("POSIX checksum parser check failed: %v\n%s", err, string(out))
+		} else {
+			want := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|slophound_0.2.0_linux_amd64.tar.gz\n" +
+				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|slophound_0.2.0_darwin_arm64.tar.gz\n"
+			if strings.ReplaceAll(string(out), "\r\n", "\n") != want {
+				t.Errorf("checksum parser output = %q, want %q", string(out), want)
+			}
+		}
 	}
 
 	installPS1 := readRepoFileForDistTests(t, root, "install.ps1")
 	if regexp.MustCompile(`(?i)\b(Invoke-Expression|iex)\b`).MatchString(installPS1) {
 		t.Errorf("install.ps1 must not use Invoke-Expression / iex")
+	}
+	if !strings.Contains(installPS1, "[System.IO.Path]::GetFullPath($destDir)") {
+		t.Errorf("install.ps1 must resolve destDir to an absolute path before setting GOBIN")
 	}
 	for _, required := range []string{
 		"$Version",

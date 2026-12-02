@@ -32,8 +32,14 @@ jobs:
           set -euo pipefail
 
           version="${RELEASE_TAG#v}"
-          if [ -z "$version" ]; then
-            printf 'release: invalid RELEASE_TAG %s\n' "$RELEASE_TAG" >&2
+          case "$version" in
+            ""|*/*|*..*)
+              printf 'release: invalid RELEASE_TAG %s\n' "$RELEASE_TAG" >&2
+              exit 2
+              ;;
+          esac
+          if ! printf '%s' "$version" | grep -Eq '^[A-Za-z0-9._+-]+$'; then
+            printf 'release: invalid characters in RELEASE_TAG %s\n' "$RELEASE_TAG" >&2
             exit 2
           fi
 

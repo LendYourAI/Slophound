@@ -52,9 +52,10 @@ function Invoke-GoInstallFallback([string]$ver, [string]$destDir) {
 
     $goRef = if ($ver -eq "latest") { "latest" } else { "v" + $ver.TrimStart('v') }
     New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+    $absDestDir = [System.IO.Path]::GetFullPath($destDir)
     $prevGobin = $env:GOBIN
     try {
-        $env:GOBIN = $destDir
+        $env:GOBIN = $absDestDir
         Write-Host "Falling back to: go install github.com/LendYourAI/slophound/cmd/slophound@$goRef"
         & $goCmd.Source install "github.com/LendYourAI/slophound/cmd/slophound@$goRef"
         if ($LASTEXITCODE -ne 0) {

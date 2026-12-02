@@ -95,6 +95,7 @@ fallback_go_install() {
   fi
 
   mkdir -p -- "$SLOPHOUND_INSTALL_DIR"
+  SLOPHOUND_INSTALL_DIR=$(CDPATH= cd -- "$SLOPHOUND_INSTALL_DIR" && pwd)
   printf 'Falling back to `go install github.com/LendYourAI/slophound/cmd/slophound@%s`...\n' "$go_ref"
   GOBIN="$SLOPHOUND_INSTALL_DIR" go install "github.com/LendYourAI/slophound/cmd/slophound@${go_ref}"
   printf 'Installed slophound to %s/slophound\n' "$SLOPHOUND_INSTALL_DIR"
@@ -186,7 +187,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   [ -n "$line" ] || continue
   sha="${line%%[[:space:]]*}"
   rest="${line#"$sha"}"
-  file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*\*\?//')
+  file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//; s/^\*//')
   case "$file" in
     */*|*..*|'') continue ;;
   esac

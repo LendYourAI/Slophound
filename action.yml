@@ -114,7 +114,7 @@ runs:
           [ -n "$line" ] || continue
           sha="${line%%[[:space:]]*}"
           rest="${line#"$sha"}"
-          file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*\*\?//')
+          file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//; s/^\*//')
           case "$file" in
             */*|*..*|'') continue ;;
           esac
@@ -164,7 +164,13 @@ runs:
           if command -v unzip >/dev/null 2>&1; then
             unzip -q -o -- "$archive_path" -d "$extract_dir"
           else
-            powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '$archive_path' -DestinationPath '$extract_dir' -Force"
+            win_archive="$archive_path"
+            win_extract="$extract_dir"
+            if command -v cygpath >/dev/null 2>&1; then
+              win_archive=$(cygpath -w -- "$archive_path")
+              win_extract=$(cygpath -w -- "$extract_dir")
+            fi
+            ARCHIVE_PATH="$win_archive" EXTRACT_DIR="$win_extract" powershell.exe -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:ARCHIVE_PATH -DestinationPath $env:EXTRACT_DIR -Force'
           fi
         fi
 
