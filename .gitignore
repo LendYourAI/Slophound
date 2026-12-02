@@ -10,6 +10,10 @@
 .phpunit.cache/
 .phpstan-cache/
 
+# Compiled binaries
+/bin/slophound.exe
+/bin/slophound-bin
+
 # Local agent and editor files
 .claude/settings.local.json
 .DS_Store
