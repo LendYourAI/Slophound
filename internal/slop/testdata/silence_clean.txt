@@ -1,0 +1,11 @@
+// @ts-ignore -- external SDK lacks generic variance
+// @ts-nocheck -- generated protobuf output
+// eslint-disable-next-line no-console -- CLI status output
+// biome-ignore lint/suspicious/noExplicitAny: third-party webhook payload
+x = parse(raw)  # type: ignore[arg-type] -- validated upstream
+y = 1  # noqa: E501
+return nil //nolint:errcheck // best effort close on error path
+#[allow(warnings)] // generated FFI bindings
+// @phpstan-ignore-next-line -- legacy adapter contract
+// @phpstan-ignore argument.type (validated upstream)
+/** @psalm-suppress MixedAssignment -- decoded JSON map */

@@ -1,0 +1,4 @@
+/* Regular block comment explaining protocol invariants */
+// TODO: refine retry backoff metrics in phase 2
+// Note: handle remaining items cleanly
+func ok() {}

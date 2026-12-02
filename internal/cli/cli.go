@@ -12,7 +12,10 @@ import (
 
 	"github.com/LendYourAI/slophound/internal/config"
 	"github.com/LendYourAI/slophound/internal/gitdiff"
+	"github.com/LendYourAI/slophound/internal/packs"
+	"github.com/LendYourAI/slophound/internal/packs/all"
 	"github.com/LendYourAI/slophound/internal/secrets"
+	"github.com/LendYourAI/slophound/internal/slop"
 )
 
 // Version is the Go CLI version reported by `slophound version`.
@@ -117,7 +120,7 @@ func (a *App) printUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound <command> [options]
 
 Commands:
-  check       Run diff, path/symlink/rename, no-node, and secret guardrails
+  check       Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
   version     Show slophound version
   help        Show this help message
 
@@ -147,6 +150,9 @@ Options:
   --range <base..head>       Explicit git diff range
   --skip-paths               Skip path, symlink, size, and no-node checks
   --skip-secrets             Skip secret and sensitive-file checks
+  --skip-slop                Skip universal anti-slop checks
+  --skip-packs               Skip language stack-pack checks
+  --pack <name>              Enable language stack pack (repeatable)
   --allowed <glob>           Override allowed_paths globs (repeatable)
   --protected <glob>         Override protected_paths globs (repeatable)
   --held <glob>              Override held_paths globs (repeatable)
@@ -166,10 +172,12 @@ func (a *App) runCheck(args []string) int {
 	rangeSpec := ""
 	skipPaths := false
 	skipSecrets := false
+	skipSlop := false
+	skipPacks := false
 	format := "text"
 
 	var allowedSet, protectedSet, heldSet bool
-	var cliAllowed, cliProtected, cliHeld []string
+	var cliAllowed, cliProtected, cliHeld, cliPacks []string
 	var maxFiles, maxChangedLines int
 	var hasMaxFiles, hasMaxChangedLines bool
 
@@ -221,6 +229,21 @@ func (a *App) runCheck(args []string) int {
 			skipPaths = true
 		case "--skip-secrets":
 			skipSecrets = true
+		case "--skip-slop":
+			skipSlop = true
+		case "--skip-packs":
+			skipPacks = true
+		case "--pack":
+			val, next, ok := requireVal(i, arg)
+			if !ok {
+				return 2
+			}
+			if strings.TrimSpace(val) == "" {
+				fmt.Fprintf(a.Stderr, "slophound check: --pack requires a non-empty value\n")
+				return 2
+			}
+			cliPacks = append(cliPacks, val)
+			i = next
 		case "--allowed":
 			val, next, ok := requireVal(i, arg)
 			if !ok {
@@ -365,8 +388,65 @@ func (a *App) runCheck(args []string) int {
 			})
 		}
 	}
+	if !skipSlop {
+		for _, sf := range slop.ScanWithOptions(diffRes, slop.Options{RepoDir: repoDir}) {
+			findings = append(findings, Finding{
+				RuleID:   sf.RuleID,
+				Severity: sf.Severity,
+				Path:     sf.Path,
+				Line:     sf.Line,
+				Message:  sf.Message,
+			})
+		}
+	}
 
 	stacks := config.DetectStacks(repoDir)
+	if !skipPacks {
+		reg := all.DefaultRegistry()
+		for _, name := range cliPacks {
+			if strings.EqualFold(strings.TrimSpace(name), "php-vanilla") {
+				continue
+			}
+			if _, ok := reg.Lookup(name); !ok {
+				fmt.Fprintf(a.Stderr, "slophound check: unknown pack %q\n", name)
+				return 2
+			}
+		}
+
+		var requested []string
+		if cfg.Packs != nil {
+			requested = append(requested, cfg.Packs...)
+		} else {
+			requested = append(requested, stacks...)
+		}
+		requested = append(requested, cliPacks...)
+
+		seenPacks := make(map[string]bool)
+		checkInput := packs.CheckInput{
+			RepoDir: repoDir,
+			Diff:    diffRes,
+		}
+		for _, name := range requested {
+			p, ok := reg.Lookup(name)
+			if !ok {
+				continue
+			}
+			canonical := p.Name()
+			if seenPacks[canonical] {
+				continue
+			}
+			seenPacks[canonical] = true
+			for _, pf := range p.Check(checkInput) {
+				findings = append(findings, Finding{
+					RuleID:   pf.RuleID,
+					Severity: pf.Severity,
+					Path:     pf.Path,
+					Line:     pf.Line,
+					Message:  pf.Message,
+				})
+			}
+		}
+	}
 	ok := len(findings) == 0
 	report := Report{
 		OK: ok,

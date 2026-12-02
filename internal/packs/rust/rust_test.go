@@ -1,0 +1,73 @@
+package rust
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/LendYourAI/slophound/internal/gitdiff"
+	"github.com/LendYourAI/slophound/internal/packs"
+)
+
+func TestDetect(t *testing.T) {
+	p := New()
+	if p.Detect(t.TempDir()) {
+		t.Fatalf("expected Detect=false on empty dir")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte("[package]\nname=\"demo\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Detect(dir) {
+		t.Fatalf("expected Detect=true with Cargo.toml")
+	}
+}
+
+func TestRustRulesPassFailAndIgnore(t *testing.T) {
+	p := New()
+
+	lines := []gitdiff.AddedLine{
+		// RS-UNWRAP fail in src/, exempt in #[cfg(test)], tests/, and suppressed with reason
+		{Path: "src/lib.rs", Line: 1, Text: "let v = opt.unwrap();"},
+		{Path: "src/lib.rs", Line: 2, Text: "let safe = opt.unwrap(); // slophound-ignore: RS-UNWRAP invariant checked above"},
+		{Path: "src/lib.rs", Line: 3, Text: "#[cfg(test)]"},
+		{Path: "src/lib.rs", Line: 4, Text: "mod tests {"},
+		{Path: "src/lib.rs", Line: 5, Text: "    fn it_works() { let x = Some(1).unwrap(); dbg!(x); }"},
+		{Path: "src/lib.rs", Line: 6, Text: "}"},
+		{Path: "tests/integration.rs", Line: 1, Text: "let y = Some(2).unwrap();"},
+		// RS-PLACEHOLDER fail in prod src/
+		{Path: "src/worker.rs", Line: 1, Text: "todo!();"},
+		{Path: "src/worker.rs", Line: 2, Text: "unimplemented!();"},
+		{Path: "src/worker.rs", Line: 3, Text: "dbg!(state);"},
+		// RS-UNSAFE-SAFETY fail without // SAFETY: and pass with // SAFETY:
+		{Path: "src/ffi.rs", Line: 1, Text: "unsafe { raw_ptr.read() }"},
+		{Path: "src/ffi.rs", Line: 2, Text: "// SAFETY: ptr is non-null and aligned for T"},
+		{Path: "src/ffi.rs", Line: 3, Text: "unsafe { raw_ptr.read() }"},
+		{Path: "src/ffi.rs", Line: 4, Text: "unsafe { raw_ptr.read() } // SAFETY: static immutable buffer"},
+	}
+
+	findings := p.Check(packs.CheckInput{
+		Diff: &gitdiff.DiffResult{AddedLines: lines},
+	})
+
+	want := []struct {
+		rule string
+		path string
+		line int
+	}{
+		{"RS-UNWRAP", "src/lib.rs", 1},
+		{"RS-PLACEHOLDER", "src/worker.rs", 1},
+		{"RS-PLACEHOLDER", "src/worker.rs", 2},
+		{"RS-PLACEHOLDER", "src/worker.rs", 3},
+		{"RS-UNSAFE-SAFETY", "src/ffi.rs", 1},
+	}
+
+	if len(findings) != len(want) {
+		t.Fatalf("got %d findings, want %d:\n%+v", len(findings), len(want), findings)
+	}
+	for i, w := range want {
+		if findings[i].RuleID != w.rule || findings[i].Path != w.path || findings[i].Line != w.line {
+			t.Fatalf("finding %d = %+v, want %+v", i, findings[i], w)
+		}
+	}
+}
