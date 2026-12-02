@@ -39,10 +39,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          go build -o ./slophound ./cmd/slophound
           body_file=$(mktemp)
-          trap 'rm -f -- "$body_file"' EXIT
+          trap 'rm -f -- "$body_file" ./slophound' EXIT
           printf '%s' "$PR_BODY" > "$body_file"
-          ./bin/slophound pr-meta \
+          ./slophound pr-meta \
             --title "$PR_TITLE" \
             --branch "$PR_BRANCH" \
             --body-file "$body_file" \

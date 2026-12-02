@@ -53,6 +53,11 @@ func ListIDE() ([]string, error) {
 	return listFilesUnder("internal/assets/ide")
 }
 
+// ListClaudeAgents returns sorted paths of all embedded Claude agent shims.
+func ListClaudeAgents() ([]string, error) {
+	return listFilesUnder(".claude/agents")
+}
+
 func listFilesUnder(root string) ([]string, error) {
 	var out []string
 	err := Walk(root, func(p string, d fs.DirEntry, walkErr error) error {

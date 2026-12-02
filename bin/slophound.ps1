@@ -1,36 +1,44 @@
 $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$cliPath = Join-Path $scriptDir "slophound"
+$rootDir = Split-Path -Parent $scriptDir
+$env:SLOPHOUND_ROOT = $rootDir
 
-$shCandidates = @(
-    "C:\Program Files\Git\bin\sh.exe",
-    "C:\Program Files (x86)\Git\bin\sh.exe"
-)
-
-$shExe = $null
-foreach ($candidate in $shCandidates) {
-    if (Test-Path -LiteralPath $candidate) {
-        $shExe = $candidate
-        break
-    }
+$exePath = Join-Path $scriptDir "slophound.exe"
+if (Test-Path -LiteralPath $exePath) {
+    & $exePath @args
+    exit $LASTEXITCODE
 }
 
-if (-not $shExe) {
-    $cmd = Get-Command sh.exe -ErrorAction SilentlyContinue
-    if (-not $cmd) {
-        $cmd = Get-Command sh -ErrorAction SilentlyContinue
-    }
-    if ($cmd) {
-        $shExe = $cmd.Source
-    }
+$binPath = Join-Path $scriptDir "slophound-bin"
+if (Test-Path -LiteralPath $binPath) {
+    & $binPath @args
+    exit $LASTEXITCODE
 }
 
-if (-not $shExe) {
-    Write-Error "slophound: POSIX sh.exe not found (install Git for Windows or add sh to PATH)."
+$goCmd = Get-Command go -ErrorAction SilentlyContinue
+if (-not $goCmd) {
+    Write-Error "slophound: compiled binary not found and go toolchain is not on PATH."
     exit 2
 }
 
-$env:MSYS_NO_PATHCONV = "1"
-& $shExe $cliPath @args
-exit $LASTEXITCODE
+$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("slophound-" + [System.Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $tmpDir | Out-Null
+$tmpBin = Join-Path $tmpDir "slophound.exe"
+
+try {
+    Push-Location $rootDir
+    try {
+        & $goCmd.Source build -o $tmpBin ./cmd/slophound
+        if ($LASTEXITCODE -ne 0) {
+            exit 2
+        }
+    } finally {
+        Pop-Location
+    }
+
+    & $tmpBin @args
+    exit $LASTEXITCODE
+} finally {
+    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+}

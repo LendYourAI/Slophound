@@ -4,18 +4,15 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
-fail_stage=""
-
 log_stage() {
   printf '==> %s\n' "$1"
 }
 
 fail_with() {
   printf 'FAIL: %s\n' "$1" >&2
-  fail_stage="$2"
   printf '\nRAN: ./tests/run.sh\n'
-  printf 'RESULT: FAILED at %s\n' "$fail_stage"
-  printf 'TESTS: cli 0/0\n'
+  printf 'RESULT: FAILED at %s\n' "$2"
+  printf 'TESTS: go failed\n'
   printf 'SEEDS: n/a\n'
   printf 'NOT RUN: subsequent stages skipped after failure\n'
   exit 1
@@ -25,12 +22,12 @@ fail_with() {
 log_stage "Checking LF line endings"
 cr_char=$(printf '\r')
 lf_failures=0
-for check_root in "$ROOT_DIR/bin" "$ROOT_DIR/lib" "$ROOT_DIR/tests" "$ROOT_DIR/skills" "$ROOT_DIR/personas" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/cmd" "$ROOT_DIR/internal"; do
+for check_root in "$ROOT_DIR/bin" "$ROOT_DIR/tests" "$ROOT_DIR/skills" "$ROOT_DIR/personas" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/cmd" "$ROOT_DIR/internal" "$ROOT_DIR/schema"; do
   [ -d "$check_root" ] || continue
   while IFS= read -r file; do
     [ -f "$file" ] || continue
     case "$file" in
-      *.ps1) continue ;;
+      *.ps1|*.png|*.jpg|*.webp|*.avif|*.woff2) continue ;;
     esac
     if LC_ALL=C grep -q "$cr_char" -- "$file"; then
       printf 'CRLF detected: %s\n' "$file" >&2
@@ -48,7 +45,7 @@ while IFS= read -r file; do
     lf_failures=$((lf_failures + 1))
   fi
 done <<EOF
-$(find "$ROOT_DIR" -path "$ROOT_DIR/.git" -prune -o -type f \( -name '*.sh' -o -name '*.go' \) -print)
+$(find "$ROOT_DIR" -path "$ROOT_DIR/.git" -prune -o -type f \( -name '*.sh' -o -name '*.go' -o -name '*.md' -o -name '*.yml' -o -name '*.yaml' \) -print)
 EOF
 
 if [ "$lf_failures" -ne 0 ]; then
@@ -58,7 +55,7 @@ fi
 # 2. POSIX sh -n syntax validation across all shell scripts.
 log_stage "Checking POSIX shell syntax (sh -n)"
 sh_failures=0
-for fixed_script in "$ROOT_DIR/bin/slophound" "$ROOT_DIR/bin/check" "$ROOT_DIR/tests/run.sh"; do
+for fixed_script in "$ROOT_DIR/bin/slophound" "$ROOT_DIR/bin/check" "$ROOT_DIR/tests/run.sh" "$ROOT_DIR/install.sh"; do
   if [ -f "$fixed_script" ]; then
     if ! sh -n -- "$fixed_script"; then
       printf 'Syntax error: %s\n' "$fixed_script" >&2
@@ -81,84 +78,100 @@ if [ "$sh_failures" -ne 0 ]; then
   fail_with "$sh_failures shell script(s) failed sh -n" "sh-syntax"
 fi
 
-# 3. no-node enforcement.
-log_stage "Checking no-node rule"
+# 3. no-node, zero .php, and zero hardcoded downstream namespace checks.
+log_stage "Checking no-node, zero .php, and zero proprietary namespaces"
 node_hits=$(find "$ROOT_DIR" -path "$ROOT_DIR/.git" -prune -o \( -name 'node_modules' -o -name 'package.json' -o -name 'package-lock.json' -o -name 'pnpm-lock.yaml' -o -name 'yarn.lock' \) -print)
 if [ -n "$node_hits" ]; then
   printf '%s\n' "$node_hits" >&2
   fail_with "Node/npm artifacts are forbidden" "no-node"
 fi
 
-# 4. Zero hardcoded downstream product namespaces in deliverable source/templates.
-log_stage "Checking zero hardcoded proprietary namespaces"
+php_hits=$(find "$ROOT_DIR" -path "$ROOT_DIR/.git" -prune -o -type f -name '*.php' -print)
+if [ -n "$php_hits" ]; then
+  printf '%s\n' "$php_hits" >&2
+  fail_with "Zero .php files allowed in Slophound repo" "no-php"
+fi
+
 ns_pattern='LendYourAi[\\]+Modules'
 ns_failures=0
-for ns_dir in "$ROOT_DIR/bin" "$ROOT_DIR/lib" "$ROOT_DIR/skills" "$ROOT_DIR/personas" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/schema" "$ROOT_DIR/cmd" "$ROOT_DIR/internal"; do
+for ns_dir in "$ROOT_DIR/bin" "$ROOT_DIR/skills" "$ROOT_DIR/personas" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/schema" "$ROOT_DIR/cmd" "$ROOT_DIR/internal"; do
   [ -d "$ns_dir" ] || continue
   if grep -rnEi "$ns_pattern" -- "$ns_dir" >&2; then
     ns_failures=$((ns_failures + 1))
   fi
 done
-
 if [ "$ns_failures" -ne 0 ]; then
   fail_with "Hardcoded downstream module namespace found" "no-proprietary-namespace"
 fi
 
-# 5. Go vet and Go unit/integration tests.
-log_stage "Running Go vet and Go tests"
+# 4. Go vet.
+log_stage "Running go vet ./..."
 if ! command -v go >/dev/null 2>&1; then
-  fail_with "go toolchain not found on PATH" "go-tests"
+  fail_with "go toolchain not found on PATH" "go-vet"
 fi
-if ! (cd -- "$ROOT_DIR" && go vet ./... && go test -count=1 ./...); then
-  fail_with "go vet or go test failed" "go-tests"
+if ! (cd -- "$ROOT_DIR" && go vet ./...); then
+  fail_with "go vet ./... failed" "go-vet"
 fi
 
-# 6. Run CLI test suites.
-log_stage "Running CLI tests"
-cli_passed=0
-cli_total=0
-cli_failed_suites=0
+# 5. Go test suite (-race when CGO + gcc available).
+log_stage "Running go test ./..."
+race_flag=""
+if [ "$(go env CGO_ENABLED 2>/dev/null || printf '0')" = "1" ] && command -v gcc >/dev/null 2>&1; then
+  race_flag="-race"
+fi
+if ! (cd -- "$ROOT_DIR" && go test $race_flag -count=1 ./...); then
+  fail_with "go test failed" "go-tests"
+fi
 
-tmp_out=$(mktemp)
-trap 'rm -f -- "$tmp_out"' EXIT
+# 6. Compiled Go binary smoke test (version, doctor, check).
+log_stage "Running compiled Go binary smoke tests"
+tmp_smoke=$(mktemp -d)
+trap 'rm -rf -- "$tmp_smoke"' EXIT
 
-if [ -d "$ROOT_DIR/tests/cli" ]; then
-  for test_script in "$ROOT_DIR/tests/cli"/test_*.sh; do
-    [ -f "$test_script" ] || continue
-    printf '  -> %s\n' "$(basename -- "$test_script")"
-    set +e
-    sh -- "$test_script" >"$tmp_out" 2>&1
-    rc=$?
-    set -e
-    cat -- "$tmp_out"
+ext=""
+case "$(uname -s 2>/dev/null || true)" in
+  *MINGW*|*MSYS*|*CYGWIN*) ext=".exe" ;;
+esac
+smoke_bin="$tmp_smoke/slophound$ext"
+build_out="$smoke_bin"
+smoke_repo="$tmp_smoke/smoke-repo"
+if command -v cygpath >/dev/null 2>&1; then
+  build_out=$(cygpath -m -- "$smoke_bin")
+  smoke_repo_host=$(cygpath -m -- "$smoke_repo")
+  root_dir_host=$(cygpath -m -- "$ROOT_DIR")
+else
+  smoke_repo_host="$smoke_repo"
+  root_dir_host="$ROOT_DIR"
+fi
 
-    suite_pass=$(grep -c '^\[PASS\]' -- "$tmp_out" || true)
-    suite_fail=$(grep -c '^\[FAIL\]' -- "$tmp_out" || true)
-    if [ "$rc" -ne 0 ] && [ "$suite_fail" -eq 0 ]; then
-      suite_fail=1
-    elif [ "$suite_pass" -eq 0 ] && [ "$suite_fail" -eq 0 ]; then
-      suite_pass=1
-    fi
+if ! (cd -- "$ROOT_DIR" && go build -o "$build_out" ./cmd/slophound); then
+  fail_with "go build ./cmd/slophound failed" "smoke-build"
+fi
 
-    cli_passed=$((cli_passed + suite_pass))
-    cli_total=$((cli_total + suite_pass + suite_fail))
-    if [ "$rc" -ne 0 ] || [ "$suite_fail" -ne 0 ]; then
-      cli_failed_suites=$((cli_failed_suites + 1))
-    fi
-  done
+if ! "$smoke_bin" --version | grep -q '^slophound '; then
+  fail_with "compiled binary --version failed" "smoke-version"
+fi
+
+if ! "$smoke_bin" doctor --repo-dir "$root_dir_host" >/dev/null; then
+  fail_with "compiled binary doctor failed" "smoke-doctor"
+fi
+
+mkdir -p -- "$smoke_repo/src"
+(
+  cd -- "$smoke_repo"
+  git init -q
+  git config user.name "Smoke"
+  git config user.email "smoke@slophound.local"
+  printf 'package main\n' >src/main.go
+  git add -- src/main.go
+)
+if ! "$smoke_bin" check --repo-dir "$smoke_repo_host" --staged --allowed "src/**" >/dev/null; then
+  fail_with "compiled binary check smoke test failed" "smoke-check"
 fi
 
 printf '\nRAN: ./tests/run.sh\n'
-if [ "$cli_failed_suites" -ne 0 ] || [ "$cli_total" -eq 0 ]; then
-  printf 'RESULT: FAILED at cli\n'
-  printf 'TESTS: go passed, cli %s/%s\n' "$cli_passed" "$cli_total"
-  printf 'SEEDS: n/a\n'
-  printf 'NOT RUN: none\n'
-  exit 1
-fi
-
 printf 'RESULT: all stages passed\n'
-printf 'TESTS: go passed, cli %s/%s\n' "$cli_passed" "$cli_total"
+printf 'TESTS: go passed, smoke passed\n'
 printf 'SEEDS: n/a\n'
 printf 'NOT RUN: none\n'
 exit 0

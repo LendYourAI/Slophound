@@ -1,0 +1,326 @@
+package syncer
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/LendYourAI/slophound/internal/assets"
+	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/config"
+)
+
+type mockLabelRunner struct {
+	realGit board.ExecRunner
+	ghCalls [][]string
+}
+
+func (m *mockLabelRunner) Run(dir string, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
+	if name == "git" {
+		return m.realGit.Run(dir, stdin, name, args...)
+	}
+	if name == "gh" {
+		m.ghCalls = append(m.ghCalls, append([]string(nil), args...))
+		return nil, nil, nil
+	}
+	return nil, nil, nil
+}
+
+func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
+	// Fresh Go + Python repo auto-detects packs and wires auto IDEs (AGENTS.md, CLAUDE.md, .claude/, .cursor/).
+	fresh := filepath.Join(t.TempDir(), "fresh-repo")
+	if err := os.MkdirAll(fresh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(fresh, "go.mod"), []byte("module example.com/test\n\ngo 1.21\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(fresh, "pyproject.toml"), []byte("[project]\nname='x'\n"), 0o644)
+
+	var out, errBuf bytes.Buffer
+	rc := RunInit([]string{"--no-labels", fresh}, Options{Stdout: &out, Stderr: &errBuf})
+	if rc != 0 {
+		t.Fatalf("init rc=%d err=%s", rc, errBuf.String())
+	}
+
+	expectedFiles := []string{
+		".slophound.json",
+		"AGENTS.md",
+		"CLAUDE.md",
+		".claude/agents/spec-architect.md",
+		".claude/agents/independent-pr-reviewer.md",
+		".claude/settings.slophound.json",
+		".cursor/rules/slophound.mdc",
+		"skills/task-board-claim/SKILL.md",
+		".agents/skills/task-board-claim/SKILL.md",
+		"personas/spec-architect.md",
+		".agents/personas/spec-architect.md",
+		".github/ISSUE_TEMPLATE/task-slice.yml",
+		".github/ISSUE_TEMPLATE/config.yml",
+		".github/pull_request_template.md",
+		".github/CODEOWNERS",
+	}
+	for _, rel := range expectedFiles {
+		if _, err := os.Stat(filepath.Join(fresh, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("missing initialized file %s: %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(fresh, ".github", "copilot-instructions.md")); !os.IsNotExist(err) {
+		t.Fatalf("copilot-instructions.md should not be created under --agents auto when absent")
+	}
+
+	cfg, err := config.Load(fresh)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if len(cfg.Packs) != 2 || cfg.Packs[0] != "go" || cfg.Packs[1] != "python" {
+		t.Fatalf("expected auto-detected packs [go python], got %v", cfg.Packs)
+	}
+
+	// Preserve existing AGENTS.md rules while appending managed block.
+	existingAgentsRepo := filepath.Join(t.TempDir(), "existing-agents")
+	_ = os.MkdirAll(existingAgentsRepo, 0o755)
+	_ = os.WriteFile(filepath.Join(existingAgentsRepo, "AGENTS.md"), []byte("# Existing Repo Rules\nNever touch prod.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(existingAgentsRepo, ".github", "CODEOWNERS"), []byte("* @alice\n"), 0o644) // ensure .github can exist
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunInit([]string{"--no-labels", "--agents", "all", existingAgentsRepo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init --agents all rc=%d err=%s", rc, errBuf.String())
+	}
+	agentsBytes, _ := os.ReadFile(filepath.Join(existingAgentsRepo, "AGENTS.md"))
+	agentsStr := string(agentsBytes)
+	if !strings.Contains(agentsStr, "Never touch prod.") || !strings.Contains(agentsStr, agentsMarkerBegin) || !strings.Contains(agentsStr, agentsMarkerEnd) {
+		t.Fatalf("AGENTS.md did not preserve existing rules + managed block:\n%s", agentsStr)
+	}
+	if _, err := os.Stat(filepath.Join(existingAgentsRepo, ".github", "copilot-instructions.md")); err != nil {
+		t.Fatalf("expected copilot-instructions.md under --agents all: %v", err)
+	}
+
+	// Idempotency without --force preserves custom CODEOWNERS, .slophound.json, and custom skills.
+	_ = os.WriteFile(filepath.Join(fresh, ".github", "CODEOWNERS"), []byte("* @alice\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(fresh, ".slophound.json"), []byte(`{"version":1,"max_files":99,"packs":["custom"]}`), 0o644)
+	_ = os.MkdirAll(filepath.Join(fresh, "skills", "backend-slice"), 0o755)
+	_ = os.WriteFile(filepath.Join(fresh, "skills", "backend-slice", "SKILL.md"), []byte("# custom backend skill\n"), 0o644)
+
+	if rc := RunInit([]string{"--no-labels", fresh}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("re-run init rc=%d err=%s", rc, errBuf.String())
+	}
+	coBytes, _ := os.ReadFile(filepath.Join(fresh, ".github", "CODEOWNERS"))
+	if string(coBytes) != "* @alice\n" {
+		t.Fatalf("CODEOWNERS overwritten without --force: %s", string(coBytes))
+	}
+	cfg2, _ := config.Load(fresh)
+	if cfg2.MaxFiles != 99 {
+		t.Fatalf(".slophound.json overwritten without --force: %+v", cfg2)
+	}
+
+	// --force updates managed files and .slophound.json while keeping custom skills.
+	if rc := RunInit([]string{"--force", "--no-labels", "--pack", "php-vanilla", fresh}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init --force rc=%d err=%s", rc, errBuf.String())
+	}
+	cfg3, _ := config.Load(fresh)
+	if cfg3.MaxFiles != 40 || len(cfg3.Packs) != 1 || cfg3.Packs[0] != "php-vanilla" {
+		t.Fatalf("unexpected config after --force: %+v", cfg3)
+	}
+	customSkill, _ := os.ReadFile(filepath.Join(fresh, "skills", "backend-slice", "SKILL.md"))
+	if string(customSkill) != "# custom backend skill\n" {
+		t.Fatalf("custom skill overwritten on --force")
+	}
+
+	// Spaces in target path & GitHub label seeding.
+	spaceDir := filepath.Join(t.TempDir(), "my repo with spaces")
+	_ = os.MkdirAll(spaceDir, 0o755)
+	cmd := exec.Command("git", "-C", spaceDir, "init", "-q")
+	if gOut, gErr := cmd.CombinedOutput(); gErr != nil {
+		t.Fatalf("git init: %v\n%s", gErr, string(gOut))
+	}
+	_ = exec.Command("git", "-C", spaceDir, "remote", "add", "origin", "https://github.com/example/demo.git").Run()
+
+	mr := &mockLabelRunner{}
+	if rc := RunInit([]string{"--", spaceDir}, Options{Runner: mr, Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init with gh labels rc=%d err=%s", rc, errBuf.String())
+	}
+	if len(mr.ghCalls) < 6 {
+		t.Fatalf("expected >=6 gh label create calls, got %d", len(mr.ghCalls))
+	}
+}
+
+func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
+	selfRoot := t.TempDir()
+	validEmpty := filepath.Join(t.TempDir(), "empty")
+	_ = os.MkdirAll(validEmpty, 0o755)
+
+	var out, errBuf bytes.Buffer
+	// Invalid args, missing dir, traversal, self-sync, unknown pack -> exit 2.
+	badArgs := [][]string{
+		{},
+		{filepath.Join(t.TempDir(), "missing")},
+		{validEmpty + "/../empty"},
+		{validEmpty + `/..\empty`},
+		{validEmpty + `\../empty`},
+		{selfRoot},
+		{"--pack", "nope", validEmpty},
+		{"--bogus-flag", validEmpty},
+	}
+	for _, args := range badArgs {
+		out.Reset()
+		errBuf.Reset()
+		if rc := RunSync(args, Options{Stdout: &out, Stderr: &errBuf, SelfRoot: selfRoot}); rc != 2 {
+			t.Fatalf("args=%v rc=%d, want 2 (err=%s)", args, rc, errBuf.String())
+		}
+	}
+
+	// --dry-run makes zero writes.
+	dryDir := filepath.Join(t.TempDir(), "dry")
+	_ = os.MkdirAll(filepath.Join(dryDir, ".agents", "skills", "task-board-claim"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dryDir, ".github"), 0o755)
+	_ = os.WriteFile(filepath.Join(dryDir, ".agents", "skills", "task-board-claim", "SKILL.md"), []byte("# stale\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dryDir, ".github", "CODEOWNERS"), []byte("* @alice\n"), 0o644)
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunSync([]string{"--dry-run", dryDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("dry-run rc=%d err=%s", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "UPDATE") || !strings.Contains(out.String(), "ADD") || !strings.Contains(out.String(), "PRESERVE") {
+		t.Fatalf("dry-run missing ADD/UPDATE/PRESERVE:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dryDir, ".agents", ".slophound-manifest.json")); !os.IsNotExist(err) {
+		t.Fatalf("dry-run wrote manifest!")
+	}
+	staleBytes, _ := os.ReadFile(filepath.Join(dryDir, ".agents", "skills", "task-board-claim", "SKILL.md"))
+	if string(staleBytes) != "# stale\n" {
+		t.Fatalf("dry-run mutated SKILL.md")
+	}
+
+	// Real sync updates core assets, preserves custom files/skills/guardrails.config.php, writes manifest, and is idempotent.
+	downDir := filepath.Join(t.TempDir(), "downstream")
+	_ = os.MkdirAll(filepath.Join(downDir, ".agents", "skills", "backend-slice"), 0o755)
+	_ = os.MkdirAll(filepath.Join(downDir, ".agents", "skills", "frontend-ui"), 0o755)
+	_ = os.MkdirAll(filepath.Join(downDir, ".agents", "skills", "task-board-claim"), 0o755)
+	_ = os.MkdirAll(filepath.Join(downDir, ".github"), 0o755)
+	_ = os.MkdirAll(filepath.Join(downDir, ".claude", "agents"), 0o755)
+	_ = os.WriteFile(filepath.Join(downDir, ".agents", "skills", "backend-slice", "SKILL.md"), []byte("# custom backend\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(downDir, ".agents", "skills", "frontend-ui", "SKILL.md"), []byte("# custom frontend\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(downDir, ".github", "CODEOWNERS"), []byte("* @downstream\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(downDir, "guardrails.config.php"), []byte("<?php return ['custom' => true];\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(downDir, ".claude", "agents", "my-custom.md"), []byte("# custom\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(downDir, ".agents", "skills", "task-board-claim", "SKILL.md"), []byte("# outdated\n"), 0o644)
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunSync([]string{"--pack", "php-vanilla", downDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("sync rc=%d err=%s", rc, errBuf.String())
+	}
+
+	canonClaim, _ := assets.ReadFile("skills/task-board-claim/SKILL.md")
+	gotClaim, _ := os.ReadFile(filepath.Join(downDir, ".agents", "skills", "task-board-claim", "SKILL.md"))
+	if !bytes.Equal(canonClaim, gotClaim) {
+		t.Fatalf("task-board-claim SKILL.md was not updated")
+	}
+
+	packBackend, _ := assets.ReadFile("packs/php-vanilla/skills/backend-slice/SKILL.md")
+	gotPackBackend, _ := os.ReadFile(filepath.Join(downDir, "packs", "php-vanilla", "skills", "backend-slice", "SKILL.md"))
+	if !bytes.Equal(packBackend, gotPackBackend) {
+		t.Fatalf("packs/php-vanilla/skills/backend-slice/SKILL.md mismatch")
+	}
+
+	// Custom files preserved.
+	if b, _ := os.ReadFile(filepath.Join(downDir, ".agents", "skills", "backend-slice", "SKILL.md")); string(b) != "# custom backend\n" {
+		t.Fatalf("custom backend-slice skill overwritten")
+	}
+	if b, _ := os.ReadFile(filepath.Join(downDir, ".github", "CODEOWNERS")); string(b) != "* @downstream\n" {
+		t.Fatalf("CODEOWNERS overwritten")
+	}
+	if b, _ := os.ReadFile(filepath.Join(downDir, "guardrails.config.php")); string(b) != "<?php return ['custom' => true];\n" {
+		t.Fatalf("guardrails.config.php overwritten")
+	}
+	if b, _ := os.ReadFile(filepath.Join(downDir, ".claude", "agents", "my-custom.md")); string(b) != "# custom\n" {
+		t.Fatalf("custom claude agent overwritten")
+	}
+
+	manBytes, err := os.ReadFile(filepath.Join(downDir, ".agents", ".slophound-manifest.json"))
+	if err != nil {
+		t.Fatalf("missing manifest: %v", err)
+	}
+	var man syncManifest
+	if err := json.Unmarshal(manBytes, &man); err != nil {
+		t.Fatalf("invalid manifest JSON: %v", err)
+	}
+	if len(man.SyncedFiles) == 0 || len(man.PreservedFiles) == 0 {
+		t.Fatalf("unexpected manifest contents: %+v", man)
+	}
+
+	// Idempotent repeat sync reports zero ADD/UPDATE.
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunSync([]string{"--pack", "php-vanilla", downDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("repeat sync rc=%d err=%s", rc, errBuf.String())
+	}
+	for _, ln := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(ln, "ADD ") || strings.HasPrefix(ln, "UPDATE ") {
+			t.Fatalf("repeat sync should be idempotent, got line: %s", ln)
+		}
+	}
+
+	// --force updates CODEOWNERS and .agents/skills/backend-slice while still preserving guardrails.config.php.
+	out.Reset()
+	if rc := RunSync([]string{"--force", "--pack", "php-vanilla", downDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("force sync rc=%d err=%s", rc, errBuf.String())
+	}
+	gotForcedBackend, _ := os.ReadFile(filepath.Join(downDir, ".agents", "skills", "backend-slice", "SKILL.md"))
+	if !bytes.Equal(packBackend, gotForcedBackend) {
+		t.Fatalf("--force did not update .agents/skills/backend-slice/SKILL.md")
+	}
+	if b, _ := os.ReadFile(filepath.Join(downDir, "guardrails.config.php")); string(b) != "<?php return ['custom' => true];\n" {
+		t.Fatalf("--force must NEVER overwrite guardrails.config.php")
+	}
+
+	// Symlink ancestor escape rejection and symlinked manifest rejection.
+	outside := t.TempDir()
+	symRepo := filepath.Join(t.TempDir(), "sym-repo")
+	_ = os.MkdirAll(filepath.Join(symRepo, ".agents"), 0o755)
+	if err := os.Symlink(outside, filepath.Join(symRepo, ".agents", "skills")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunSync([]string{symRepo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 2 {
+		t.Fatalf("expected exit 2 on symlink ancestor, got %d (err=%s)", rc, errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(outside, "task-board-claim")); !os.IsNotExist(err) {
+		t.Fatalf("symlink escape wrote outside target root")
+	}
+
+	symManRepo := filepath.Join(t.TempDir(), "sym-manifest")
+	_ = os.MkdirAll(filepath.Join(symManRepo, ".agents"), 0o755)
+	_ = os.Symlink(filepath.Join(outside, "escaped.json"), filepath.Join(symManRepo, ".agents", ".slophound-manifest.json"))
+	if rc := RunSync([]string{symManRepo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 2 {
+		t.Fatalf("expected exit 2 on symlink manifest, got %d", rc)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "escaped.json")); !os.IsNotExist(err) {
+		t.Fatalf("symlink manifest wrote outside target root")
+	}
+
+	// tools/slophound/packs/php-vanilla auto-detection with spaces in path.
+	spaceSync := filepath.Join(t.TempDir(), "downstream repo with spaces")
+	_ = os.MkdirAll(filepath.Join(spaceSync, "tools", "slophound", "packs", "php-vanilla"), 0o755)
+	_ = os.MkdirAll(filepath.Join(spaceSync, "skills"), 0o755)
+	_ = os.MkdirAll(filepath.Join(spaceSync, "personas"), 0o755)
+	if rc := RunSync([]string{"--", spaceSync}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("space sync rc=%d err=%s", rc, errBuf.String())
+	}
+	for _, rel := range []string{
+		"tools/slophound/packs/php-vanilla/skills/backend-slice/SKILL.md",
+		"skills/task-board-claim/SKILL.md",
+		"personas/spec-architect.md",
+		".github/CODEOWNERS",
+	} {
+		if _, err := os.Stat(filepath.Join(spaceSync, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("missing synced file %s: %v", rel, err)
+		}
+	}
+}
