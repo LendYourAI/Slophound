@@ -1,0 +1,12 @@
+---
+description: Enforce Slophound path fences and diff guardrails before commits and pull requests.
+globs: "**/*"
+alwaysApply: true
+---
+
+# Slophound Repository Guardrails
+
+- Read `.slophound.json` before modifying files to verify `allowed_paths`, `protected_paths`, and `held_paths`.
+- Never modify files under `protected_paths` or `held_paths` unless the active task contract explicitly authorizes them.
+- Never introduce `package.json`, lockfiles, `node_modules/`, git symlinks (`120000`), submodules (`160000`), or credentials in source or config files.
+- Run `slophound check` (or `slophound check --staged` before committing) and verify zero findings before opening or updating a pull request.
