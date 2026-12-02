@@ -11,6 +11,7 @@ SLOPHOUND_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 . "$SLOPHOUND_ROOT/lib/paths.sh"
 . "$SLOPHOUND_ROOT/lib/secrets.sh"
 . "$SLOPHOUND_ROOT/lib/pr_meta.sh"
+. "$SLOPHOUND_ROOT/lib/contract.sh"
 
 usage() {
   cat <<'EOF'
@@ -32,8 +33,10 @@ Commands:
       Run universal diff, path/symlink/rename, secret, and stack-pack guardrails.
   pr-meta --title <title> --branch <branch> [--body-file <file>] [--base <ref>] [--head <ref>] [--repo-dir <dir>]
       Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS.
-  contract    Validate task contract JSON/issue fields (planned)
-  verify      Record and inspect block verification ledger (planned)
+  contract <parse|validate> <file-or-dash> [options]
+      Parse and validate JSON or GitHub Issue Form task contracts, path overlaps, and DAG cycles.
+  verify <init|record|check> [options]
+      Initialize, record, and verify block specification invariants in a verification ledger.
   sync        Sync canonical skills and templates downstream (planned)
 
 Options:
@@ -594,7 +597,15 @@ main() {
       cmd_pr_meta "$@"
       return $?
       ;;
-    contract|verify|sync)
+    contract)
+      cmd_contract "$@"
+      return $?
+      ;;
+    verify)
+      cmd_verify "$@"
+      return $?
+      ;;
+    sync)
       printf 'slophound: subcommand %s is not implemented yet\n' "$cmd" >&2
       return 2
       ;;
