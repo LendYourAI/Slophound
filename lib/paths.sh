@@ -581,9 +581,8 @@ for old_mode, new_mode, status, old_p, new_p in entries:
         if held is not None:
             violations.append(f"held_paths ({held}): {role} {p} is held")
             continue
-        if allowed_globs:
-            if matches_any(p, allowed_globs) is None:
-                violations.append(f"allowed_paths: {role} {p} is outside allowed_paths")
+        if matches_any(p, allowed_globs) is None:
+            violations.append(f"allowed_paths: {role} {p} is outside allowed_paths")
 
 # Enforce max_files and max_changed_lines.
 if len(entries) > max_files:

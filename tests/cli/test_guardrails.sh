@@ -654,6 +654,62 @@ else
   fail "cli_overrides_skip_flags_dash_secret_and_pr_meta_stdin" "dash_sec=$dash_sec_rc skip_sec=$skip_sec_rc override=$cli_override_rc stdin=$stdin_pr_rc"
 fi
 
+# 11. Regression tests for review findings:
+#     (a) Embedded CR (\r) inside an added diff line cannot split off the secret.
+#     (b) ++-prefixed added line inside a hunk (+++... in unified diff) is scanned.
+#     (c) sk-ant-api03-... and sk-proj-... with hyphens/underscores are detected.
+#     (d) Explicit empty allowed_paths: [] denies non-empty diffs.
+(
+  cd -- "$SECRET_REPO"
+  git checkout -q -f main
+  printf '// safe\r%s\n' "$tok_ghp" >"src/config.txt"
+  git add -- "src/config.txt"
+)
+set +e
+cr_out=$(sh -- "$SLOPHOUND_BIN" check --repo-dir "$SECRET_REPO" --staged 2>&1)
+cr_rc=$?
+set -e
+if [ "$cr_rc" -eq 1 ] \
+  && printf '%s' "$cr_out" | grep -q 'potential secret detected' \
+  && ! printf '%s' "$cr_out" | grep -Fq -- "$tok_ghp"; then
+  pass "secrets_detects_token_after_embedded_cr"
+else
+  fail "secrets_detects_token_after_embedded_cr" "rc=$cr_rc out=$cr_out"
+fi
+
+check_secret_case "secrets_detects_plus_plus_prefixed_hunk_line" "++$tok_ghp" "$tok_ghp"
+
+tok_sk_ant="sk-ant-""api03-AbCd_EfGh-IjKlMnOpQrStUv"
+check_secret_case "secrets_detects_hyphenated_sk_ant_key" "ANTHROPIC=$tok_sk_ant" "$tok_sk_ant"
+
+EMPTY_ALLOW_REPO="$TMP_ROOT_HOST/repo-empty-allow"
+init_test_repo "$EMPTY_ALLOW_REPO"
+mkdir -p -- "$EMPTY_ALLOW_REPO/src"
+cat >"$EMPTY_ALLOW_REPO/.slophound.json" <<'EOF'
+{
+  "version": 1,
+  "allowed_paths": [],
+  "protected_paths": [],
+  "held_paths": []
+}
+EOF
+printf 'base\n' >"$EMPTY_ALLOW_REPO/src/base.txt"
+commit_all "$EMPTY_ALLOW_REPO" "chore: base"
+(
+  cd -- "$EMPTY_ALLOW_REPO"
+  printf 'edit\n' >"src/new.txt"
+  git add -- "src/new.txt"
+)
+set +e
+empty_allow_out=$(sh -- "$SLOPHOUND_BIN" check --repo-dir "$EMPTY_ALLOW_REPO" --staged 2>&1)
+empty_allow_rc=$?
+set -e
+if [ "$empty_allow_rc" -eq 1 ] && printf '%s' "$empty_allow_out" | grep -q 'outside allowed_paths'; then
+  pass "paths_empty_allowed_paths_denies_non_empty_diff"
+else
+  fail "paths_empty_allowed_paths_denies_non_empty_diff" "rc=$empty_allow_rc out=$empty_allow_out"
+fi
+
 if [ "$FAIL_COUNT" -ne 0 ]; then
   exit 1
 fi

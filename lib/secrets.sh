@@ -71,7 +71,7 @@ SECRET_PATTERNS = [
     ("pem-private-key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")),
     ("lya-service-token", re.compile(r"\blya_(?:at|rt|dc)_[A-Za-z0-9_-]{16,}")),
     ("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
-    ("provider-api-key", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9]{20,}")),
+    ("provider-api-key", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}")),
 ]
 
 ASSIGN_RE = re.compile(
@@ -127,7 +127,7 @@ HISTORY_COMMENT_RE = re.compile(
 
 BARE_TODO_RE = re.compile(r"\b(?:TODO|FIXME)\b(?!\s*\(#\d+\):)")
 
-HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 def is_placeholder_secret(val):
     if "<" in val or ">" in val or "***" in val or "..." in val:
@@ -211,20 +211,23 @@ for old_p, new_p in files:
         continue
     patch_text = patch_bytes.decode("utf-8", errors="replace")
     cur_line = 0
+    old_rem = 0
+    new_rem = 0
     in_hunk = False
     code_file = is_code_file(new_p)
 
-    for raw_line in patch_text.splitlines():
-        m_hunk = HUNK_RE.match(raw_line)
-        if m_hunk:
-            cur_line = int(m_hunk.group(1))
-            in_hunk = True
-            continue
+    for raw_line in patch_text.split("\n"):
         if not in_hunk:
+            m_hunk = HUNK_RE.match(raw_line)
+            if m_hunk:
+                old_rem = int(m_hunk.group(2)) if m_hunk.group(2) is not None else 1
+                new_rem = int(m_hunk.group(4)) if m_hunk.group(4) is not None else 1
+                cur_line = int(m_hunk.group(3))
+                in_hunk = (old_rem > 0 or new_rem > 0)
             continue
-        if raw_line.startswith("+++") or raw_line.startswith("---"):
-            continue
+
         if raw_line.startswith("+"):
+            new_rem -= 1
             line_text = raw_line[1:].rstrip("\r")
             matched_secret = False
             for pat_id, rx in SECRET_PATTERNS:
@@ -251,6 +254,18 @@ for old_p, new_p in files:
                         )
 
             cur_line += 1
+            if old_rem <= 0 and new_rem <= 0:
+                in_hunk = False
+        elif raw_line.startswith("-"):
+            old_rem -= 1
+            if old_rem <= 0 and new_rem <= 0:
+                in_hunk = False
+        elif raw_line.startswith(" "):
+            old_rem -= 1
+            new_rem -= 1
+            cur_line += 1
+            if old_rem <= 0 and new_rem <= 0:
+                in_hunk = False
         elif raw_line.startswith("\\"):
             continue
 
