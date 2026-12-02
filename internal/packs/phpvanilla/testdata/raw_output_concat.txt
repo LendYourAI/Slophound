@@ -1,0 +1,2 @@
+<?php declare(strict_types=1); ?>
+<p><?= e($safe) . $_GET['xss'] ?></p>

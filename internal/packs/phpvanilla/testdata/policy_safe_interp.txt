@@ -1,0 +1,9 @@
+<?php
+declare(strict_types=1);
+final class SafeInterpUseCase {
+    public function __construct(private TokenPolicy $policy) {}
+    private function label(string $y): string { return "${y}"; }
+    public function handle(Actor $actor, string $name): void {
+        $this->policy->authorizeCreate($actor, $name);
+    }
+}

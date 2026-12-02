@@ -404,9 +404,6 @@ func (a *App) runCheck(args []string) int {
 	if !skipPacks {
 		reg := all.DefaultRegistry()
 		for _, name := range cliPacks {
-			if strings.EqualFold(strings.TrimSpace(name), "php-vanilla") {
-				continue
-			}
 			if _, ok := reg.Lookup(name); !ok {
 				fmt.Fprintf(a.Stderr, "slophound check: unknown pack %q\n", name)
 				return 2
@@ -418,6 +415,19 @@ func (a *App) runCheck(args []string) int {
 			requested = append(requested, cfg.Packs...)
 		} else {
 			requested = append(requested, stacks...)
+			if cfg.PHPVanilla != nil && cfg.PHPVanilla.Enabled != nil {
+				if *cfg.PHPVanilla.Enabled {
+					requested = append(requested, "php-vanilla")
+				} else {
+					filtered := requested[:0]
+					for _, s := range requested {
+						if !strings.EqualFold(s, "php-vanilla") {
+							filtered = append(filtered, s)
+						}
+					}
+					requested = filtered
+				}
+			}
 		}
 		requested = append(requested, cliPacks...)
 
@@ -436,7 +446,18 @@ func (a *App) runCheck(args []string) int {
 				continue
 			}
 			seenPacks[canonical] = true
-			for _, pf := range p.Check(checkInput) {
+			var packFindings []packs.Finding
+			if ep, hasErr := p.(packs.ErrorPack); hasErr {
+				var packErr error
+				packFindings, packErr = ep.CheckWithError(checkInput)
+				if packErr != nil {
+					fmt.Fprintf(a.Stderr, "slophound check: %v\n", packErr)
+					return 2
+				}
+			} else {
+				packFindings = p.Check(checkInput)
+			}
+			for _, pf := range packFindings {
 				findings = append(findings, Finding{
 					RuleID:   pf.RuleID,
 					Severity: pf.Severity,

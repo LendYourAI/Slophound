@@ -252,3 +252,49 @@ func TestCheckEndToEndSlopAndAutoDetectedPacksGitHubFormat(t *testing.T) {
 		t.Fatalf("expected code 2 for unknown --pack, got %d", code)
 	}
 }
+
+func TestCheckPHPVanillaConfigExceptionsAndExit2(t *testing.T) {
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, "composer.json", "{}\n")
+	writeFileCLI(t, dir, "guardrails.config.php", "<?php\ndeclare(strict_types=1);\nreturn ['dependsOn' => ['Billing' => ['Auth']]];\n")
+	writeFileCLI(t, dir, ".slophound.json", `{
+  "version": 1,
+  "allowed_paths": ["src/**", "guardrails.exceptions"],
+  "protected_paths": [],
+  "held_paths": []
+}
+`)
+	writeFileCLI(t, dir, "src/Base.php", "<?php\ndeclare(strict_types=1);\nfinal class Base {}\n")
+	runGitCLI(t, dir, "add", "-A")
+	runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+	// Add non-final class -> fails with exit 1 [final-class].
+	writeFileCLI(t, dir, "src/Legacy.php", "<?php\ndeclare(strict_types=1);\nclass Legacy {}\n")
+	runGitCLI(t, dir, "add", "--", "src/Legacy.php")
+
+	var out, errBuf bytes.Buffer
+	app := &App{Stdout: &out, Stderr: &errBuf}
+	code := app.Run([]string{"check", "--repo-dir", dir, "--staged"})
+	if code != 1 || !strings.Contains(out.String(), "[final-class]") {
+		t.Fatalf("expected exit 1 with [final-class], got code=%d out=%s err=%s", code, out.String(), errBuf.String())
+	}
+
+	// Suppress via guardrails.exceptions -> passes with exit 0.
+	writeFileCLI(t, dir, "guardrails.exceptions", "./src/Legacy.php:1-5 final-class #15: temporary adapter\n")
+	runGitCLI(t, dir, "add", "--", "guardrails.exceptions")
+	out.Reset()
+	errBuf.Reset()
+	code = app.Run([]string{"check", "--repo-dir", dir, "--staged"})
+	if code != 0 {
+		t.Fatalf("expected exit 0 after guardrails.exceptions suppression, got code=%d out=%s err=%s", code, out.String(), errBuf.String())
+	}
+
+	// Malformed guardrails.exceptions -> fails with exit 2.
+	writeFileCLI(t, dir, "guardrails.exceptions", "src/Legacy.php malformed line without range\n")
+	out.Reset()
+	errBuf.Reset()
+	code = app.Run([]string{"check", "--repo-dir", dir, "--staged"})
+	if code != 2 || !strings.Contains(errBuf.String(), "guardrails.exceptions") {
+		t.Fatalf("expected exit 2 on malformed guardrails.exceptions, got code=%d out=%s err=%s", code, out.String(), errBuf.String())
+	}
+}

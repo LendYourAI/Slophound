@@ -191,9 +191,8 @@ set -e
 
 if [ "$pack_rc" -eq 0 ]; then
   pack_ok=1
-  assert_files_equal "pack_runner" "$ROOT_DIR/packs/php-vanilla/bin/guardrails" "$DOWN_DIR/packs/php-vanilla/bin/guardrails" || pack_ok=0
-  assert_files_equal "pack_src" "$ROOT_DIR/packs/php-vanilla/src/Runner.php" "$DOWN_DIR/packs/php-vanilla/src/Runner.php" || pack_ok=0
-  assert_files_equal "pack_example" "$ROOT_DIR/packs/php-vanilla/guardrails.config.example.php" "$DOWN_DIR/packs/php-vanilla/guardrails.config.example.php" || pack_ok=0
+  assert_files_equal "pack_backend_skill" "$ROOT_DIR/packs/php-vanilla/skills/backend-slice/SKILL.md" "$DOWN_DIR/packs/php-vanilla/skills/backend-slice/SKILL.md" || pack_ok=0
+  assert_files_equal "pack_frontend_skill" "$ROOT_DIR/packs/php-vanilla/skills/frontend-ui/SKILL.md" "$DOWN_DIR/packs/php-vanilla/skills/frontend-ui/SKILL.md" || pack_ok=0
   if [ "$(cat -- "$DOWN_DIR/guardrails.config.php")" != '<?php
 declare(strict_types=1);
 return ["custom" => true];' ] ||
@@ -243,7 +242,7 @@ space_out=$(sh -- "$SLOPHOUND_BIN" sync -- "$SPACE_DIR" 2>&1)
 space_rc=$?
 set -e
 if [ "$space_rc" -eq 0 ] &&
-   [ -f "$SPACE_DIR/tools/slophound/packs/php-vanilla/bin/guardrails" ] &&
+   [ -f "$SPACE_DIR/tools/slophound/packs/php-vanilla/skills/backend-slice/SKILL.md" ] &&
    [ -f "$SPACE_DIR/skills/task-board-claim/SKILL.md" ] &&
    [ -f "$SPACE_DIR/personas/spec-architect.md" ] &&
    [ -f "$SPACE_DIR/.github/CODEOWNERS" ]; then

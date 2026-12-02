@@ -1,0 +1,7 @@
+CREATE TABLE bad (id serial PRIMARY KEY, price money, ratio float);
+CREATE TYPE mood AS ENUM ('sad', 'ok');
+ALTER TABLE users RENAME COLUMN a TO b;
+ALTER TABLE users ALTER COLUMN b TYPE bigint;
+CREATE INDEX idx_users_b ON users (b);
+INSERT INTO users (id) VALUES ('00000000-0000-0000-0000-000000000000');
+VACUUM FULL users;

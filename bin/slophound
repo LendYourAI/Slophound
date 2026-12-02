@@ -522,7 +522,35 @@ $cli_packs"
       seen_packs="$seen_packs $pack_name"
 
       pack_runner="$SLOPHOUND_ROOT/packs/$pack_name/bin/guardrails"
-      if [ -f "$pack_runner" ]; then
+      if [ "$pack_name" = "php-vanilla" ] || [ "$pack_name" = "phpvanilla" ]; then
+        set +e
+        (
+          abs_repo=$(CDPATH= cd -- "$repo_dir" 2>/dev/null && pwd) || abs_repo=$repo_dir
+          norm_repo=$(paths__normalize_path "$abs_repo")
+          set -- check --skip-paths --skip-secrets --skip-slop --pack "$pack_name" --repo-dir "$norm_repo"
+          [ "$staged" -eq 1 ] && set -- "$@" --staged
+          [ -n "$base_ref" ] && set -- "$@" --base "$base_ref"
+          [ -n "$head_ref" ] && set -- "$@" --head "$head_ref"
+          [ -n "$range_spec" ] && set -- "$@" --range "$range_spec"
+          if [ -x "$SLOPHOUND_ROOT/bin/slophound-bin" ]; then
+            "$SLOPHOUND_ROOT/bin/slophound-bin" "$@"
+          elif [ -x "$SLOPHOUND_ROOT/bin/slophound.exe" ]; then
+            "$SLOPHOUND_ROOT/bin/slophound.exe" "$@"
+          elif command -v go >/dev/null 2>&1; then
+            cd -- "$SLOPHOUND_ROOT" && go run ./cmd/slophound "$@"
+          else
+            printf 'slophound check: go binary not found for pack "%s"\n' "$pack_name" >&2
+            exit 2
+          fi
+        )
+        pack_rc=$?
+        set -e
+        if [ "$pack_rc" -eq 2 ]; then
+          return 2
+        elif [ "$pack_rc" -ne 0 ]; then
+          overall_rc=1
+        fi
+      elif [ -f "$pack_runner" ]; then
         first_line=""
         IFS= read -r first_line < "$pack_runner" || true
         set +e

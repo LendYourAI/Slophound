@@ -3,6 +3,7 @@ package all
 import (
 	"github.com/LendYourAI/slophound/internal/packs"
 	"github.com/LendYourAI/slophound/internal/packs/golang"
+	"github.com/LendYourAI/slophound/internal/packs/phpvanilla"
 	"github.com/LendYourAI/slophound/internal/packs/python"
 	"github.com/LendYourAI/slophound/internal/packs/rust"
 	"github.com/LendYourAI/slophound/internal/packs/typescript"
@@ -15,7 +16,9 @@ func DefaultRegistry() *packs.Registry {
 		python.New(),
 		golang.New(),
 		rust.New(),
+		phpvanilla.New(),
 	)
 	reg.RegisterAlias("golang", "go")
+	reg.RegisterAlias("phpvanilla", "php-vanilla")
 	return reg
 }
