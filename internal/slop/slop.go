@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/LendYourAI/slophound/internal/gitdiff"
 )
@@ -157,7 +158,7 @@ func ScanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string) []Finding {
 		}
 
 		// 4. SLOP-TEST-SKIP.
-		if msg := matchTestSkip(al.Text); msg != "" {
+		if msg := matchTestSkip(norm, al.Text); msg != "" {
 			if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-TEST-SKIP") {
 				findings = append(findings, Finding{
 					RuleID:   "SLOP-TEST-SKIP",
@@ -184,7 +185,7 @@ func ScanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string) []Finding {
 
 		// 6. SLOP-DEBUG (excluding fixtures and docs).
 		if !isFixturesPath(norm) {
-			if msg := matchDebug(al.Text); msg != "" {
+			if msg := matchDebug(norm, al.Text); msg != "" {
 				if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-DEBUG") {
 					findings = append(findings, Finding{
 						RuleID:   "SLOP-DEBUG",
@@ -377,9 +378,17 @@ func matchSilence(text string) string {
 	return ""
 }
 
-func matchTestSkip(text string) string {
+func matchTestSkip(normPath, text string) string {
 	// Strip quoted strings so regex/string literals do not self-trigger,
-	// and strip // comments while keeping Rust #[ignore] intact.
+	// and strip // comments while keeping Rust #[ignore] and lifetimes intact.
+	if strings.HasSuffix(strings.ToLower(normPath), ".rs") {
+		noComment := StripRustSlashComments(text)
+		noStr := StripRustLiterals(noComment)
+		if testSkipRustRe.MatchString(noStr) {
+			return "skipped Rust test (#[ignore])"
+		}
+		return ""
+	}
 	noStr := StripQuotedLiterals(text)
 	noComment := StripSlashSlashComments(noStr)
 	if testSkipJSRe.MatchString(noComment) {
@@ -429,9 +438,14 @@ func matchSwallow(lines []gitdiff.AddedLine, idx int) string {
 	return ""
 }
 
-func matchDebug(text string) string {
-	noStr := StripQuotedLiterals(text)
-	noComment := StripLineComments(noStr)
+func matchDebug(normPath, text string) string {
+	var noComment string
+	if strings.HasSuffix(strings.ToLower(normPath), ".rs") {
+		noComment = StripRustLiterals(StripRustSlashComments(text))
+	} else {
+		noStr := StripQuotedLiterals(text)
+		noComment = StripLineComments(noStr)
+	}
 
 	switch {
 	case debugDebuggerRe.MatchString(noComment):
@@ -636,4 +650,190 @@ func StripHashComments(line string) string {
 // StripLineComments removes both // and # comments outside quoted strings.
 func StripLineComments(line string) string {
 	return StripHashComments(StripSlashSlashComments(line))
+}
+
+// StripRustLiterals replaces Rust string ("...", r#"..."#) and valid char ('x', '\n')
+// literals with spaces while leaving Rust lifetime annotations ('a, 'static, '_) intact.
+func StripRustLiterals(line string) string {
+	return scanRustLine(line, true, false)
+}
+
+// StripRustSlashComments removes // comments outside Rust string/char literals
+// without misinterpreting Rust lifetime annotations ('a, 'static, '_) as open quotes.
+func StripRustSlashComments(line string) string {
+	return scanRustLine(line, false, true)
+}
+
+func scanRustLine(line string, stripStrings bool, stripComments bool) string {
+	var b strings.Builder
+	b.Grow(len(line))
+
+	for i := 0; i < len(line); {
+		c := line[i]
+
+		if stripComments && c == '/' && i+1 < len(line) && line[i+1] == '/' {
+			return b.String()
+		}
+
+		// Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#.
+		if endRaw, startContent, endContent, ok := matchRustRawString(line, i); ok {
+			if stripStrings {
+				b.WriteString(line[i:startContent])
+				b.WriteString(strings.Repeat(" ", endContent-startContent))
+				b.WriteString(line[endContent:endRaw])
+			} else {
+				b.WriteString(line[i:endRaw])
+			}
+			i = endRaw
+			continue
+		}
+
+		// Standard double-quoted string literal "...".
+		if c == '"' {
+			end := scanDoubleQuotedEnd(line, i)
+			if stripStrings {
+				b.WriteByte('"')
+				if end > i+1 && line[end-1] == '"' {
+					b.WriteString(strings.Repeat(" ", end-i-2))
+					b.WriteByte('"')
+				} else {
+					b.WriteString(strings.Repeat(" ", end-i-1))
+				}
+			} else {
+				b.WriteString(line[i:end])
+			}
+			i = end
+			continue
+		}
+
+		// Single quote: only treat as a char literal if it closes as a valid Rust char literal.
+		// Otherwise it is a lifetime ('a, 'static, '_) or label and must remain untouched.
+		if c == '\'' {
+			if endChar, ok := matchRustCharLiteralEnd(line, i); ok {
+				if stripStrings {
+					b.WriteByte('\'')
+					b.WriteString(strings.Repeat(" ", endChar-i-2))
+					b.WriteByte('\'')
+				} else {
+					b.WriteString(line[i:endChar])
+				}
+				i = endChar
+				continue
+			}
+		}
+
+		b.WriteByte(c)
+		i++
+	}
+
+	return b.String()
+}
+
+func scanDoubleQuotedEnd(line string, start int) int {
+	escaped := false
+	for i := start + 1; i < len(line); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if line[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if line[i] == '"' {
+			return i + 1
+		}
+	}
+	return len(line)
+}
+
+func matchRustRawString(line string, i int) (endIdx, contentStart, contentEnd int, ok bool) {
+	rPos := i
+	switch line[i] {
+	case 'r':
+	case 'b', 'c':
+		if i+1 >= len(line) || line[i+1] != 'r' {
+			return 0, 0, 0, false
+		}
+		rPos = i + 1
+	default:
+		return 0, 0, 0, false
+	}
+
+	if i > 0 && isIdentChar(line[i-1]) {
+		return 0, 0, 0, false
+	}
+
+	hashes := 0
+	p := rPos + 1
+	for p < len(line) && line[p] == '#' {
+		hashes++
+		p++
+	}
+	if p >= len(line) || line[p] != '"' {
+		return 0, 0, 0, false
+	}
+
+	contentStart = p + 1
+	closing := `"` + strings.Repeat("#", hashes)
+	if idx := strings.Index(line[contentStart:], closing); idx >= 0 {
+		contentEnd = contentStart + idx
+		return contentEnd + len(closing), contentStart, contentEnd, true
+	}
+	return len(line), contentStart, len(line), true
+}
+
+func matchRustCharLiteralEnd(line string, i int) (int, bool) {
+	if i+2 >= len(line) {
+		return 0, false
+	}
+	next := line[i+1]
+	if next == '\'' {
+		return 0, false
+	}
+	if next == '\\' {
+		// Escaped char literal: '\n', '\'', '\\', '\x7f', '\u{10FFFF}'.
+		if i+3 >= len(line) {
+			return 0, false
+		}
+		esc := line[i+2]
+		switch esc {
+		case 'n', 'r', 't', '\\', '0', '\'', '"':
+			if line[i+3] == '\'' {
+				return i + 4, true
+			}
+			return 0, false
+		case 'x':
+			if i+5 < len(line) && line[i+5] == '\'' {
+				return i + 6, true
+			}
+			return 0, false
+		case 'u':
+			if i+4 < len(line) && line[i+3] == '{' {
+				if closeBrace := strings.IndexByte(line[i+4:], '}'); closeBrace >= 1 && closeBrace <= 6 {
+					endQuote := i + 4 + closeBrace + 1
+					if endQuote < len(line) && line[endQuote] == '\'' {
+						return endQuote + 1, true
+					}
+				}
+			}
+			return 0, false
+		default:
+			return 0, false
+		}
+	}
+
+	_, size := utf8.DecodeRuneInString(line[i+1:])
+	if size <= 0 {
+		return 0, false
+	}
+	closeIdx := i + 1 + size
+	if closeIdx < len(line) && line[closeIdx] == '\'' {
+		return closeIdx + 1, true
+	}
+	return 0, false
+}
+
+func isIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }

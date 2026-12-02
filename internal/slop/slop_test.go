@@ -239,3 +239,21 @@ func TestSlopTestdataSkippedByDefault(t *testing.T) {
 		t.Fatalf("expected testdata/ path to be skipped, got %+v", got)
 	}
 }
+
+func TestSlopIgnoreSameLineBlockCommentDoesNotTreatTrailingCodeAsReason(t *testing.T) {
+	lines := []gitdiff.AddedLine{
+		{Path: "src/stub.ts", Line: 1, Text: `/* slophound-ignore: SLOP-STUB */ throw new Error("Not implemented");`},
+		{Path: "src/stub.ts", Line: 2, Text: `/* slophound-ignore: SLOP-STUB intentional stub */ throw new Error("Not implemented");`},
+		{Path: "src/spec.rs", Line: 1, Text: "fn f(s: &'static str) { #[ignore] }"},
+	}
+	findings := ScanLines(lines)
+	if len(findings) != 2 {
+		t.Fatalf("got %d findings, want 2: %+v", len(findings), findings)
+	}
+	if findings[0].RuleID != "SLOP-STUB" || findings[0].Line != 1 {
+		t.Fatalf("finding 0 = %+v, want SLOP-STUB line 1", findings[0])
+	}
+	if findings[1].RuleID != "SLOP-TEST-SKIP" || findings[1].Line != 1 {
+		t.Fatalf("finding 1 = %+v, want SLOP-TEST-SKIP line 1", findings[1])
+	}
+}

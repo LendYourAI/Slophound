@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	ignoreDirectiveRe = regexp.MustCompile(`(?:^|\s)(?://|#|/\*\*?|\*|--|<!--)\s*slophound-ignore:\s*([A-Za-z0-9_-]+)(.*)$`)
+	ignoreDirectiveRe = regexp.MustCompile(`(?:^|\s)(//|#|/\*\*?|\*|--|<!--)\s*slophound-ignore:\s*([A-Za-z0-9_-]+)(.*)$`)
 	ignoreWordRe      = regexp.MustCompile(`[A-Za-z0-9]`)
 )
 
@@ -59,12 +59,20 @@ func lineHasValidIgnore(text string, ruleID string) bool {
 	if m == nil {
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSpace(m[1]), strings.TrimSpace(ruleID)) {
+	prefix := m[1]
+	if !strings.EqualFold(strings.TrimSpace(m[2]), strings.TrimSpace(ruleID)) {
 		return false
 	}
-	reason := strings.TrimSpace(m[2])
-	reason = strings.TrimSuffix(reason, "-->")
-	reason = strings.TrimSuffix(reason, "*/")
+	reason := m[3]
+	if strings.HasPrefix(prefix, "/*") || prefix == "*" {
+		if idx := strings.Index(reason, "*/"); idx >= 0 {
+			reason = reason[:idx]
+		}
+	} else if prefix == "<!--" {
+		if idx := strings.Index(reason, "-->"); idx >= 0 {
+			reason = reason[:idx]
+		}
+	}
 	reason = strings.TrimSpace(reason)
 	reason = strings.TrimLeft(reason, ":-#/")
 	reason = strings.TrimSpace(reason)

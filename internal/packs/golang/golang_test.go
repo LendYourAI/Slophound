@@ -72,3 +72,20 @@ func TestGolangRulesPassFailAndIgnore(t *testing.T) {
 		}
 	}
 }
+
+func TestGolangSQLSprintfChecksOnlyQueryArgument(t *testing.T) {
+	p := New()
+	lines := []gitdiff.AddedLine{
+		{Path: "internal/store/audit.go", Line: 1, Text: `tag := fmt.Sprintf("actor:%s", id)`},
+		{Path: "internal/store/audit.go", Line: 2, Text: `_, _ = db.ExecContext(ctx, "INSERT INTO audit(tag) VALUES ($1)", tag)`},
+		{Path: "internal/store/audit.go", Line: 3, Text: `q := fmt.Sprintf("DELETE FROM audit WHERE tag = %s", tag)`},
+		{Path: "internal/store/audit.go", Line: 4, Text: `_, _ = db.ExecContext(ctx, q)`},
+	}
+
+	findings := p.Check(packs.CheckInput{
+		Diff: &gitdiff.DiffResult{AddedLines: lines},
+	})
+	if len(findings) != 1 || findings[0].RuleID != "GO-SQL-SPRINTF" || findings[0].Line != 4 {
+		t.Fatalf("expected only line 4 to trigger GO-SQL-SPRINTF, got %+v", findings)
+	}
+}

@@ -71,3 +71,36 @@ func TestRustRulesPassFailAndIgnore(t *testing.T) {
 		}
 	}
 }
+
+func TestRustLifetimesAndRawStringsRegression(t *testing.T) {
+	p := New()
+	lines := []gitdiff.AddedLine{
+		{Path: "src/lifetimes.rs", Line: 1, Text: "let s: &'static str = val.unwrap();"},
+		{Path: "src/lifetimes.rs", Line: 2, Text: "fn f(s: &'static str) { unsafe { ptr::read(s.as_ptr()) } }"},
+		{Path: "src/lifetimes.rs", Line: 3, Text: "fn g(s: &'static str) { todo!() }"},
+		{Path: "src/lifetimes.rs", Line: 4, Text: `let r = r#"let _ = val.unwrap(); // todo!()"#;`},
+		{Path: "src/lifetimes.rs", Line: 5, Text: "let ch = 'x'; let esc = '\\''; let _ = ch; let _ = esc;"},
+		{Path: "src/lifetimes.rs", Line: 6, Text: "#[cfg(test)] mod tests { fn helper(s: &'static str) { let _ = val.unwrap(); } }"},
+	}
+
+	findings := p.Check(packs.CheckInput{
+		Diff: &gitdiff.DiffResult{AddedLines: lines},
+	})
+
+	want := []struct {
+		rule string
+		line int
+	}{
+		{"RS-UNWRAP", 1},
+		{"RS-UNSAFE-SAFETY", 2},
+		{"RS-PLACEHOLDER", 3},
+	}
+	if len(findings) != len(want) {
+		t.Fatalf("got %d findings, want %d:\n%+v", len(findings), len(want), findings)
+	}
+	for i, w := range want {
+		if findings[i].RuleID != w.rule || findings[i].Line != w.line {
+			t.Fatalf("finding %d = %+v, want %+v", i, findings[i], w)
+		}
+	}
+}

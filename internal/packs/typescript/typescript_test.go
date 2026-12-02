@@ -131,3 +131,18 @@ func TestTypeScriptPackageJSONWithRepoContext(t *testing.T) {
 		t.Fatalf("expected only line 5 inside dependencies to fail, got %+v", findings)
 	}
 }
+
+func TestTypeScriptEnvHashCommentIgnored(t *testing.T) {
+	p := New()
+	findings := p.Check(packs.CheckInput{
+		Diff: &gitdiff.DiffResult{
+			AddedLines: []gitdiff.AddedLine{
+				{Path: ".env.local", Line: 1, Text: "# VITE_API_TOKEN=example_commented_out"},
+				{Path: ".env.local", Line: 2, Text: "VITE_API_TOKEN=live_exposed_token"},
+			},
+		},
+	})
+	if len(findings) != 1 || findings[0].RuleID != "TS-PUBLIC-SECRET" || findings[0].Line != 2 {
+		t.Fatalf("expected only uncommented line 2 to trigger TS-PUBLIC-SECRET, got %+v", findings)
+	}
+}

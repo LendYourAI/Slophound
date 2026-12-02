@@ -63,8 +63,8 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 			strings.HasSuffix(lowBase, "_test.rs")
 		inTestBlock := isTestLine(ctx, lines, al, testLineCache, diskLinesCache)
 
-		noComment := slop.StripSlashSlashComments(al.Text)
-		noStr := slop.StripQuotedLiterals(noComment)
+		noComment := slop.StripRustSlashComments(al.Text)
+		noStr := slop.StripRustLiterals(noComment)
 
 		// 1. RS-UNWRAP in non-test src/**/*.rs.
 		if !isTestFile && !inTestBlock && packs.HasPathSegment(strings.ToLower(norm), "src") {
@@ -184,8 +184,8 @@ func indexRustTestLines(fileLines []gitdiff.AddedLine) map[int]bool {
 	depth := 0
 
 	for _, item := range fileLines {
-		noComment := slop.StripSlashSlashComments(item.Text)
-		noStr := slop.StripQuotedLiterals(noComment)
+		noComment := slop.StripRustSlashComments(item.Text)
+		noStr := slop.StripRustLiterals(noComment)
 
 		if rsCfgTestRe.MatchString(noComment) || rsTestAttrRe.MatchString(noComment) {
 			pendingTestAttr = true

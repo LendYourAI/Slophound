@@ -29,8 +29,8 @@ func (p *Pack) Detect(repoDir string) bool {
 }
 
 var (
-	goQueryCallRe   = regexp.MustCompile(`\b(?:Query|QueryRow|QueryContext|QueryRowContext|Exec|ExecContext)\s*\(`)
-	goQueryArgRe    = regexp.MustCompile(`\b(?:Query|QueryRow|QueryContext|QueryRowContext|Exec|ExecContext)\s*\(\s*([^)]*)`)
+	goQueryCallRe   = regexp.MustCompile(`\b(Query|QueryRow|QueryContext|QueryRowContext|Exec|ExecContext)\s*\(`)
+	goIdentRe       = regexp.MustCompile(`\b[A-Za-z_]\w*\b`)
 	goSprintfCallRe = regexp.MustCompile(`\bfmt\.Sprintf\s*\(`)
 	goSprintfAssign = regexp.MustCompile(`^\s*([A-Za-z_]\w*)\s*:?=\s*fmt\.Sprintf\s*\(`)
 	goPanicRe       = regexp.MustCompile(`\bpanic\s*\(`)
@@ -171,20 +171,65 @@ func hasSprintfInSQLQuery(lines []gitdiff.AddedLine, startIdx int, noStr string,
 
 checkCombined:
 	callText := combined.String()
-	if goSprintfCallRe.MatchString(callText) {
+	queryArg, ok := extractSQLQueryArg(callText)
+	if !ok {
+		return false
+	}
+	if goSprintfCallRe.MatchString(queryArg) {
 		return true
 	}
 	if len(fileVars) == 0 {
 		return false
 	}
-	if m := goQueryArgRe.FindStringSubmatch(callText); m != nil {
-		args := strings.Split(m[1], ",")
-		for _, arg := range args {
-			ident := strings.TrimSpace(arg)
-			if fileVars[ident] {
-				return true
-			}
+	for _, ident := range goIdentRe.FindAllString(queryArg, -1) {
+		if fileVars[ident] {
+			return true
 		}
 	}
 	return false
+}
+
+// extractSQLQueryArg returns the SQL query expression argument of a database/sql
+// Query/Exec call: argument 0 for Query/QueryRow/Exec, or argument 1 for *Context.
+func extractSQLQueryArg(callText string) (string, bool) {
+	loc := goQueryCallRe.FindStringSubmatchIndex(callText)
+	if loc == nil {
+		return "", false
+	}
+	methodName := callText[loc[2]:loc[3]]
+	targetIdx := 0
+	if strings.HasSuffix(methodName, "Context") {
+		targetIdx = 1
+	}
+
+	openParen := loc[1] - 1
+	depth := 0
+	argStart := openParen + 1
+	argIdx := 0
+	for i := openParen + 1; i < len(callText); i++ {
+		switch callText[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				if argIdx == targetIdx {
+					return strings.TrimSpace(callText[argStart:i]), true
+				}
+				return "", false
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				if argIdx == targetIdx {
+					return strings.TrimSpace(callText[argStart:i]), true
+				}
+				argIdx++
+				argStart = i + 1
+			}
+		}
+	}
+	if argIdx == targetIdx && argStart < len(callText) {
+		return strings.TrimSpace(callText[argStart:]), true
+	}
+	return "", false
 }

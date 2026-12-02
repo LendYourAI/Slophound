@@ -99,7 +99,12 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 			continue
 		}
 
-		noComment := slop.StripSlashSlashComments(al.Text)
+		var noComment string
+		if isEnv {
+			noComment = slop.StripHashComments(al.Text)
+		} else {
+			noComment = slop.StripSlashSlashComments(al.Text)
+		}
 
 		// 2. TS-PUBLIC-SECRET across code and .env files.
 		if m := tsPublicSecretRe.FindString(noComment); m != "" {
@@ -231,7 +236,6 @@ func isUnpinnedDepLine(ctx packs.CheckInput, lines []gitdiff.AddedLine, idx int,
 	}
 
 	// Fallback when disk file is unavailable (synthetic AddedLines): inspect preceding AddedLines.
-	fileLines := make([]string, 0)
 	sawAnySection := false
 	currentSec := ""
 	depth := 0
@@ -240,7 +244,6 @@ func isUnpinnedDepLine(ctx packs.CheckInput, lines []gitdiff.AddedLine, idx int,
 			continue
 		}
 		txt := lines[j].Text
-		fileLines = append(fileLines, txt)
 		if m := tsPkgSectionOpenRe.FindStringSubmatch(txt); m != nil {
 			sawAnySection = true
 			currentSec = m[1]
@@ -261,7 +264,6 @@ func isUnpinnedDepLine(ctx packs.CheckInput, lines []gitdiff.AddedLine, idx int,
 			}
 		}
 	}
-	_ = fileLines
 	if sawAnySection {
 		return isDepSection(currentSec)
 	}
