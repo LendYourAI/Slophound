@@ -32,22 +32,12 @@ final class SqlOutsideDataCheck implements Check
                 continue;
             }
             $tokens = PhpTokenizer::tokenize($scanner->readFile($relPath));
-            foreach ($tokens as $tok) {
-                if (
-                    $tok->id !== T_CONSTANT_ENCAPSED_STRING
-                    && $tok->id !== T_ENCAPSED_AND_WHITESPACE
-                ) {
-                    continue;
-                }
-                $text = $tok->id === T_CONSTANT_ENCAPSED_STRING
-                    ? PhpTokenizer::unquoteString($tok->text)
-                    : $tok->text;
-
-                if (self::looksLikeSqlStatement($text)) {
+            foreach (PhpTokenizer::extractStringLiterals($tokens) as $lit) {
+                if (self::looksLikeSqlStatement($lit['text'])) {
                     $violations[] = new Violation(
                         $this->id(),
                         $relPath,
-                        $tok->line,
+                        $lit['line'],
                         'sql-outside-data',
                         'SQL statements are permitted only in Data/ and Kernel/Database layers'
                     );
@@ -63,15 +53,37 @@ final class SqlOutsideDataCheck implements Check
         if (preg_match('/\bINSERT\s+INTO\s+[a-zA-Z_`"]/i', $text) === 1) {
             return true;
         }
-        if (preg_match('/\bUPDATE\s+[a-zA-Z_`".]+\s+SET\s+[a-zA-Z_`"]+\s*=/i', $text) === 1) {
+        if (preg_match('/\bUPDATE\s+[a-zA-Z_`".]+\s+SET\s+[a-zA-Z_`".]+\s*=/i', $text) === 1) {
             return true;
         }
-        if (preg_match('/\bDELETE\s+FROM\s+[a-zA-Z_`"]/i', $text) === 1) {
+        if (preg_match('/\bDELETE\s+FROM\s+(?!the\b|a\b|an\b|your\b|this\b|that\b|my\b)[a-zA-Z_`"][a-zA-Z0-9_`".]*(?:\s*(?:$|;|\bWHERE\b|\bUSING\b|\bRETURNING\b|\bAS\b|\)|"))/i', $text) === 1) {
             return true;
         }
-        if (preg_match('/\bSELECT\s+(?:DISTINCT\s+)?(?:\*|[a-zA-Z_][a-zA-Z0-9_.*]*(?:\s*,\s*[a-zA-Z_][a-zA-Z0-9_.*]*)*|\w+\([^)]*\)(?:\s+AS\s+\w+)?)\s+FROM\s+[a-zA-Z_`"]/i', $text) === 1) {
-            return true;
+
+        if (preg_match_all('/\bSELECT\s+(?:DISTINCT\s+)?(?P<cols>.+?)\s+\bFROM\s+(?P<table>[a-zA-Z_`"][a-zA-Z0-9_`".]*)(?P<tail>.*)$/is', $text, $matches, PREG_SET_ORDER) >= 1) {
+            foreach ($matches as $m) {
+                $cols = trim($m['cols']);
+                $table = strtolower(trim($m['table'], '`"'));
+                $tail = $m['tail'];
+
+                if (in_array($table, ['the', 'a', 'an', 'your', 'this', 'that', 'our', 'my'], true)) {
+                    continue;
+                }
+
+                $hasSqlMarkers = strpos($cols, '*') !== false
+                    || strpos($cols, ',') !== false
+                    || strpos($cols, '.') !== false
+                    || strpos($cols, '(') !== false
+                    || preg_match('/\bAS\b/i', $cols) === 1
+                    || preg_match('/^[a-zA-Z0-9_`"]+$/', $cols) === 1
+                    || preg_match('/\b(?:WHERE|JOIN|ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT|OFFSET|RETURNING|FOR\s+UPDATE|UNION)\b/i', $tail) === 1;
+
+                if ($hasSqlMarkers) {
+                    return true;
+                }
+            }
         }
+
         return false;
     }
 

@@ -44,40 +44,15 @@ final class SqlInterpolationCheck implements Check
         $count = count($tokens);
 
         // 1. Check interpolated double-quoted strings and heredocs containing SQL.
-        for ($i = 0; $i < $count; $i++) {
-            $tok = $tokens[$i];
-            if ($tok->text === '"' || $tok->id === T_START_HEREDOC) {
-                $endMarker = $tok->text === '"' ? '"' : null;
-                $buf = '';
-                $hasVar = false;
-                $startLine = $tok->line;
-
-                for ($j = $i + 1; $j < $count; $j++) {
-                    $inner = $tokens[$j];
-                    if ($endMarker !== null && $inner->text === '"') {
-                        $i = $j;
-                        break;
-                    }
-                    if ($endMarker === null && $inner->id === T_END_HEREDOC) {
-                        $i = $j;
-                        break;
-                    }
-                    if ($inner->id === T_VARIABLE || $inner->id === T_CURLY_OPEN || $inner->id === T_DOLLAR_OPEN_CURLY_BRACES) {
-                        $hasVar = true;
-                    } elseif ($inner->id === T_ENCAPSED_AND_WHITESPACE) {
-                        $buf .= $inner->text;
-                    }
-                }
-
-                if ($hasVar && SqlOutsideDataCheck::looksLikeSqlStatement($buf)) {
-                    $violations[] = new Violation(
-                        $this->id(),
-                        $relPath,
-                        $startLine,
-                        'sql-string-interpolation',
-                        'Variable interpolation inside SQL string is forbidden; use bound parameters'
-                    );
-                }
+        foreach (PhpTokenizer::extractStringLiterals($tokens) as $lit) {
+            if ($lit['hasInterpolation'] && SqlOutsideDataCheck::looksLikeSqlStatement($lit['text'])) {
+                $violations[] = new Violation(
+                    $this->id(),
+                    $relPath,
+                    $lit['line'],
+                    'sql-string-interpolation',
+                    'Variable interpolation inside SQL string is forbidden; use bound parameters'
+                );
             }
         }
 
@@ -166,14 +141,10 @@ final class SqlInterpolationCheck implements Check
             $end++;
         }
 
+        $slice = array_slice($tokens, $start, $end - $start + 1);
         $combined = '';
-        for ($k = $start; $k <= $end; $k++) {
-            $tok = $tokens[$k];
-            if ($tok->id === T_CONSTANT_ENCAPSED_STRING) {
-                $combined .= PhpTokenizer::unquoteString($tok->text) . ' ';
-            } elseif ($tok->id === T_ENCAPSED_AND_WHITESPACE) {
-                $combined .= $tok->text . ' ';
-            }
+        foreach (PhpTokenizer::extractStringLiterals($slice) as $lit) {
+            $combined .= $lit['text'] . ' ';
         }
 
         return SqlOutsideDataCheck::looksLikeSqlStatement($combined);

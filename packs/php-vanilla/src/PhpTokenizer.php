@@ -114,7 +114,7 @@ final class PhpTokenizer
                 continue;
             }
 
-            if ($text === '(' || $text === '[' || $text === '{') {
+            if ($text === '(' || $text === '[' || $text === '{' || $tok->id === T_CURLY_OPEN || $tok->id === T_DOLLAR_OPEN_CURLY_BRACES) {
                 $depth++;
                 $current[] = $tok;
                 continue;
@@ -144,6 +144,103 @@ final class PhpTokenizer
         }
 
         return null;
+    }
+
+    /**
+     * Extract string literals (collapsing interpolated expressions to __VAR__) with start line and interpolation flag.
+     *
+     * @param list<PhpToken> $tokens
+     * @return list<array{text: string, line: int, hasInterpolation: bool}>
+     */
+    public static function extractStringLiterals(array $tokens): array
+    {
+        $literals = [];
+        $count = count($tokens);
+
+        for ($i = 0; $i < $count; $i++) {
+            $tok = $tokens[$i];
+            if ($tok->id === T_CONSTANT_ENCAPSED_STRING) {
+                $literals[] = [
+                    'text' => self::unquoteString($tok->text),
+                    'line' => $tok->line,
+                    'hasInterpolation' => false,
+                ];
+                continue;
+            }
+
+            if ($tok->text === '"' || $tok->id === T_START_HEREDOC) {
+                $isHeredoc = $tok->id === T_START_HEREDOC;
+                $buf = '';
+                $hasInterpolation = false;
+                $startLine = $tok->line;
+                $interpBraceDepth = 0;
+
+                for ($j = $i + 1; $j < $count; $j++) {
+                    $inner = $tokens[$j];
+                    if ($interpBraceDepth === 0) {
+                        if (!$isHeredoc && $inner->text === '"') {
+                            $i = $j;
+                            break;
+                        }
+                        if ($isHeredoc && $inner->id === T_END_HEREDOC) {
+                            $i = $j;
+                            break;
+                        }
+                    }
+
+                    if ($inner->id === T_CURLY_OPEN || $inner->id === T_DOLLAR_OPEN_CURLY_BRACES) {
+                        $hasInterpolation = true;
+                        if ($interpBraceDepth === 0) {
+                            $buf .= ' __VAR__ ';
+                        }
+                        $interpBraceDepth++;
+                        continue;
+                    }
+
+                    if ($interpBraceDepth > 0) {
+                        if ($inner->text === '{') {
+                            $interpBraceDepth++;
+                        } elseif ($inner->text === '}') {
+                            $interpBraceDepth--;
+                        }
+                        continue;
+                    }
+
+                    if ($inner->id === T_VARIABLE) {
+                        $hasInterpolation = true;
+                        $buf .= ' __VAR__ ';
+                        // Skip simple object property / array index access directly attached to $var in string.
+                        if ($j + 1 < $count && $tokens[$j + 1]->id === T_OBJECT_OPERATOR) {
+                            $j += 2;
+                        } elseif ($j + 1 < $count && $tokens[$j + 1]->text === '[') {
+                            $bracketDepth = 1;
+                            $j++;
+                            while ($j + 1 < $count && $bracketDepth > 0) {
+                                $j++;
+                                if ($tokens[$j]->text === '[') {
+                                    $bracketDepth++;
+                                } elseif ($tokens[$j]->text === ']') {
+                                    $bracketDepth--;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    if ($inner->id === T_ENCAPSED_AND_WHITESPACE) {
+                        $buf .= $inner->text;
+                    }
+                }
+
+                $literals[] = [
+                    'text' => $buf,
+                    'line' => $startLine,
+                    'hasInterpolation' => $hasInterpolation,
+                ];
+            }
+        }
+
+        return $literals;
     }
 
     /**

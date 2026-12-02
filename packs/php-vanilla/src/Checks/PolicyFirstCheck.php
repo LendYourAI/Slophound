@@ -93,7 +93,7 @@ final class PolicyFirstCheck implements Check
                 continue;
             }
 
-            if ($tok->text === '{') {
+            if ($tok->text === '{' || $tok->id === T_CURLY_OPEN || $tok->id === T_DOLLAR_OPEN_CURLY_BRACES) {
                 $braceDepth++;
                 continue;
             }

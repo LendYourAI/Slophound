@@ -25,13 +25,8 @@ final class SelectStarOffsetCheck implements Check
 
         foreach ($files as $relPath) {
             $tokens = PhpTokenizer::tokenize($scanner->readFile($relPath));
-            foreach ($tokens as $tok) {
-                if ($tok->id !== T_CONSTANT_ENCAPSED_STRING && $tok->id !== T_ENCAPSED_AND_WHITESPACE) {
-                    continue;
-                }
-                $text = $tok->id === T_CONSTANT_ENCAPSED_STRING
-                    ? PhpTokenizer::unquoteString($tok->text)
-                    : $tok->text;
+            foreach (PhpTokenizer::extractStringLiterals($tokens) as $lit) {
+                $text = $lit['text'];
 
                 if (!SqlOutsideDataCheck::looksLikeSqlStatement($text)) {
                     continue;
@@ -44,7 +39,7 @@ final class SelectStarOffsetCheck implements Check
                     $violations[] = new Violation(
                         $this->id(),
                         $relPath,
-                        $tok->line,
+                        $lit['line'],
                         'select-star',
                         'SELECT * / alias.* is forbidden; list columns explicitly'
                     );
@@ -54,7 +49,7 @@ final class SelectStarOffsetCheck implements Check
                     $violations[] = new Violation(
                         $this->id(),
                         $relPath,
-                        $tok->line,
+                        $lit['line'],
                         'offset-pagination',
                         'SQL OFFSET pagination is forbidden; use keyset pagination'
                     );

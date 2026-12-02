@@ -40,24 +40,14 @@ final class RawOutputCheck implements Check
                 $tok = $tokens[$i];
 
                 if ($tok->id === T_OPEN_TAG_WITH_ECHO) {
-                    $firstExpr = PhpTokenizer::nextSignificantIndex($tokens, $i);
-                    $isSafe = false;
-                    if ($firstExpr !== null) {
-                        $fn = PhpTokenizer::globalFunctionName($tokens[$firstExpr]);
-                        if ($fn !== null && in_array($fn, $allowedHelpers, true)) {
-                            $afterFn = PhpTokenizer::nextSignificantIndex($tokens, $firstExpr);
-                            if ($afterFn !== null && $tokens[$afterFn]->text === '(') {
-                                $isSafe = true;
-                            }
-                        }
-                    }
+                    $isSafe = $this->isSingleSafeEchoCall($tokens, $i, $allowedHelpers);
                     if (!$isSafe) {
                         $violations[] = new Violation(
                             $this->id(),
                             $relPath,
                             $tok->line,
                             'unescaped-short-echo',
-                            '<?= in template must call an allowed escape helper (e, url, asset, component, slot, asset_tags)'
+                            '<?= in template must contain solely a single allowed escape helper call (e, url, asset, component, slot, asset_tags)'
                         );
                     }
                     continue;
@@ -91,5 +81,42 @@ final class RawOutputCheck implements Check
         }
 
         return $violations;
+    }
+
+    /**
+     * @param list<\PhpToken> $tokens
+     * @param list<string> $allowedHelpers
+     */
+    private function isSingleSafeEchoCall(array $tokens, int $openTagIndex, array $allowedHelpers): bool
+    {
+        $firstExpr = PhpTokenizer::nextSignificantIndex($tokens, $openTagIndex);
+        if ($firstExpr === null) {
+            return false;
+        }
+        $fn = PhpTokenizer::globalFunctionName($tokens[$firstExpr]);
+        if ($fn === null || !in_array($fn, $allowedHelpers, true)) {
+            return false;
+        }
+        $afterFn = PhpTokenizer::nextSignificantIndex($tokens, $firstExpr);
+        if ($afterFn === null || $tokens[$afterFn]->text !== '(') {
+            return false;
+        }
+
+        $call = PhpTokenizer::extractCallArguments($tokens, $afterFn);
+        if ($call === null) {
+            return false;
+        }
+
+        $trailingIdx = PhpTokenizer::nextSignificantIndex($tokens, $call['closeIndex']);
+        if ($trailingIdx === null || $tokens[$trailingIdx]->id === T_CLOSE_TAG) {
+            return true;
+        }
+
+        if ($tokens[$trailingIdx]->text === ';') {
+            $afterSemi = PhpTokenizer::nextSignificantIndex($tokens, $trailingIdx);
+            return $afterSemi === null || $tokens[$afterSemi]->id === T_CLOSE_TAG;
+        }
+
+        return false;
     }
 }

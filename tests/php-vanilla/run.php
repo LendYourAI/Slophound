@@ -167,6 +167,56 @@ function assertCheckCase(
     }
 }
 
+/**
+ * @param array<string, string> $files
+ * @param list<int> $expectedLines
+ */
+function assertViolationLines(
+    string $tmpRoot,
+    string $guardrailsBin,
+    string $caseName,
+    string $checkName,
+    array $files,
+    string $targetPath,
+    array $expectedLines
+): void {
+    $dir = $tmpRoot . DIRECTORY_SEPARATOR . preg_replace('/[^a-zA-Z0-9_-]/', '_', $caseName);
+    if (is_dir($dir)) {
+        removeDirRecursive($dir);
+    }
+    mkdir($dir, 0777, true);
+    foreach ($files as $relPath => $content) {
+        writeFixtureFile($dir, $relPath, $content);
+    }
+
+    $res = runGuardrails($guardrailsBin, ['--repo', $dir, '--check', $checkName, '--format', 'json']);
+    $decoded = json_decode($res['stdout'], true);
+    if ($res['code'] !== 1 || !is_array($decoded) || !isset($decoded['violations']) || !is_array($decoded['violations'])) {
+        recordFail($caseName, 'expected rc=1 valid json, got rc=' . $res['code'] . ' out=' . trim($res['stdout'] . $res['stderr']));
+        return;
+    }
+
+    $seenLines = [];
+    foreach ($decoded['violations'] as $v) {
+        if (($v['path'] ?? '') === $targetPath && isset($v['line'])) {
+            $seenLines[(int) $v['line']] = true;
+        }
+    }
+
+    $missing = [];
+    foreach ($expectedLines as $line) {
+        if (!isset($seenLines[$line])) {
+            $missing[] = $line;
+        }
+    }
+
+    if ($missing === []) {
+        recordPass($caseName);
+    } else {
+        recordFail($caseName, 'missing violation lines: ' . implode(',', $missing) . ' (seen: ' . implode(',', array_keys($seenLines)) . ')');
+    }
+}
+
 // 1. strict-types
 assertCheckCase(
     $tmpRoot,
@@ -423,11 +473,23 @@ assertCheckCase(
     'policy-first',
     [
         'src/Modules/Auth/Domain/NoActorHandler.php' => "<?php\ndeclare(strict_types=1);\nfinal class NoActorHandler {\n    public function handle(string \$name): void {}\n}\n",
-        'src/Modules/Auth/Domain/NoAuthUseCase.php' => "<?php\ndeclare(strict_types=1);\nfinal class NoAuthUseCase {\n    public function handle(Actor \$actor, string \$name): void {\n        \$x = 1;\n    }\n}\n",
+        'src/Modules/Auth/Domain/NoAuthUseCase.php' => "<?php\ndeclare(strict_types=1);\nfinal class NoAuthUseCase {\n    private function helper(string \$y): string { return \"\${y}\"; }\n    public function handle(Actor \$actor, string \$name): void {\n        \$x = 1;\n    }\n}\n",
         'src/Modules/Auth/Domain/BadService.php' => "<?php\ndeclare(strict_types=1);\nfinal class BadService {\n    public function updateProfile(string \$name): void {}\n}\n",
     ],
     1,
     'policy-first src/Modules/Auth/Domain/'
+);
+
+// 11b. policy-first: ${var} string interpolation before handle() must not underflow braceDepth.
+assertCheckCase(
+    $tmpRoot,
+    $guardrailsBin,
+    'policy_first_dollar_curly_interp_no_underflow',
+    'policy-first',
+    [
+        'src/Modules/Auth/Domain/SafeInterpUseCase.php' => "<?php\ndeclare(strict_types=1);\nfinal class SafeInterpUseCase {\n    public function __construct(private TokenPolicy \$policy) {}\n    private function label(string \$y): string { return \"\${y}\"; }\n    public function handle(Actor \$actor, string \$name): void {\n        \$this->policy->authorizeCreate(\$actor, \$name);\n    }\n}\n",
+    ],
+    0
 );
 
 // 12. sql-outside-data
@@ -442,16 +504,16 @@ assertCheckCase(
     ],
     0
 );
-assertCheckCase(
+assertViolationLines(
     $tmpRoot,
     $guardrailsBin,
     'sql_outside_data_fail_in_http',
     'sql-outside-data',
     [
-        'src/Modules/Auth/Http/Api/LeakyController.php' => "<?php\ndeclare(strict_types=1);\nfinal class LeakyController { public string \$q = 'SELECT id FROM users WHERE email = :email'; }\n",
+        'src/Modules/Auth/Http/Api/LeakyController.php' => "<?php\ndeclare(strict_types=1);\nfinal class LeakyController {\n    public string \$q1 = 'SELECT id FROM users WHERE email = :email';\n    public string \$q2 = 'SELECT u.id AS uid FROM users u WHERE id = 1';\n    public string \$q3 = 'SELECT *, 1 AS one FROM users';\n    public function q4(string \$id): string { return \"SELECT u.id AS uid FROM users u WHERE id = {\$id}\"; }\n}\n",
     ],
-    1,
-    'sql-outside-data src/Modules/Auth/Http/Api/LeakyController.php:'
+    'src/Modules/Auth/Http/Api/LeakyController.php',
+    [4, 5, 6, 7]
 );
 
 // 13. sql-interpolation
@@ -465,16 +527,16 @@ assertCheckCase(
     ],
     0
 );
-assertCheckCase(
+assertViolationLines(
     $tmpRoot,
     $guardrailsBin,
     'sql_interpolation_fail_var_concat_sprintf_implode',
     'sql-interpolation',
     [
-        'src/Modules/Auth/Data/BadRepo.php' => "<?php\ndeclare(strict_types=1);\nfinal class BadRepo {\n    public function find(PDO \$pdo, string \$id, array \$ids): void {\n        \$a = \"SELECT id FROM users WHERE id = \$id\";\n        \$b = 'SELECT id FROM users WHERE id = ' . \$id;\n        \$c = sprintf('DELETE FROM users WHERE id = %s', \$id);\n        \$d = 'SELECT id FROM users WHERE id IN (' . implode(',', \$ids) . ')';\n    }\n}\n",
+        'src/Modules/Auth/Data/BadRepo.php' => "<?php\ndeclare(strict_types=1);\nfinal class BadRepo {\n    public function find(PDO \$pdo, string \$id, string \$table, array \$ids): void {\n        \$a = \"SELECT id FROM users WHERE id = \$id\";\n        \$b = 'SELECT id FROM users WHERE id = ' . \$id;\n        \$c = sprintf('DELETE FROM users WHERE id = %s', \$id);\n        \$d = 'SELECT id FROM users WHERE id IN (' . implode(',', \$ids) . ')';\n        \$e = \"UPDATE {\$table} SET name = 'x'\";\n        \$f = \"DELETE FROM {\$table}\";\n        \$g = \"INSERT INTO {\$table} (id) VALUES (:id)\";\n        \$h = \"SELECT * FROM {\$table}\";\n        \$i = \"SELECT u.id AS uid FROM users u WHERE id = {\$id}\";\n    }\n}\n",
     ],
-    1,
-    'sql-interpolation src/Modules/Auth/Data/BadRepo.php:'
+    'src/Modules/Auth/Data/BadRepo.php',
+    [5, 6, 7, 8, 9, 10, 11, 12, 13]
 );
 
 // 14. select-star-offset
@@ -488,16 +550,16 @@ assertCheckCase(
     ],
     0
 );
-assertCheckCase(
+assertViolationLines(
     $tmpRoot,
     $guardrailsBin,
     'select_star_offset_fail_star_alias_star_and_offset',
     'select-star-offset',
     [
-        'src/Modules/Auth/Data/BadSelectRepo.php' => "<?php\ndeclare(strict_types=1);\nfinal class BadSelectRepo {\n    public string \$q1 = 'SELECT * FROM users';\n    public string \$q2 = 'SELECT u.* FROM users u ORDER BY u.id LIMIT 10 OFFSET 20';\n}\n",
+        'src/Modules/Auth/Data/BadSelectRepo.php' => "<?php\ndeclare(strict_types=1);\nfinal class BadSelectRepo {\n    public string \$q1 = 'SELECT * FROM users';\n    public string \$q2 = 'SELECT u.* FROM users u ORDER BY u.id LIMIT 10 OFFSET 20';\n    public string \$q3 = 'SELECT u.id AS uid FROM users u ORDER BY u.id LIMIT 10 OFFSET 20';\n    public string \$q4 = 'SELECT *, 1 AS one FROM users';\n    public function q5(string \$table): string { return \"SELECT * FROM {\$table}\"; }\n}\n",
     ],
-    1,
-    'select-star-offset src/Modules/Auth/Data/BadSelectRepo.php:'
+    'src/Modules/Auth/Data/BadSelectRepo.php',
+    [4, 5, 6, 7, 8]
 );
 
 // 15. migration-immutable (filename check + git base immutability)
@@ -575,7 +637,7 @@ assertCheckCase(
     'raw_output_pass_escaped_helpers',
     'raw-output',
     [
-        'ui/pages/home.php' => "<?php declare(strict_types=1); ?>\n<h1><?= e(\$title) ?></h1>\n<a href=\"<?= url('/about') ?>\"><?= component('badge', ['label' => 'ok']) ?></a>\n<?php // echo \$raw; ?>\n",
+        'ui/pages/home.php' => "<?php declare(strict_types=1); ?>\n<h1><?= e(\$title); ?></h1>\n<a href=\"<?= url('/about') ?>\"><?= component('badge', ['label' => 'ok']) ?></a>\n<?php // echo \$raw; ?>\n",
     ],
     0
 );
@@ -589,6 +651,17 @@ assertCheckCase(
     ],
     1,
     'raw-output ui/pages/unsafe.php:'
+);
+assertCheckCase(
+    $tmpRoot,
+    $guardrailsBin,
+    'raw_output_fail_concat_after_escaped_helper',
+    'raw-output',
+    [
+        'ui/pages/concat.php' => "<?php declare(strict_types=1); ?>\n<p><?= e(\$safe) . \$_GET['xss'] ?></p>\n",
+    ],
+    1,
+    'raw-output ui/pages/concat.php:2'
 );
 
 // 18. inline-script-style
@@ -687,6 +760,17 @@ assertCheckCase(
     1,
     'css-architecture public/assets/css/components/bad.css:'
 );
+assertViolationLines(
+    $tmpRoot,
+    $guardrailsBin,
+    'css_architecture_fail_raw_values_inside_nested_media_in_selector',
+    'css-architecture',
+    [
+        'public/assets/css/components/nested.css' => "@layer components {\n  .c-button {\n    @media (min-width: 48rem) {\n      color: #ff0000;\n      padding: 16px;\n    }\n  }\n}\n",
+    ],
+    'public/assets/css/components/nested.css',
+    [4, 5]
+);
 
 // 22. Exception registry: valid suppression passes, malformed line exits 2.
 assertCheckCase(
@@ -696,7 +780,7 @@ assertCheckCase(
     'final-class',
     [
         'src/Legacy.php' => "<?php\ndeclare(strict_types=1);\nclass Legacy {}\n",
-        'guardrails.exceptions' => "# Approved legacy exception\nsrc/Legacy.php:1-5 final-class #12: legacy adapter kept non-final temporarily\n",
+        'guardrails.exceptions' => "# Approved legacy exception\n./src/Legacy.php:1-5 final-class #12: legacy adapter kept non-final temporarily\n",
     ],
     0
 );

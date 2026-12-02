@@ -70,7 +70,7 @@ final class ExceptionRegistry
             }
 
             $entries[] = [
-                'path' => ltrim(str_replace('\\', '/', $m[1]), './'),
+                'path' => self::normalizeRelPath($m[1]),
                 'start' => $start,
                 'end' => $end,
                 'check' => $m[4],
@@ -84,7 +84,7 @@ final class ExceptionRegistry
 
     public function isSuppressed(Violation $violation): bool
     {
-        $vPath = ltrim(str_replace('\\', '/', $violation->path), './');
+        $vPath = self::normalizeRelPath($violation->path);
         foreach ($this->entries as $entry) {
             if (
                 $entry['path'] === $vPath
@@ -96,5 +96,14 @@ final class ExceptionRegistry
             }
         }
         return false;
+    }
+
+    private static function normalizeRelPath(string $path): string
+    {
+        $norm = str_replace('\\', '/', $path);
+        while (str_starts_with($norm, './')) {
+            $norm = substr($norm, 2);
+        }
+        return ltrim($norm, '/');
     }
 }

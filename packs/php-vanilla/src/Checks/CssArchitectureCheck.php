@@ -153,8 +153,8 @@ final class CssArchitectureCheck implements Check
                     );
                 }
 
-                if (!$isTokens && $stack !== [] && !$stack[count($stack) - 1]['isAt']) {
-                    // Property declaration inside a selector rule.
+                if (!$isTokens && $this->isInsideSelector($stack)) {
+                    // Property declaration inside a selector rule (including nested @media/@container/@supports).
                     $colonPos = strpos($stmt, ':');
                     if ($colonPos !== false) {
                         $val = substr($stmt, $colonPos + 1);
@@ -180,7 +180,7 @@ final class CssArchitectureCheck implements Check
                             '!important is forbidden in CSS'
                         );
                     }
-                    if (!$isTokens && $stack !== [] && !$stack[count($stack) - 1]['isAt']) {
+                    if (!$isTokens && $this->isInsideSelector($stack)) {
                         $colonPos = strpos($stmt, ':');
                         if ($colonPos !== false) {
                             $val = substr($stmt, $colonPos + 1);
@@ -209,6 +209,19 @@ final class CssArchitectureCheck implements Check
     {
         foreach ($stack as $frame) {
             if ($frame['isLayer']) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param list<array{isLayer: bool, isAt: bool, prelude: string}> $stack
+     */
+    private function isInsideSelector(array $stack): bool
+    {
+        foreach ($stack as $frame) {
+            if (!$frame['isAt']) {
                 return true;
             }
         }

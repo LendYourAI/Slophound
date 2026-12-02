@@ -25,7 +25,7 @@ final class MigrationImmutableCheck implements Check
 
         foreach ($files as $relPath) {
             $base = basename($relPath);
-            if (@preg_match($pattern, $base) !== 1) {
+            if (preg_match($pattern, $base) !== 1) {
                 $violations[] = new Violation(
                     $this->id(),
                     $relPath,
@@ -49,7 +49,7 @@ final class MigrationImmutableCheck implements Check
      */
     private function resolveGitDiffArgs(string $repoDir, RunContext $context): ?array
     {
-        if (!is_dir($repoDir . DIRECTORY_SEPARATOR . '.git')) {
+        if (!file_exists($repoDir . DIRECTORY_SEPARATOR . '.git')) {
             return null;
         }
         if ($context->staged) {
@@ -66,9 +66,23 @@ final class MigrationImmutableCheck implements Check
             if (strpos($head, '-') === 0) {
                 return null;
             }
-            return [$context->baseRef . '..' . $head];
+            $sep = $this->hasMergeBase($repoDir, $context->baseRef, $head) ? '...' : '..';
+            return [$context->baseRef . $sep . $head];
         }
         return null;
+    }
+
+    private function hasMergeBase(string $repoDir, string $baseRef, string $headRef): bool
+    {
+        $cmd = ['git', '-C', $repoDir, 'merge-base', '--', $baseRef, $headRef];
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($proc)) {
+            return false;
+        }
+        fclose($pipes[0]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return proc_close($proc) === 0;
     }
 
     /**
