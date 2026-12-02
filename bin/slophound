@@ -12,6 +12,7 @@ SLOPHOUND_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 . "$SLOPHOUND_ROOT/lib/secrets.sh"
 . "$SLOPHOUND_ROOT/lib/pr_meta.sh"
 . "$SLOPHOUND_ROOT/lib/contract.sh"
+. "$SLOPHOUND_ROOT/lib/sync.sh"
 
 usage() {
   cat <<'EOF'
@@ -37,7 +38,8 @@ Commands:
       Parse and validate JSON or GitHub Issue Form task contracts, path overlaps, and DAG cycles.
   verify <init|record|check> [options]
       Initialize, record, and verify block specification invariants in a verification ledger.
-  sync        Sync canonical skills and templates downstream (planned)
+  sync [--dry-run] [--pack <name>] [--force] <target-repo>
+      Sync canonical skills, personas, templates, and optional stack packs into target-repo.
 
 Options:
   -h, --help      Show this help message
@@ -629,8 +631,8 @@ main() {
       return $?
       ;;
     sync)
-      printf 'slophound: subcommand %s is not implemented yet\n' "$cmd" >&2
-      return 2
+      cmd_sync "$@"
+      return $?
       ;;
     -*)
       printf 'slophound: unknown option: %s\n' "$cmd" >&2

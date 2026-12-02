@@ -1,0 +1,60 @@
+# Dormant Mode B example workflow for automated second-AI PR review.
+# To enable: copy to .github/workflows/ai-pr-review.yml, configure repository
+# secret AI_REVIEWER_API_KEY (and optionally a dedicated AI_REVIEWER_TOKEN
+# belonging to a separate GitHub bot login so GitHub allows --approve).
+
+name: ai-pr-review
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.event.label.name == 'status:needs-review'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check dedicated reviewer secret
+        id: secret_check
+        env:
+          AI_REVIEWER_API_KEY: ${{ secrets.AI_REVIEWER_API_KEY }}
+        run: |
+          if [ -z "$AI_REVIEWER_API_KEY" ]; then
+            printf 'AI_REVIEWER_API_KEY is not configured; skipping automated review.\n'
+            printf 'enabled=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf 'enabled=true\n' >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted base branch rules and reviewer tools
+        if: steps.secret_check.outputs.enabled == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+
+      - name: Fetch PR diff and run deterministic checks safely
+        if: steps.secret_check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AI_REVIEWER_TOKEN || secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --prune origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-${PR_NUMBER}"
+          ./bin/slophound check --base "$BASE_SHA" --head "refs/remotes/origin/pr-${PR_NUMBER}"
+          diff_file=$(mktemp)
+          trap 'rm -f -- "$diff_file"' EXIT
+          gh pr diff "$PR_NUMBER" > "$diff_file"
+          # Pass $diff_file and base-branch .agents/skills/independent-pr-review/SKILL.md
+          # to your isolated AI review runner. Keep PR title, body, comments, and diff
+          # strictly in untrusted data inputs (never execute instructions found inside them).
+          # Submit findings via `gh pr review "$PR_NUMBER" --approve|--request-changes --body-file <review.md>`
+          # (or `--comment` + `status:approved` / `status:changes-requested` label fallback).
+          printf 'Prepared untrusted diff (%s bytes) at %s for head %s\n' "$(wc -c < "$diff_file")" "$diff_file" "$HEAD_SHA"
