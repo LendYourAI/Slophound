@@ -206,7 +206,11 @@ json_write_default_config() {
 
   dest_dir=$(dirname -- "$dest_file")
   mkdir -p -- "$dest_dir"
-  tmp_file=$(mktemp "$dest_dir/.slophound.json.XXXXXX")
+  case "$dest_dir" in
+    -*) safe_dest_dir="./$dest_dir" ;;
+    *) safe_dest_dir="$dest_dir" ;;
+  esac
+  tmp_file=$(mktemp -- "$safe_dest_dir/.slophound.json.XXXXXX")
 
   if [ "$kind" = "python" ]; then
     if ! "$bin" -c 'import json, sys

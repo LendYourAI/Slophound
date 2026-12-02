@@ -8,6 +8,9 @@ SLOPHOUND_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 . "$SLOPHOUND_ROOT/lib/json.sh"
 . "$SLOPHOUND_ROOT/lib/config.sh"
 . "$SLOPHOUND_ROOT/lib/board.sh"
+. "$SLOPHOUND_ROOT/lib/paths.sh"
+. "$SLOPHOUND_ROOT/lib/secrets.sh"
+. "$SLOPHOUND_ROOT/lib/pr_meta.sh"
 
 usage() {
   cat <<'EOF'
@@ -25,8 +28,10 @@ Commands:
       Post a /ping heartbeat comment to extend the active lease on issue <N>.
   pause <N> --completed <text> --next <text> --verification <text> [--pr <PR>] [--branch <branch>] [--now <ISO8601>] [--repo <owner/repo>]
       Transition issue <N> to status:paused-quota (6h hold) with handoff notes.
-  check       Run configured repository guardrails (planned)
-  pr-meta     Validate PR metadata and verification block (planned)
+  check [--base <ref>] [--head <ref>] [--staged] [--skip-secrets] [--skip-paths] [--repo-dir <dir>] [--pack <name>]
+      Run universal diff, path/symlink/rename, secret, and stack-pack guardrails.
+  pr-meta --title <title> --branch <branch> [--body-file <file>] [--base <ref>] [--head <ref>] [--repo-dir <dir>]
+      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS.
   contract    Validate task contract JSON/issue fields (planned)
   verify      Record and inspect block verification ledger (planned)
   sync        Sync canonical skills and templates downstream (planned)
@@ -290,6 +295,259 @@ cmd_init() {
   return 0
 }
 
+check_usage() {
+  cat <<'EOF'
+Usage: slophound check [options]
+
+Options:
+  --base <ref>               Base git ref for diff comparison
+  --head <ref>               Head git ref for diff comparison
+  --range <base..head>       Explicit git diff range
+  --staged                   Check staged index diff (--cached)
+  --repo-dir <dir>           Target repository directory (default '.')
+  --skip-paths               Skip path, symlink, size, and no-node checks
+  --skip-secrets             Skip secret and history-comment checks
+  --allowed <glob>           Override allowed_paths globs (repeatable)
+  --protected <glob>         Override protected_paths globs (repeatable)
+  --held <glob>              Override held_paths globs (repeatable)
+  --max-files <N>            Override max_files limit
+  --max-changed-lines <N>    Override max_changed_lines limit
+  --pack <name>              Run optional stack pack guardrails (repeatable)
+  -h, --help                 Show check usage
+EOF
+}
+
+cmd_check() {
+  repo_dir="."
+  staged=0
+  base_ref=""
+  head_ref=""
+  range_spec=""
+  skip_paths=0
+  skip_secrets=0
+  cli_allowed_set=0
+  cli_allowed=""
+  cli_protected_set=0
+  cli_protected=""
+  cli_held_set=0
+  cli_held=""
+  cli_max_files=""
+  cli_max_lines=""
+  cli_packs=""
+
+  while [ "$#" -gt 0 ]; do
+    arg=$1
+    case "$arg" in
+      -h|--help)
+        check_usage
+        return 0
+        ;;
+      --repo-dir)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --repo-dir requires a value\n' >&2; return 2; }
+        repo_dir=$2
+        shift 2
+        ;;
+      --staged)
+        staged=1
+        shift
+        ;;
+      --base)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --base requires a value\n' >&2; return 2; }
+        base_ref=$2
+        shift 2
+        ;;
+      --head)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --head requires a value\n' >&2; return 2; }
+        head_ref=$2
+        shift 2
+        ;;
+      --range)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --range requires a value\n' >&2; return 2; }
+        range_spec=$2
+        shift 2
+        ;;
+      --skip-paths)
+        skip_paths=1
+        shift
+        ;;
+      --skip-secrets)
+        skip_secrets=1
+        shift
+        ;;
+      --allowed)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --allowed requires a value\n' >&2; return 2; }
+        if [ "$cli_allowed_set" -eq 0 ]; then
+          cli_allowed=$2
+          cli_allowed_set=1
+        elif [ -n "$2" ]; then
+          cli_allowed="${cli_allowed}
+$2"
+        fi
+        shift 2
+        ;;
+      --protected)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --protected requires a value\n' >&2; return 2; }
+        if [ "$cli_protected_set" -eq 0 ]; then
+          cli_protected=$2
+          cli_protected_set=1
+        elif [ -n "$2" ]; then
+          cli_protected="${cli_protected}
+$2"
+        fi
+        shift 2
+        ;;
+      --held)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --held requires a value\n' >&2; return 2; }
+        if [ "$cli_held_set" -eq 0 ]; then
+          cli_held=$2
+          cli_held_set=1
+        elif [ -n "$2" ]; then
+          cli_held="${cli_held}
+$2"
+        fi
+        shift 2
+        ;;
+      --max-files)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --max-files requires a value\n' >&2; return 2; }
+        cli_max_files=$2
+        shift 2
+        ;;
+      --max-changed-lines)
+        [ "$#" -ge 2 ] || { printf 'slophound check: --max-changed-lines requires a value\n' >&2; return 2; }
+        cli_max_lines=$2
+        shift 2
+        ;;
+      --pack)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || { printf 'slophound check: --pack requires a value\n' >&2; return 2; }
+        case "$2" in
+          *[!a-zA-Z0-9_-]*)
+            printf 'slophound check: invalid --pack name: %s\n' "$2" >&2
+            return 2
+            ;;
+        esac
+        if [ -z "$cli_packs" ]; then
+          cli_packs=$2
+        else
+          cli_packs="${cli_packs}
+$2"
+        fi
+        shift 2
+        ;;
+      *)
+        printf 'slophound check: unknown option: %s\n' "$arg" >&2
+        return 2
+        ;;
+    esac
+  done
+
+  config_load "$repo_dir" || return 2
+
+  overall_rc=0
+
+  if [ "$skip_paths" -eq 0 ]; then
+    set +e
+    (
+      export SLOPHOUND_PATHS_OVERRIDE_ALLOWED_SET="$cli_allowed_set"
+      export SLOPHOUND_PATHS_OVERRIDE_ALLOWED="$cli_allowed"
+      export SLOPHOUND_PATHS_OVERRIDE_PROTECTED_SET="$cli_protected_set"
+      export SLOPHOUND_PATHS_OVERRIDE_PROTECTED="$cli_protected"
+      export SLOPHOUND_PATHS_OVERRIDE_HELD_SET="$cli_held_set"
+      export SLOPHOUND_PATHS_OVERRIDE_HELD="$cli_held"
+
+      set -- --repo-dir "$repo_dir"
+      [ "$staged" -eq 1 ] && set -- "$@" --staged
+      [ -n "$base_ref" ] && set -- "$@" --base "$base_ref"
+      [ -n "$head_ref" ] && set -- "$@" --head "$head_ref"
+      [ -n "$range_spec" ] && set -- "$@" --range "$range_spec"
+      [ -n "$cli_max_files" ] && set -- "$@" --max-files "$cli_max_files"
+      [ -n "$cli_max_lines" ] && set -- "$@" --max-changed-lines "$cli_max_lines"
+      paths_check "$@"
+    )
+    paths_rc=$?
+    set -e
+    if [ "$paths_rc" -eq 2 ]; then
+      return 2
+    elif [ "$paths_rc" -ne 0 ]; then
+      overall_rc=1
+    fi
+  fi
+
+  if [ "$skip_secrets" -eq 0 ]; then
+    set +e
+    (
+      set -- --repo-dir "$repo_dir"
+      [ "$staged" -eq 1 ] && set -- "$@" --staged
+      [ -n "$base_ref" ] && set -- "$@" --base "$base_ref"
+      [ -n "$head_ref" ] && set -- "$@" --head "$head_ref"
+      [ -n "$range_spec" ] && set -- "$@" --range "$range_spec"
+      secrets_check "$@"
+    )
+    sec_rc=$?
+    set -e
+    if [ "$sec_rc" -eq 2 ]; then
+      return 2
+    elif [ "$sec_rc" -ne 0 ]; then
+      overall_rc=1
+    fi
+  fi
+
+  all_packs="$SLOPHOUND_CFG_PACKS"
+  if [ -n "$cli_packs" ]; then
+    if [ -z "$all_packs" ]; then
+      all_packs=$cli_packs
+    else
+      all_packs="${all_packs}
+$cli_packs"
+    fi
+  fi
+
+  if [ -n "$all_packs" ]; then
+    seen_packs=""
+    while IFS= read -r pack_name; do
+      [ -n "$pack_name" ] || continue
+      case "$pack_name" in
+        *[!a-zA-Z0-9_-]*)
+          printf 'slophound check: invalid pack name in config: %s\n' "$pack_name" >&2
+          return 2
+          ;;
+      esac
+      case " $seen_packs " in
+        *" $pack_name "*) continue ;;
+      esac
+      seen_packs="$seen_packs $pack_name"
+
+      pack_runner="$SLOPHOUND_ROOT/packs/$pack_name/bin/guardrails"
+      if [ -f "$pack_runner" ]; then
+        set +e
+        (
+          set -- --repo-dir "$repo_dir"
+          [ "$staged" -eq 1 ] && set -- "$@" --staged
+          [ -n "$base_ref" ] && set -- "$@" --base "$base_ref"
+          [ -n "$head_ref" ] && set -- "$@" --head "$head_ref"
+          [ -n "$range_spec" ] && set -- "$@" --range "$range_spec"
+          sh -- "$pack_runner" "$@"
+        )
+        pack_rc=$?
+        set -e
+        if [ "$pack_rc" -eq 2 ]; then
+          return 2
+        elif [ "$pack_rc" -ne 0 ]; then
+          overall_rc=1
+        fi
+      else
+        printf 'slophound check: pack "%s" runner not present; skipping\n' "$pack_name"
+      fi
+    done <<EOF
+$all_packs
+EOF
+  fi
+
+  if [ "$overall_rc" -eq 0 ]; then
+    printf 'slophound check: all guardrails passed\n'
+  fi
+  return "$overall_rc"
+}
+
 main() {
   if [ "$#" -eq 0 ]; then
     usage >&2
@@ -328,7 +586,15 @@ main() {
       cmd_pause "$@"
       return $?
       ;;
-    check|pr-meta|contract|verify|sync)
+    check)
+      cmd_check "$@"
+      return $?
+      ;;
+    pr-meta)
+      cmd_pr_meta "$@"
+      return $?
+      ;;
+    contract|verify|sync)
       printf 'slophound: subcommand %s is not implemented yet\n' "$cmd" >&2
       return 2
       ;;
