@@ -1,0 +1,267 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func repoRootForDistTests(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	root := filepath.Clean(filepath.Join(wd, "..", ".."))
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatalf("expected go.mod at %s: %v", root, err)
+	}
+	return root
+}
+
+func readRepoFileForDistTests(t *testing.T, root, rel string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(data)
+}
+
+func TestVersionIsLinkerOverridable(t *testing.T) {
+	root := repoRootForDistTests(t)
+	cliSrc := readRepoFileForDistTests(t, root, "internal/cli/cli.go")
+	if !strings.Contains(cliSrc, "var Version = ") {
+		t.Fatalf("internal/cli/cli.go must declare `var Version = ...` so -ldflags -X works")
+	}
+
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	outBin := filepath.Join(t.TempDir(), "slophound"+ext)
+	cmd := exec.Command("go", "build", "-ldflags", "-X github.com/LendYourAI/slophound/internal/cli.Version=9.9.9-test", "-o", outBin, "./cmd/slophound")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build with -ldflags failed: %v\n%s", err, string(out))
+	}
+
+	verCmd := exec.Command(outBin, "--version")
+	out, err := verCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("slophound --version failed: %v\n%s", err, string(out))
+	}
+	want := "slophound 9.9.9-test"
+	if strings.TrimSpace(string(out)) != want {
+		t.Fatalf("--version = %q, want %q", strings.TrimSpace(string(out)), want)
+	}
+}
+
+func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
+	root := repoRootForDistTests(t)
+
+	shaPinRe := regexp.MustCompile(`@[0-9a-f]{40}(\s|$|#)`)
+	exprRe := regexp.MustCompile(`\$\{\{`)
+	cronTriggerRe := regexp.MustCompile(`(?m)^\s*(schedule|cron)\s*:`)
+
+	yamlFiles := []string{
+		"action.yml",
+		".github/workflows/check.yml",
+		".github/workflows/release.yml",
+	}
+
+	for _, rel := range yamlFiles {
+		content := readRepoFileForDistTests(t, root, rel)
+
+		// LF line endings invariant.
+		if strings.Contains(content, "\r") {
+			t.Errorf("%s contains CR (\\r) characters; must use LF line endings", rel)
+		}
+
+		// I2: Zero cron/schedule triggers.
+		if cronTriggerRe.MatchString(content) {
+			t.Errorf("%s must not define schedule/cron triggers (I2)", rel)
+		}
+
+		lines := strings.Split(content, "\n")
+		inRunBlock := false
+		runIndent := 0
+		for idx, rawLine := range lines {
+			lineNum := idx + 1
+			trimmed := strings.TrimSpace(rawLine)
+			indent := len(rawLine) - len(strings.TrimLeft(rawLine, " "))
+
+			if inRunBlock {
+				if trimmed != "" && indent <= runIndent {
+					inRunBlock = false
+				} else if exprRe.MatchString(rawLine) {
+					t.Errorf("%s:%d: expression ${{ ... }} found inside run: block (I1)", rel, lineNum)
+				}
+			}
+
+			// Strip leading YAML list marker "- " to inspect mapping key.
+			keyPart := strings.TrimPrefix(trimmed, "- ")
+			if strings.HasPrefix(keyPart, "run:") {
+				after := strings.TrimSpace(strings.TrimPrefix(keyPart, "run:"))
+				if after == "|" || after == "|-" || after == "|+" || after == ">" || after == ">-" {
+					inRunBlock = true
+					runIndent = indent
+				} else if exprRe.MatchString(after) {
+					t.Errorf("%s:%d: expression ${{ ... }} found in inline run: value (I1)", rel, lineNum)
+				}
+			}
+
+			// I2: Every uses: must be pinned to a 40-char hex SHA (local ./ paths excluded if any).
+			if strings.HasPrefix(keyPart, "uses:") {
+				usesVal := strings.TrimSpace(strings.TrimPrefix(keyPart, "uses:"))
+				if !strings.HasPrefix(usesVal, "./") && !shaPinRe.MatchString(usesVal) {
+					t.Errorf("%s:%d: action %q is not pinned to a 40-char commit SHA (I2)", rel, lineNum, usesVal)
+				}
+			}
+		}
+	}
+
+	// Validate action.yml contract.
+	actionYML := readRepoFileForDistTests(t, root, "action.yml")
+	for _, required := range []string{
+		"using: 'composite'",
+		"args:",
+		"base:",
+		"head:",
+		"pack:",
+		"format:",
+		"version:",
+		"exit-code:",
+		"SLOPHOUND_VERSION:",
+		"ACTION_PATH:",
+		"INPUT_ARGS:",
+		"INPUT_BASE:",
+		"INPUT_HEAD:",
+		"INPUT_PACK:",
+		"INPUT_FORMAT:",
+		"checksums.txt",
+		"sha256sum",
+		"shasum -a 256",
+		"actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
+	} {
+		if !strings.Contains(actionYML, required) {
+			t.Errorf("action.yml missing required element %q", required)
+		}
+	}
+	if regexp.MustCompile(`\beval\b`).MatchString(actionYML) {
+		t.Errorf("action.yml must not use eval")
+	}
+
+	// Validate release.yml contract.
+	releaseYML := readRepoFileForDistTests(t, root, ".github/workflows/release.yml")
+	for _, required := range []string{
+		"tags:",
+		"'v*'",
+		"contents: write",
+		"RELEASE_TAG: ${{ github.ref_name }}",
+		"go test -race ./...",
+		"CGO_ENABLED=0",
+		"github.com/LendYourAI/slophound/internal/cli.Version",
+		"linux",
+		"darwin",
+		"windows",
+		"amd64",
+		"arm64",
+		"checksums.txt",
+		"sha256sum",
+		"actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+		"actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
+		"softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65",
+	} {
+		if !strings.Contains(releaseYML, required) {
+			t.Errorf(".github/workflows/release.yml missing required element %q", required)
+		}
+	}
+	if strings.Contains(releaseYML, "pull_request_target") {
+		t.Errorf(".github/workflows/release.yml must not use pull_request_target")
+	}
+}
+
+func TestInstallersSafetyInvariants(t *testing.T) {
+	root := repoRootForDistTests(t)
+
+	installSH := readRepoFileForDistTests(t, root, "install.sh")
+	if strings.Contains(installSH, "\r") {
+		t.Errorf("install.sh contains CR (\\r) characters; must use LF line endings")
+	}
+	if regexp.MustCompile(`\beval\b`).MatchString(installSH) {
+		t.Errorf("install.sh must not use eval")
+	}
+	for _, required := range []string{
+		"SLOPHOUND_VERSION",
+		"SLOPHOUND_INSTALL_DIR",
+		"--version",
+		"--dir",
+		"--help",
+		"checksums.txt",
+		"sha256sum",
+		"shasum -a 256",
+		"go install github.com/LendYourAI/slophound/cmd/slophound@",
+	} {
+		if !strings.Contains(installSH, required) {
+			t.Errorf("install.sh missing required element %q", required)
+		}
+	}
+
+	if shBin, err := exec.LookPath("sh"); err == nil {
+		shPath := filepath.Join(root, "install.sh")
+		if out, err := exec.Command(shBin, "-n", shPath).CombinedOutput(); err != nil {
+			t.Errorf("sh -n install.sh failed: %v\n%s", err, string(out))
+		}
+		var stdout, stderr bytes.Buffer
+		helpCmd := exec.Command(shBin, shPath, "--help")
+		helpCmd.Stdout = &stdout
+		helpCmd.Stderr = &stderr
+		if err := helpCmd.Run(); err != nil {
+			t.Errorf("sh install.sh --help failed: %v\n%s", err, stderr.String())
+		} else if !strings.Contains(stdout.String(), "--version") {
+			t.Errorf("install.sh --help missing --version flag in output: %q", stdout.String())
+		}
+
+		// Reject path traversal in --version before any network call.
+		badCmd := exec.Command(shBin, shPath, "--version", "../evil")
+		if out, err := badCmd.CombinedOutput(); err == nil {
+			t.Errorf("install.sh --version ../evil unexpectedly succeeded: %s", string(out))
+		}
+	}
+
+	installPS1 := readRepoFileForDistTests(t, root, "install.ps1")
+	if regexp.MustCompile(`(?i)\b(Invoke-Expression|iex)\b`).MatchString(installPS1) {
+		t.Errorf("install.ps1 must not use Invoke-Expression / iex")
+	}
+	for _, required := range []string{
+		"$Version",
+		"$InstallDir",
+		"$NoPath",
+		"checksums.txt",
+		"Get-FileHash",
+		"SHA256",
+		"go install github.com/LendYourAI/slophound/cmd/slophound@",
+	} {
+		if !strings.Contains(installPS1, required) {
+			t.Errorf("install.ps1 missing required element %q", required)
+		}
+	}
+
+	if runtime.GOOS == "windows" {
+		if psBin, err := exec.LookPath("powershell"); err == nil {
+			psPath := filepath.Join(root, "install.ps1")
+			parseScript := `$e = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($env:SLOPHOUND_PS1_PATH, [ref]$null, [ref]$e); if ($e -and $e.Count -gt 0) { $e | ForEach-Object { Write-Error $_ }; exit 1 }`
+			psCmd := exec.Command(psBin, "-NoProfile", "-NonInteractive", "-Command", parseScript)
+			psCmd.Env = append(os.Environ(), "SLOPHOUND_PS1_PATH="+psPath)
+			if out, err := psCmd.CombinedOutput(); err != nil {
+				t.Errorf("PowerShell syntax check failed for install.ps1: %v\n%s", err, string(out))
+			}
+		}
+	}
+}

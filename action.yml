@@ -1,0 +1,322 @@
+name: 'Slophound'
+description: 'Deterministic diff guardrails, anti-slop checks, and stack-pack gates for coding agents.'
+
+inputs:
+  args:
+    description: 'Slophound CLI subcommand and arguments'
+    required: false
+    default: 'check'
+  base:
+    description: 'Base git ref for diff comparison'
+    required: false
+    default: ''
+  head:
+    description: 'Head git ref for diff comparison'
+    required: false
+    default: ''
+  pack:
+    description: 'Language stack pack to enable (for check)'
+    required: false
+    default: ''
+  format:
+    description: 'Output format (text, json, or github)'
+    required: false
+    default: 'github'
+  version:
+    description: 'Slophound release version tag (e.g. v0.2.0) or latest'
+    required: false
+    default: 'latest'
+
+outputs:
+  exit-code:
+    description: 'Exit code returned by slophound'
+    value: ${{ steps.run_slophound.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: resolve
+      name: Resolve or build slophound
+      shell: bash
+      env:
+        SLOPHOUND_VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+        ACTION_REF: ${{ github.action_ref }}
+        RUNNER_OS: ${{ runner.os }}
+        RUNNER_ARCH: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+
+        case "$RUNNER_OS" in
+          Linux) target_os="linux"; archive_ext="tar.gz"; bin_name="slophound" ;;
+          macOS) target_os="darwin"; archive_ext="tar.gz"; bin_name="slophound" ;;
+          Windows) target_os="windows"; archive_ext="zip"; bin_name="slophound.exe" ;;
+          *)
+            printf 'slophound action: unsupported runner OS: %s\n' "$RUNNER_OS" >&2
+            exit 2
+            ;;
+        esac
+
+        case "$RUNNER_ARCH" in
+          X64) target_arch="amd64" ;;
+          ARM64) target_arch="arm64" ;;
+          *)
+            printf 'slophound action: unsupported runner arch: %s\n' "$RUNNER_ARCH" >&2
+            exit 2
+            ;;
+        esac
+
+        version="${SLOPHOUND_VERSION:-latest}"
+        case "$version" in
+          ""|*/*|*..*)
+            printf 'slophound action: invalid version input: %s\n' "$version" >&2
+            exit 2
+            ;;
+        esac
+        if ! printf '%s' "$version" | grep -Eq '^[A-Za-z0-9._+-]+$'; then
+          printf 'slophound action: invalid characters in version input: %s\n' "$version" >&2
+          exit 2
+        fi
+
+        bin_dir="${RUNNER_TEMP}/slophound-bin"
+        mkdir -p -- "$bin_dir"
+        bin_path="${bin_dir}/${bin_name}"
+
+        mark_go_fallback() {
+          printf 'need_go=true\n' >> "$GITHUB_OUTPUT"
+          printf 'NEED_GO_BUILD=1\n' >> "$GITHUB_ENV"
+          printf 'SLOPHOUND_BIN=%s\n' "$bin_path" >> "$GITHUB_ENV"
+        }
+
+        if [ "$version" = "latest" ]; then
+          base_url="https://github.com/LendYourAI/slophound/releases/latest/download"
+          asset_glob="slophound_*_${target_os}_${target_arch}.${archive_ext}"
+        else
+          clean_ver="${version#v}"
+          tag="v${clean_ver}"
+          base_url="https://github.com/LendYourAI/slophound/releases/download/${tag}"
+          asset_glob="slophound_${clean_ver}_${target_os}_${target_arch}.${archive_ext}"
+        fi
+
+        tmp_dir=$(mktemp -d)
+        trap 'rm -rf -- "$tmp_dir"' EXIT
+
+        if ! curl -fsSL --proto '=https' --tlsv1.2 -- "${base_url}/checksums.txt" -o "${tmp_dir}/checksums.txt"; then
+          printf 'slophound action: release checksums unavailable (%s); falling back to Go source build\n' "$version"
+          mark_go_fallback
+          exit 0
+        fi
+
+        expected_sha=""
+        asset_name=""
+        while IFS= read -r line || [ -n "$line" ]; do
+          line=$(printf '%s' "$line" | tr -d '\r')
+          [ -n "$line" ] || continue
+          sha="${line%%[[:space:]]*}"
+          rest="${line#"$sha"}"
+          file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*\*\?//')
+          case "$file" in
+            */*|*..*|'') continue ;;
+          esac
+          # Match wildcard glob against checksums.txt filename cleanly via case.
+          # shellcheck disable=SC2254
+          case "$file" in
+            $asset_glob)
+              expected_sha=$(printf '%s' "$sha" | tr '[:upper:]' '[:lower:]')
+              asset_name="$file"
+              break
+              ;;
+          esac
+        done < "${tmp_dir}/checksums.txt"
+
+        if [ -z "$asset_name" ] || ! printf '%s' "$expected_sha" | grep -Eq '^[0-9a-f]{64}$'; then
+          printf 'slophound action: matching release asset (%s) not found in checksums.txt; falling back to Go source build\n' "$asset_glob"
+          mark_go_fallback
+          exit 0
+        fi
+
+        archive_path="${tmp_dir}/${asset_name}"
+        if ! curl -fsSL --proto '=https' --tlsv1.2 -- "${base_url}/${asset_name}" -o "$archive_path"; then
+          printf 'slophound action: release archive %s unavailable; falling back to Go source build\n' "$asset_name"
+          mark_go_fallback
+          exit 0
+        fi
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual_sha=$(sha256sum -- "$archive_path" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')
+        elif command -v shasum >/dev/null 2>&1; then
+          actual_sha=$(shasum -a 256 -- "$archive_path" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')
+        else
+          printf 'slophound action: neither sha256sum nor shasum is available to verify %s\n' "$asset_name" >&2
+          exit 1
+        fi
+
+        if [ "$actual_sha" != "$expected_sha" ]; then
+          printf 'slophound action: SHA256 checksum mismatch for %s (expected %s, got %s)\n' "$asset_name" "$expected_sha" "$actual_sha" >&2
+          exit 1
+        fi
+
+        extract_dir="${tmp_dir}/extract"
+        mkdir -p -- "$extract_dir"
+        if [ "$archive_ext" = "tar.gz" ]; then
+          tar -xzf "$archive_path" -C "$extract_dir"
+        else
+          if command -v unzip >/dev/null 2>&1; then
+            unzip -q -o -- "$archive_path" -d "$extract_dir"
+          else
+            powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '$archive_path' -DestinationPath '$extract_dir' -Force"
+          fi
+        fi
+
+        if [ ! -f "${extract_dir}/${bin_name}" ]; then
+          printf 'slophound action: extracted archive %s did not contain %s\n' "$asset_name" "$bin_name" >&2
+          exit 1
+        fi
+
+        cp -- "${extract_dir}/${bin_name}" "$bin_path"
+        chmod +x -- "$bin_path"
+
+        printf 'need_go=false\n' >> "$GITHUB_OUTPUT"
+        printf 'NEED_GO_BUILD=0\n' >> "$GITHUB_ENV"
+        printf 'SLOPHOUND_BIN=%s\n' "$bin_path" >> "$GITHUB_ENV"
+
+    - name: Setup Go fallback
+      if: steps.resolve.outputs.need_go == 'true'
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      with:
+        go-version: '1.21'
+        cache: false
+
+    - name: Build slophound from source
+      if: steps.resolve.outputs.need_go == 'true'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ -z "${SLOPHOUND_BIN:-}" ]; then
+          printf 'slophound action: SLOPHOUND_BIN is not set\n' >&2
+          exit 2
+        fi
+        mkdir -p -- "$(dirname -- "$SLOPHOUND_BIN")"
+        build_out="$SLOPHOUND_BIN"
+        if command -v cygpath >/dev/null 2>&1; then
+          build_out=$(cygpath -m -- "$SLOPHOUND_BIN")
+        fi
+        (cd -- "$ACTION_PATH" && CGO_ENABLED=0 go build -trimpath -o "$build_out" ./cmd/slophound)
+        chmod +x -- "$SLOPHOUND_BIN"
+
+    - id: run_slophound
+      name: Run slophound
+      shell: bash
+      env:
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_HEAD: ${{ inputs.head }}
+        INPUT_PACK: ${{ inputs.pack }}
+        INPUT_FORMAT: ${{ inputs.format }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "${SLOPHOUND_BIN:-}" ] || [ ! -x "$SLOPHOUND_BIN" ]; then
+          printf 'slophound action: resolved binary not executable: %s\n' "${SLOPHOUND_BIN:-<empty>}" >&2
+          exit 2
+        fi
+
+        args=()
+        if [ -n "$INPUT_ARGS" ]; then
+          set -f
+          cur=""
+          in_token=0
+          quote=""
+          len=${#INPUT_ARGS}
+          idx=0
+          while [ "$idx" -lt "$len" ]; do
+            ch=${INPUT_ARGS:$idx:1}
+            if [ -n "$quote" ]; then
+              if [ "$ch" = "$quote" ]; then
+                quote=""
+              elif [ "$quote" = '"' ] && [ "$ch" = '\' ] && [ $((idx + 1)) -lt "$len" ]; then
+                idx=$((idx + 1))
+                cur="${cur}${INPUT_ARGS:$idx:1}"
+              else
+                cur="${cur}${ch}"
+              fi
+            else
+              case "$ch" in
+                "'"|'"')
+                  quote="$ch"
+                  in_token=1
+                  ;;
+                ' '|$'\t'|$'\n'|$'\r')
+                  if [ "$in_token" -eq 1 ]; then
+                    args+=("$cur")
+                    cur=""
+                    in_token=0
+                  fi
+                  ;;
+                '\')
+                  in_token=1
+                  if [ $((idx + 1)) -lt "$len" ]; then
+                    idx=$((idx + 1))
+                    cur="${cur}${INPUT_ARGS:$idx:1}"
+                  fi
+                  ;;
+                *)
+                  cur="${cur}${ch}"
+                  in_token=1
+                  ;;
+              esac
+            fi
+            idx=$((idx + 1))
+          done
+          if [ -n "$quote" ]; then
+            printf 'slophound action: unterminated quote in args input\n' >&2
+            exit 2
+          fi
+          if [ "$in_token" -eq 1 ]; then
+            args+=("$cur")
+          fi
+          set +f
+        fi
+
+        if [ "${#args[@]}" -eq 0 ]; then
+          args=("check")
+        fi
+
+        has_flag() {
+          local flag="$1"
+          local item
+          for item in "${args[@]}"; do
+            case "$item" in
+              "$flag"|"$flag"=*) return 0 ;;
+            esac
+          done
+          return 1
+        }
+
+        subcmd="${args[0]}"
+        if [ "$subcmd" = "check" ] || [ "$subcmd" = "pr-meta" ]; then
+          if [ -n "$INPUT_BASE" ] && ! has_flag "--base"; then
+            args+=("--base" "$INPUT_BASE")
+          fi
+          if [ -n "$INPUT_HEAD" ] && ! has_flag "--head"; then
+            args+=("--head" "$INPUT_HEAD")
+          fi
+        fi
+
+        if [ "$subcmd" = "check" ]; then
+          if [ -n "$INPUT_PACK" ] && ! has_flag "--pack"; then
+            args+=("--pack" "$INPUT_PACK")
+          fi
+          if [ -n "$INPUT_FORMAT" ] && ! has_flag "--format"; then
+            args+=("--format" "$INPUT_FORMAT")
+          fi
+        fi
+
+        set +e
+        "$SLOPHOUND_BIN" "${args[@]}"
+        rc=$?
+        set -e
+        printf 'exit-code=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+        exit "$rc"
