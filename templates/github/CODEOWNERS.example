@@ -1,0 +1,10 @@
+# Protected tooling, workflow, and core rule files require human maintainer review.
+# Replace @your-org/maintainers with your GitHub usernames or team handles.
+/.github/                  @your-org/maintainers
+/.agents/                  @your-org/maintainers
+/.claude/                  @your-org/maintainers
+/AGENTS.md                 @your-org/maintainers
+/CLAUDE.md                 @your-org/maintainers
+/.slophound.json           @your-org/maintainers
+/skills/                   @your-org/maintainers
+/personas/                 @your-org/maintainers
