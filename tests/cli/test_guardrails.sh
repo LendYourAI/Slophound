@@ -614,9 +614,9 @@ else
   fail "pr_meta_rejects_empty_summary_and_unfilled_verification" "empty_sum=$empty_sum_rc unfilled_ver=$unfilled_ver_rc"
 fi
 
-# 9. --pack php-vanilla skips gracefully when pack runner is absent; traversal flags fail with exit 2.
+# 9. Unknown --pack skips gracefully when pack runner is absent; traversal flags fail with exit 2.
 set +e
-pack_out=$(sh -- "$SLOPHOUND_BIN" check --repo-dir "$COMMENT_REPO" --staged --pack php-vanilla 2>&1)
+pack_out=$(sh -- "$SLOPHOUND_BIN" check --repo-dir "$COMMENT_REPO" --staged --pack unknown-pack 2>&1)
 pack_rc=$?
 trav_rc=0
 sh -- "$SLOPHOUND_BIN" check --repo-dir "$COMMENT_REPO" --staged --allowed "../evil/**" >/dev/null 2>&1 || trav_rc=$?
@@ -625,6 +625,81 @@ if [ "$pack_rc" -eq 0 ] && [ "$trav_rc" -eq 2 ]; then
   pass "check_pack_skips_missing_and_rejects_traversal_flags"
 else
   fail "check_pack_skips_missing_and_rejects_traversal_flags" "pack_rc=$pack_rc trav_rc=$trav_rc out=$pack_out"
+fi
+
+# 9b. I4: Non-PHP repo without php-vanilla enabled passes slophound check cleanly;
+#     with php-vanilla enabled (via .slophound.json or --pack), PHP violations fail and clean PHP passes.
+NON_PHP_REPO="$TMP_ROOT_HOST/repo-i4-non-php"
+init_test_repo "$NON_PHP_REPO"
+mkdir -p -- "$NON_PHP_REPO/src"
+cat >"$NON_PHP_REPO/.slophound.json" <<'EOF'
+{
+  "version": 1,
+  "packs": [],
+  "allowed_paths": ["src/**"],
+  "protected_paths": [],
+  "held_paths": []
+}
+EOF
+printf 'print("hello")\n' >"$NON_PHP_REPO/src/main.py"
+commit_all "$NON_PHP_REPO" "chore: base"
+(
+  cd -- "$NON_PHP_REPO"
+  printf 'print("updated")\n' >"src/main.py"
+  git add -- "src/main.py"
+)
+set +e
+non_php_out=$(sh -- "$SLOPHOUND_BIN" check --repo-dir "$NON_PHP_REPO" --staged 2>&1)
+non_php_rc=$?
+set -e
+if [ "$non_php_rc" -eq 0 ]; then
+  pass "i4_non_php_repo_without_pack_passes_cleanly"
+else
+  fail "i4_non_php_repo_without_pack_passes_cleanly" "rc=$non_php_rc out=$non_php_out"
+fi
+
+PHP_PACK_REPO="$TMP_ROOT_HOST/repo-php-pack-enabled"
+init_test_repo "$PHP_PACK_REPO"
+mkdir -p -- "$PHP_PACK_REPO/src"
+cat >"$PHP_PACK_REPO/.slophound.json" <<'EOF'
+{
+  "version": 1,
+  "packs": ["php-vanilla"],
+  "allowed_paths": ["src/**"],
+  "protected_paths": [],
+  "held_paths": []
+}
+EOF
+printf '<?php\ndeclare(strict_types=1);\nfinal class Base {}\n' >"$PHP_PACK_REPO/src/Base.php"
+commit_all "$PHP_PACK_REPO" "chore: base"
+(
+  cd -- "$PHP_PACK_REPO"
+  printf '<?php\nclass Bad {}\n' >"src/Bad.php"
+  git add -- "src/Bad.php"
+)
+set +e
+php_bad_out=$(sh -- "$SLOPHOUND_BIN" check --repo-dir "$PHP_PACK_REPO" --staged 2>&1)
+php_bad_rc=$?
+set -e
+if [ "$php_bad_rc" -eq 1 ] && printf '%s' "$php_bad_out" | grep -q 'strict-types'; then
+  pass "php_vanilla_pack_enforced_when_enabled_in_config"
+else
+  fail "php_vanilla_pack_enforced_when_enabled_in_config" "rc=$php_bad_rc out=$php_bad_out"
+fi
+
+(
+  cd -- "$PHP_PACK_REPO"
+  printf '<?php\ndeclare(strict_types=1);\nfinal class Good {}\n' >"src/Bad.php"
+  git add -- "src/Bad.php"
+)
+set +e
+php_good_out=$(sh -- "$SLOPHOUND_BIN" check --repo-dir "$PHP_PACK_REPO" --staged 2>&1)
+php_good_rc=$?
+set -e
+if [ "$php_good_rc" -eq 0 ]; then
+  pass "php_vanilla_pack_passes_clean_php_when_enabled"
+else
+  fail "php_vanilla_pack_passes_clean_php_when_enabled" "rc=$php_good_rc out=$php_good_out"
 fi
 
 # 10. CLI --allowed/--protected overrides, --skip-paths/--skip-secrets, secret in -dash.txt, and pr-meta via stdin.

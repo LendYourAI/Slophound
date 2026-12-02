@@ -146,30 +146,68 @@ php_total=0
 php_failed=0
 not_run="none"
 
+resolve_php_bin() {
+  if [ -n "${SLOPHOUND_PHP:-}" ] && [ -x "${SLOPHOUND_PHP}" ]; then
+    printf '%s\n' "${SLOPHOUND_PHP}"
+    return 0
+  fi
+  if command -v php >/dev/null 2>&1; then
+    command -v php
+    return 0
+  fi
+  if [ -x "/c/xampp/php/php.exe" ]; then
+    printf '%s\n' "/c/xampp/php/php.exe"
+    return 0
+  fi
+  return 1
+}
+
 if [ -f "$ROOT_DIR/tests/php-vanilla/run.php" ]; then
   log_stage "Running php-vanilla tests"
-  if command -v php >/dev/null 2>&1; then
-    set +e
-    php -- "$ROOT_DIR/tests/php-vanilla/run.php" >"$tmp_out" 2>&1
-    php_rc=$?
-    set -e
-    cat -- "$tmp_out"
-    php_pass_count=$(grep -c '^\[PASS\]' -- "$tmp_out" || true)
-    php_fail_count=$(grep -c '^\[FAIL\]' -- "$tmp_out" || true)
-    if [ "$php_pass_count" -eq 0 ] && [ "$php_fail_count" -eq 0 ]; then
-      if [ "$php_rc" -eq 0 ]; then
-        php_pass_count=1
-      else
-        php_fail_count=1
+  if php_bin=$(resolve_php_bin); then
+    php_lint_failures=0
+    while IFS= read -r php_rel_file; do
+      [ -n "$php_rel_file" ] || continue
+      if ! (cd -- "$ROOT_DIR" && "$php_bin" -l "$php_rel_file" >/dev/null 2>&1); then
+        (cd -- "$ROOT_DIR" && "$php_bin" -l "$php_rel_file" >&2) || true
+        php_lint_failures=$((php_lint_failures + 1))
+      fi
+    done <<EOF
+$(cd -- "$ROOT_DIR" && find packs tests -type f -name '*.php' 2>/dev/null)
+EOF
+    if [ -f "$ROOT_DIR/packs/php-vanilla/bin/guardrails" ]; then
+      if ! (cd -- "$ROOT_DIR" && "$php_bin" -l "packs/php-vanilla/bin/guardrails" >/dev/null 2>&1); then
+        (cd -- "$ROOT_DIR" && "$php_bin" -l "packs/php-vanilla/bin/guardrails" >&2) || true
+        php_lint_failures=$((php_lint_failures + 1))
       fi
     fi
-    php_passed=$php_pass_count
-    php_total=$((php_pass_count + php_fail_count))
-    if [ "$php_rc" -ne 0 ] || [ "$php_fail_count" -ne 0 ]; then
+
+    if [ "$php_lint_failures" -ne 0 ]; then
       php_failed=1
+      php_total=1
+    else
+      set +e
+      (cd -- "$ROOT_DIR" && "$php_bin" -f "tests/php-vanilla/run.php") >"$tmp_out" 2>&1
+      php_rc=$?
+      set -e
+      cat -- "$tmp_out"
+      php_pass_count=$(grep -c '^\[PASS\]' -- "$tmp_out" || true)
+      php_fail_count=$(grep -c '^\[FAIL\]' -- "$tmp_out" || true)
+      if [ "$php_pass_count" -eq 0 ] && [ "$php_fail_count" -eq 0 ]; then
+        if [ "$php_rc" -eq 0 ]; then
+          php_pass_count=1
+        else
+          php_fail_count=1
+        fi
+      fi
+      php_passed=$php_pass_count
+      php_total=$((php_pass_count + php_fail_count))
+      if [ "$php_rc" -ne 0 ] || [ "$php_fail_count" -ne 0 ]; then
+        php_failed=1
+      fi
     fi
   else
-    not_run="php-vanilla (php binary not found on PATH)"
+    not_run="php-vanilla (php binary not found)"
   fi
 else
   not_run="php-vanilla (tests/php-vanilla/run.php not yet present)"

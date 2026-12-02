@@ -521,14 +521,37 @@ $cli_packs"
 
       pack_runner="$SLOPHOUND_ROOT/packs/$pack_name/bin/guardrails"
       if [ -f "$pack_runner" ]; then
+        first_line=""
+        IFS= read -r first_line < "$pack_runner" || true
         set +e
         (
-          set -- --repo-dir "$repo_dir"
+          norm_repo=$(paths__normalize_path "$repo_dir")
+          set -- --repo-dir "$norm_repo"
           [ "$staged" -eq 1 ] && set -- "$@" --staged
           [ -n "$base_ref" ] && set -- "$@" --base "$base_ref"
           [ -n "$head_ref" ] && set -- "$@" --head "$head_ref"
           [ -n "$range_spec" ] && set -- "$@" --range "$range_spec"
-          sh -- "$pack_runner" "$@"
+          case "$first_line" in
+            *php*)
+              php_bin=""
+              if [ -n "${SLOPHOUND_PHP:-}" ] && [ -x "${SLOPHOUND_PHP}" ]; then
+                php_bin=${SLOPHOUND_PHP}
+              elif command -v php >/dev/null 2>&1; then
+                php_bin=$(command -v php)
+              elif [ -x "/c/xampp/php/php.exe" ]; then
+                php_bin="/c/xampp/php/php.exe"
+              fi
+              if [ -z "$php_bin" ]; then
+                printf 'slophound check: php binary not found for pack "%s"\n' "$pack_name" >&2
+                exit 2
+              fi
+              norm_runner=$(paths__normalize_path "$pack_runner")
+              "$php_bin" -f "$norm_runner" -- "$@"
+              ;;
+            *)
+              sh -- "$pack_runner" "$@"
+              ;;
+          esac
         )
         pack_rc=$?
         set -e
