@@ -45,7 +45,7 @@ case "$ver_out" in
 esac
 
 set +e
-sh -- "$SLOPHOUND_BIN" sweep >/dev/null 2>&1
+sh -- "$SLOPHOUND_BIN" sync >/dev/null 2>&1
 stub_rc=$?
 sh -- "$SLOPHOUND_BIN" --unknown-flag >/dev/null 2>&1
 bad_flag_rc=$?
