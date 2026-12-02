@@ -385,6 +385,7 @@ func runValidate(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // ParseText parses either JSON or GitHub Issue Form Markdown into a normalized contract map.
 func ParseText(raw, titleOverride, idOverride, sourceName string) (map[string]any, error) {
+	raw = strings.TrimPrefix(raw, "\xef\xbb\xbf")
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, "{") {
 		obj, err := decodeJSONObject(raw, sourceName)

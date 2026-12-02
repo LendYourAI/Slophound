@@ -79,13 +79,13 @@ func TestPRMetaValidationAndCodeowners(t *testing.T) {
 		t.Fatalf("expected CODEOWNERS notice, got %s", out.String())
 	}
 
-	// Stdin body works too.
+	// Stdin body works too (including with leading UTF-8 BOM).
 	out.Reset()
 	errBuf.Reset()
 	rc = RunPRMeta([]string{
 		"--title", "feat(guardrails): stdin body check",
 		"--branch", "feat/3-stdin-check",
-	}, strings.NewReader(validPRBody), &out, &errBuf)
+	}, strings.NewReader("\xef\xbb\xbf"+validPRBody), &out, &errBuf)
 	if rc != 0 {
 		t.Fatalf("stdin pr-meta rc=%d err=%s", rc, errBuf.String())
 	}

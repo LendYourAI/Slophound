@@ -220,6 +220,7 @@ func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // ValidateMetadata checks PR branch, conventional title, issue links, summary, and verification block.
 func ValidateMetadata(title, branch, body string) []string {
+	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
 	var errs []string
 
 	if !board.IsValidBranchName(branch) {
