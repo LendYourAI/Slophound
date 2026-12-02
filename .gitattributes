@@ -1,6 +1,6 @@
 * text=auto eol=lf
 *.sh text eol=lf
-*.php text eol=lf
+*.go text eol=lf
 *.json text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
@@ -11,3 +11,5 @@
 *.webp binary
 *.avif binary
 *.woff2 binary
+testdata/** linguist-vendored
+internal/packs/**/testdata/** linguist-vendored

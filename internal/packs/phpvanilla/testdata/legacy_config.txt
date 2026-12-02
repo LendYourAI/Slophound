@@ -1,0 +1,43 @@
+<?php
+declare(strict_types=1);
+
+return [
+    'paths' => [
+        'php' => ['src', 'bin', 'tests'],
+        'source' => ['src', 'bin', 'tools'],
+        'templates' => ['ui'],
+        'migrations' => ['database/migrations'],
+        'css' => ['public/assets/css'],
+        'js' => ['public/assets/js'],
+        'html' => ['ui', 'public'],
+        'bin' => ['bin'],
+    ],
+    'tokensCssPath' => 'public/assets/css/tokens.css',
+    'namespaces' => [
+        'root' => 'Custom\\',
+        'kernel' => 'Custom\\Kernel\\',
+        'modules' => 'Custom\\Modules\\',
+    ],
+    'kernelDir' => 'src/Kernel',
+    'modulesDir' => 'src/Modules',
+    'dataDirs' => ['Data', 'src/Kernel/Database'],
+    'domainSubdir' => 'Domain',
+    'contractsSubdir' => 'Domain/Contracts',
+    'dependsOn' => [
+        'Billing' => ['Auth'],
+        'Auth' => [],
+    ],
+    'owners' => [
+        'httpRequest' => ['src/Kernel/Http/'],
+        'env' => ['src/Kernel/Config/Env.php'],
+        'clock' => ['src/Kernel/Clock/'],
+        'processAllowlist' => ['tools/Git/GitRunner.php'],
+        'rawOutputAllowlist' => ['ui/copy.php'],
+        'policyExemptionDirs' => [],
+    ],
+    'migration' => [
+        'filenamePattern' => '/^\d{14}_[a-z0-9_]+\.sql$/',
+        'requireTimeouts' => true,
+        'noTransactionMarker' => '-- migrate:no-transaction',
+    ],
+];

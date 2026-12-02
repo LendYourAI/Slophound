@@ -32,6 +32,13 @@ type Pack interface {
 	Check(ctx CheckInput) []Finding
 }
 
+// ErrorPack is an optional Pack extension for packs that validate configuration
+// or exception files and surface runtime/configuration errors (CLI exit code 2).
+type ErrorPack interface {
+	Pack
+	CheckWithError(ctx CheckInput) ([]Finding, error)
+}
+
 // Registry stores registered packs and optional aliases (such as golang -> go).
 type Registry struct {
 	packs   map[string]Pack

@@ -1,0 +1,15 @@
+<?php
+declare(strict_types=1);
+final class BadRepo {
+    public function find(PDO $pdo, string $id, string $table, array $ids): void {
+        $a = "SELECT id FROM users WHERE id = $id";
+        $b = 'SELECT id FROM users WHERE id = ' . $id;
+        $c = sprintf('DELETE FROM users WHERE id = %s', $id);
+        $d = 'SELECT id FROM users WHERE id IN (' . implode(',', $ids) . ')';
+        $e = "UPDATE {$table} SET name = 'x'";
+        $f = "DELETE FROM {$table}";
+        $g = "INSERT INTO {$table} (id) VALUES (:id)";
+        $h = "SELECT * FROM {$table}";
+        $i = "SELECT u.id AS uid FROM users u WHERE id = {$id}";
+    }
+}

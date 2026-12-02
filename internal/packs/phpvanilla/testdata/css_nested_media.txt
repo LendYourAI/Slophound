@@ -1,0 +1,8 @@
+@layer components {
+  .c-button {
+    @media (min-width: 48rem) {
+      color: #ff0000;
+      padding: 16px;
+    }
+  }
+}
