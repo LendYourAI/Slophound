@@ -1,0 +1,327 @@
+#!/bin/sh
+set -eu
+
+SLOPHOUND_VERSION="0.1.0"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SLOPHOUND_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+
+. "$SLOPHOUND_ROOT/lib/json.sh"
+. "$SLOPHOUND_ROOT/lib/config.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: slophound <command> [options]
+
+Commands:
+  init [--force] [--no-labels] [--pack <name>] [target-dir]
+      Install canonical skills, personas, .claude/agents/ shims,
+      .github/ templates, CODEOWNERS, and .slophound.json into target-dir.
+  sweep       Sweep expired task-board leases (planned)
+  claim       Claim a status:ready issue safely (planned)
+  ping        Renew an active task lease (planned)
+  pause       Pause active work under status:paused-quota (planned)
+  check       Run configured repository guardrails (planned)
+  pr-meta     Validate PR metadata and verification block (planned)
+  contract    Validate task contract JSON/issue fields (planned)
+  verify      Record and inspect block verification ledger (planned)
+  sync        Sync canonical skills and templates downstream (planned)
+
+Options:
+  -h, --help      Show this help message
+  -V, --version   Show slophound version
+
+Exit codes:
+  0  Success
+  1  Check or validation failure
+  2  Usage, configuration, or unimplemented command error
+EOF
+}
+
+init_usage() {
+  cat <<'EOF'
+Usage: slophound init [--force] [--no-labels] [--pack <name>] [target-dir]
+
+Options:
+  --force         Overwrite existing managed files and .slophound.json
+  --no-labels     Skip creating status:* GitHub labels via gh
+  --pack <name>   Enable a stack pack in .slophound.json (repeatable)
+  -h, --help      Show init usage
+EOF
+}
+
+copy_managed_file() {
+  src=$1
+  dst=$2
+  force=$3
+
+  if [ -e "$dst" ] && [ "$force" -ne 1 ]; then
+    return 0
+  fi
+
+  mkdir -p -- "$(dirname -- "$dst")"
+  cp -- "$src" "$dst"
+}
+
+write_claude_shim() {
+  dst=$1
+  force=$2
+  name=$3
+  desc=$4
+  tools=$5
+  body=$6
+
+  if [ -e "$dst" ] && [ "$force" -ne 1 ]; then
+    return 0
+  fi
+
+  mkdir -p -- "$(dirname -- "$dst")"
+  cat > "$dst" <<EOF
+---
+name: $name
+description: $desc
+tools: $tools
+---
+
+$body
+EOF
+}
+
+seed_github_labels() {
+  target_dir=$1
+
+  if ! command -v gh >/dev/null 2>&1; then
+    return 0
+  fi
+
+  # Run git inside a subshell cd so native Windows git works even with MSYS_NO_PATHCONV=1.
+  remote_url=$(
+    cd -- "$target_dir" 2>/dev/null || exit 0
+    git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+    git remote get-url origin 2>/dev/null || true
+  )
+  case "$remote_url" in
+    *github.com*) ;;
+    *) return 0 ;;
+  esac
+
+  (
+    cd -- "$target_dir" || exit 0
+    gh label create "status:ready" --color "0E8A16" --description "Unclaimed slice ready for pickup" --force >/dev/null 2>&1 || true
+    gh label create "status:in-progress" --color "1D76DB" --description "Actively worked with 3h lease" --force >/dev/null 2>&1 || true
+    gh label create "status:needs-review" --color "D93F0B" --description "Ready for independent second-AI PR review" --force >/dev/null 2>&1 || true
+    gh label create "status:paused-quota" --color "FBCA04" --description "Paused on AI quota window with 6h hold" --force >/dev/null 2>&1 || true
+    gh label create "status:changes-requested" --color "B60205" --description "Independent review requested fixes" --force >/dev/null 2>&1 || true
+    gh label create "status:approved" --color "2EA44F" --description "Approved by independent AI review" --force >/dev/null 2>&1 || true
+    gh label create "status:done" --color "5319E7" --description "Completed and merged to main" --force >/dev/null 2>&1 || true
+  )
+}
+
+cmd_init() {
+  force=0
+  no_labels=0
+  packs_csv=""
+  target_dir=""
+  end_of_opts=0
+
+  while [ "$#" -gt 0 ]; do
+    arg=$1
+    if [ "$end_of_opts" -eq 0 ]; then
+      case "$arg" in
+        --)
+          end_of_opts=1
+          shift
+          continue
+          ;;
+        --force)
+          force=1
+          shift
+          continue
+          ;;
+        --no-labels)
+          no_labels=1
+          shift
+          continue
+          ;;
+        --pack)
+          if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+            printf 'slophound init: --pack requires a value\n' >&2
+            return 2
+          fi
+          if [ -z "$packs_csv" ]; then
+            packs_csv=$2
+          else
+            packs_csv="$packs_csv,$2"
+          fi
+          shift 2
+          continue
+          ;;
+        --pack=*)
+          pack_val=${arg#--pack=}
+          if [ -z "$pack_val" ]; then
+            printf 'slophound init: --pack requires a value\n' >&2
+            return 2
+          fi
+          if [ -z "$packs_csv" ]; then
+            packs_csv=$pack_val
+          else
+            packs_csv="$packs_csv,$pack_val"
+          fi
+          shift
+          continue
+          ;;
+        -h|--help)
+          init_usage
+          return 0
+          ;;
+        -*)
+          printf 'slophound init: unknown option: %s\n' "$arg" >&2
+          return 2
+          ;;
+      esac
+    fi
+
+    if [ -n "$target_dir" ]; then
+      printf 'slophound init: unexpected argument: %s\n' "$arg" >&2
+      return 2
+    fi
+    target_dir=$arg
+    shift
+  done
+
+  if [ -z "$target_dir" ]; then
+    target_dir="."
+  fi
+
+  mkdir -p -- "$target_dir"
+
+  # Install canonical skills into both skills/ and .agents/skills/.
+  for skill_name in task-board-claim slice-spec-and-verify independent-pr-review; do
+    src_skill="$SLOPHOUND_ROOT/skills/$skill_name/SKILL.md"
+    if [ ! -f "$src_skill" ]; then
+      printf 'slophound init: missing canonical skill %s\n' "$src_skill" >&2
+      return 2
+    fi
+    copy_managed_file "$src_skill" "$target_dir/skills/$skill_name/SKILL.md" "$force"
+    copy_managed_file "$src_skill" "$target_dir/.agents/skills/$skill_name/SKILL.md" "$force"
+  done
+
+  # Install canonical personas into both personas/ and .agents/personas/.
+  for persona_name in spec-architect principal-craftsman ui-art-director adversarial-breaker reality-checker; do
+    src_persona="$SLOPHOUND_ROOT/personas/$persona_name.md"
+    if [ ! -f "$src_persona" ]; then
+      printf 'slophound init: missing canonical persona %s\n' "$src_persona" >&2
+      return 2
+    fi
+    copy_managed_file "$src_persona" "$target_dir/personas/$persona_name.md" "$force"
+    copy_managed_file "$src_persona" "$target_dir/.agents/personas/$persona_name.md" "$force"
+  done
+
+  # Install Claude Code subagent shims under .claude/agents/.
+  write_claude_shim "$target_dir/.claude/agents/spec-architect.md" "$force" \
+    "spec-architect" \
+    "Decompose a claimed GitHub Issue into 1-4 verified implementation blocks with formal preconditions, postconditions, invariants, and test plans before coding." \
+    "Read, Grep, Glob, Bash" \
+    'Read `AGENTS.md`, `.agents/personas/spec-architect.md`, and `.agents/skills/slice-spec-and-verify/SKILL.md`, then execute the Spec Architect workflow for the requested task. Load only the `docs/*.md` files relevant to the slice.'
+
+  write_claude_shim "$target_dir/.claude/agents/principal-craftsman.md" "$force" \
+    "principal-craftsman" \
+    "Implement clean portable POSIX sh modules, stack packs, and deterministic offline tests without AI bloat." \
+    "Read, Grep, Glob, Edit, Write, Bash" \
+    'Read `AGENTS.md`, `.agents/personas/principal-craftsman.md`, and `.agents/skills/slice-spec-and-verify/SKILL.md`, then implement the requested slice cleanly within module boundaries.'
+
+  write_claude_shim "$target_dir/.claude/agents/ui-art-director.md" "$force" \
+    "ui-art-director" \
+    "Craft crisp human documentation, CLI output, and templates free of AI hype buzzwords." \
+    "Read, Grep, Glob, Edit, Write, Bash" \
+    'Read `AGENTS.md` and `.agents/personas/ui-art-director.md`, then implement or refine the requested documentation, templates, or CLI copy.'
+
+  write_claude_shim "$target_dir/.claude/agents/adversarial-breaker.md" "$force" \
+    "adversarial-breaker" \
+    "Red-team a slice or diff for concrete shell-quoting, path/rename/symlink bypasses, and secret/CI security flaws without security theater." \
+    "Read, Grep, Glob, Edit, Write, Bash" \
+    'Read `AGENTS.md`, `.agents/personas/adversarial-breaker.md`, and `docs/security.md`, then audit or write adversarial tests for the target slice.'
+
+  write_claude_shim "$target_dir/.claude/agents/reality-checker.md" "$force" \
+    "reality-checker" \
+    "Pre-PR gatekeeper that defaults to NEEDS WORK until empirical tests and diff checks prove every invariant passes." \
+    "Read, Grep, Glob, Bash" \
+    'Read `AGENTS.md`, `.agents/personas/reality-checker.md`, and `.agents/skills/slice-spec-and-verify/SKILL.md`, then verify the current branch empirically before marking any PR ready for review.'
+
+  write_claude_shim "$target_dir/.claude/agents/independent-pr-reviewer.md" "$force" \
+    "independent-pr-reviewer" \
+    "Review a status:needs-review pull request in a fresh context (reviewer != author) and submit a formal GitHub APPROVE or REQUEST_CHANGES review." \
+    "Read, Grep, Glob, Bash" \
+    'Read `AGENTS.md` and `.agents/skills/independent-pr-review/SKILL.md`, confirm you did not author the target PR, audit the diff against repository standards, and submit the structured GitHub PR review.'
+
+  # Install GitHub issue/PR templates and CODEOWNERS.
+  copy_managed_file \
+    "$SLOPHOUND_ROOT/templates/github/ISSUE_TEMPLATE/task-slice.yml" \
+    "$target_dir/.github/ISSUE_TEMPLATE/task-slice.yml" \
+    "$force"
+  copy_managed_file \
+    "$SLOPHOUND_ROOT/templates/github/ISSUE_TEMPLATE/config.yml" \
+    "$target_dir/.github/ISSUE_TEMPLATE/config.yml" \
+    "$force"
+  copy_managed_file \
+    "$SLOPHOUND_ROOT/templates/github/pull_request_template.md" \
+    "$target_dir/.github/pull_request_template.md" \
+    "$force"
+  copy_managed_file \
+    "$SLOPHOUND_ROOT/templates/github/CODEOWNERS.example" \
+    "$target_dir/.github/CODEOWNERS" \
+    "$force"
+
+  # Write default .slophound.json unless already present without --force.
+  cfg_dst="$target_dir/.slophound.json"
+  if [ ! -e "$cfg_dst" ] || [ "$force" -eq 1 ]; then
+    json_write_default_config "$cfg_dst" "$packs_csv"
+  fi
+
+  if [ "$no_labels" -eq 0 ]; then
+    seed_github_labels "$target_dir"
+  fi
+
+  printf 'slophound: initialized repository governance in %s\n' "$target_dir"
+  return 0
+}
+
+main() {
+  if [ "$#" -eq 0 ]; then
+    usage >&2
+    return 2
+  fi
+
+  cmd=$1
+  shift
+
+  case "$cmd" in
+    -h|--help|help)
+      usage
+      return 0
+      ;;
+    -V|--version|version)
+      printf 'slophound %s\n' "$SLOPHOUND_VERSION"
+      return 0
+      ;;
+    init)
+      cmd_init "$@"
+      return $?
+      ;;
+    sweep|claim|ping|pause|check|pr-meta|contract|verify|sync)
+      printf 'slophound: subcommand %s is not implemented yet\n' "$cmd" >&2
+      return 2
+      ;;
+    -*)
+      printf 'slophound: unknown option: %s\n' "$cmd" >&2
+      usage >&2
+      return 2
+      ;;
+    *)
+      printf 'slophound: unknown command: %s\n' "$cmd" >&2
+      usage >&2
+      return 2
+      ;;
+  esac
+}
+
+main "$@"

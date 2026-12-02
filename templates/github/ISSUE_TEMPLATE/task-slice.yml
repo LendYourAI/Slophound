@@ -1,0 +1,97 @@
+name: Task Slice
+description: Create a claimable vertical slice or bugfix matching the Slophound / lendyour.ai task contract
+title: "feat: "
+labels: ["status:ready"]
+body:
+  - type: dropdown
+    id: work_category
+    attributes:
+      label: Work Category
+      options:
+        - general
+        - backend
+        - frontend
+        - cli
+        - security
+        - docs
+        - ci
+    validations:
+      required: true
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority (0-9)
+      options:
+        - "0"
+        - "1"
+        - "2"
+        - "3"
+        - "5"
+        - "8"
+        - "9"
+    validations:
+      required: true
+
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: "What concrete capability or bugfix should exist when this slice is done?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_outcome
+    attributes:
+      label: Expected Outcome
+      description: "Observable behavior, outputs, or state transitions after completion."
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: "Verifiable checklist items for completion."
+      value: |
+        - [ ] Criteria 1
+    validations:
+      required: true
+
+  - type: textarea
+    id: invariants
+    attributes:
+      label: Invariants
+      description: "Testable invariants (I1..In) that must always hold."
+      value: |
+        - [ ] I1:
+        - [ ] I2:
+    validations:
+      required: true
+
+  - type: textarea
+    id: allowed_paths
+    attributes:
+      label: Allowed Paths
+      description: "One glob per line (no leading / or ..)"
+      value: |
+        src/**
+        tests/**
+    validations:
+      required: true
+
+  - type: textarea
+    id: required_checks
+    attributes:
+      label: Required Checks
+      description: "One required check name per line (e.g. check)"
+      value: |
+        check
+
+  - type: input
+    id: task_dependencies
+    attributes:
+      label: Task Dependencies
+      description: "Comma-separated blocking issue numbers or IDs (e.g. #1, #2) or none"
+      placeholder: "none"
