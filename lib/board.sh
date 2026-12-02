@@ -276,7 +276,7 @@ for b in branches:
     inner_commit = commit.get("commit") if isinstance(commit.get("commit"), dict) else commit
     committer = inner_commit.get("committer") if isinstance(inner_commit.get("committer"), dict) else {}
     cdate = committer.get("date") or ""
-    sys.stdout.buffer.write(f"{name}\t{cdate}\n".encode("utf-8"))
+    sys.stdout.buffer.write(f"{name}|{cdate}\n".encode("utf-8"))
 '
     return $?
   fi
@@ -285,8 +285,23 @@ for b in branches:
     [ .[] | if type == "array" then .[] else . end ]
     | .[]
     | select(type == "object" and (.name // "") != "")
-    | "\(.name)\t\(.commit.commit.committer.date // .commit.committer.date // "")"
+    | "\(.name)|\(.commit.commit.committer.date // .commit.committer.date // "")"
   '
+}
+
+board__urlencode_ref() {
+  ref_val=${1:-}
+  kind=$(json__backend_kind) || return 2
+  bin=$(json__backend_bin) || return 2
+
+  if [ "$kind" = "python" ]; then
+    printf '%s' "$ref_val" | "$bin" -c 'import sys, urllib.parse
+sys.stdout.buffer.write((urllib.parse.quote(sys.stdin.read(), safe="/") + "\n").encode("utf-8"))
+'
+    return $?
+  fi
+
+  printf '%s' "$ref_val" | "$bin" -R -r 'split("/") | map(@uri) | join("/")'
 }
 
 board__extract_commit_date() {
@@ -350,7 +365,7 @@ branch_map = {}
 for line in branch_tsv.splitlines():
     if not line.strip():
         continue
-    cols = line.split("\t", 1)
+    cols = line.split("|", 1)
     bname = cols[0]
     bdate = cols[1] if len(cols) > 1 else ""
     m = re.match(r"^[^/]+/([0-9]+)-", bname)
@@ -406,9 +421,9 @@ for num in sorted(issues_by_num.keys()):
 
     sys.stdout.buffer.write(
         (
-            f"{expired}\t{num}\t{status_lbl}\t{ttl_hrs}\t"
+            f"{expired}|{num}|{status_lbl}|{ttl_hrs}|"
             + ",".join(assignees)
-            + "\t"
+            + "|"
             + ",".join(matched_branches)
             + "\n"
         ).encode("utf-8")
@@ -422,7 +437,7 @@ for num in sorted(issues_by_num.keys()):
     split("\n---SLOPHOUND_SPLIT---\n") as $parts |
     (($parts[0] // "[]") | if length == 0 then [] else fromjson end) as $in_prog |
     (($parts[1] // "[]") | if length == 0 then [] else fromjson end) as $paused |
-    (($parts[2] // "") | split("\n") | map(select(length > 0) | split("\t"))) as $branches |
+    (($parts[2] // "") | split("\n") | map(select(length > 0) | split("|"))) as $branches |
     ($now | fromdateiso8601) as $now_epoch |
     (
       [($in_prog[] | {lbl: "status:in-progress", ttl: $in_ttl, iss: .}),
@@ -451,7 +466,7 @@ for num in sorted(issues_by_num.keys()):
      else 0 end) as $exp |
     ([.iss.assignees[]?.login // empty] | join(",")) as $asg |
     ([$m_branches[][0]] | join(",")) as $brs |
-    "\($exp)\t\($num)\t\($lbl)\t\($ttl)\t\($asg)\t\($brs)"
+    "\($exp)|\($num)|\($lbl)|\($ttl)|\($asg)|\($brs)"
   '
 }
 
@@ -529,18 +544,7 @@ cmd_sweep() {
     return 1
   fi
 
-  # Quick check: if there are no active issues at all, skip remote branch pagination.
-  if ! gh api --paginate "repos/$repo/branches" >"$branches_raw"; then
-    cleanup_sweep
-    return 1
-  fi
-
-  board__parse_paginated_branches <"$branches_raw" >"$branches_tsv" || {
-    cleanup_sweep
-    return 2
-  }
-
-  # Collect active issue numbers so we only fetch commit dates for branches belonging to active issues.
+  # Collect active issue numbers first so we skip remote branch pagination when none exist.
   active_nums=$(
     {
       cat -- "$in_prog_file"
@@ -567,9 +571,25 @@ for n in sorted(nums):
     }
   )
 
+  if [ -z "$active_nums" ]; then
+    printf 'slophound sweep: no expired claims found\n'
+    cleanup_sweep
+    return 0
+  fi
+
+  if ! gh api --paginate "repos/$repo/branches" >"$branches_raw"; then
+    cleanup_sweep
+    return 1
+  fi
+
+  board__parse_paginated_branches <"$branches_raw" >"$branches_tsv" || {
+    cleanup_sweep
+    return 2
+  }
+
   : >"$branch_dates_tsv"
   cr_strip=$(printf '\r')
-  while IFS="$(printf '\t')" read -r bname inline_date; do
+  while IFS='|' read -r bname inline_date; do
     inline_date=${inline_date%"$cr_strip"}
     [ -n "$bname" ] || continue
     case "$bname" in
@@ -596,11 +616,15 @@ for n in sorted(nums):
 
     cdate=$inline_date
     if [ -z "$cdate" ]; then
-      if commit_json=$(gh api "repos/$repo/commits/$bname" 2>/dev/null); then
+      encoded_bname=$(board__urlencode_ref "$bname") || {
+        cleanup_sweep
+        return 2
+      }
+      if commit_json=$(gh api "repos/$repo/commits/$encoded_bname" 2>/dev/null); then
         cdate=$(printf '%s' "$commit_json" | board__extract_commit_date || true)
       fi
     fi
-    printf '%s\t%s\n' "$bname" "$cdate" >>"$branch_dates_tsv"
+    printf '%s|%s\n' "$bname" "$cdate" >>"$branch_dates_tsv"
   done <"$branches_tsv"
 
   {
@@ -617,7 +641,8 @@ for n in sorted(nums):
   fi
 
   expired_count=0
-  while IFS="$(printf '\t')" read -r expired num status_lbl ttl_hrs assignees_csv branches_csv; do
+  while IFS='|' read -r expired num status_lbl ttl_hrs assignees_csv branches_csv; do
+    branches_csv=${branches_csv%"$cr_strip"}
     [ -n "$num" ] || continue
     [ "$expired" = "1" ] || continue
     expired_count=$((expired_count + 1))
@@ -933,10 +958,6 @@ cmd_claim() {
     return 1
   fi
 
-  if ! gh issue edit "$issue_num" --repo "$repo" --add-assignee "@me" --remove-label "status:ready" --add-label "status:in-progress" >/dev/null; then
-    return 1
-  fi
-
   if ! git fetch origin -- "+refs/heads/${base_branch}:refs/remotes/origin/${base_branch}" >/dev/null 2>&1; then
     printf 'slophound claim: git fetch origin %s failed\n' "$base_branch" >&2
     return 1
@@ -955,6 +976,10 @@ cmd_claim() {
     fi
   else
     git checkout -b "$branch_name" "origin/$base_branch" >/dev/null || return 1
+  fi
+
+  if ! gh issue edit "$issue_num" --repo "$repo" --add-assignee "@me" --remove-label "status:ready" --add-label "status:in-progress" >/dev/null; then
+    return 1
   fi
 
   gh_login=$(gh api user --jq .login 2>/dev/null | tr -d '\r' || true)

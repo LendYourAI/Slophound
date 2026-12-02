@@ -57,6 +57,7 @@ cat >"$MOCK_BIN/mock_gh.py" <<'PYEOF'
 import json
 import os
 import sys
+import urllib.parse
 
 state_dir = os.environ["MOCK_GH_STATE"]
 log_path = os.path.join(state_dir, "gh-calls.log")
@@ -110,7 +111,7 @@ if len(args) >= 2 and args[0] == "api":
         sys.exit(0)
 
     if endpoint and "/commits/" in endpoint:
-        branch_name = endpoint.split("/commits/", 1)[1]
+        branch_name = urllib.parse.unquote(endpoint.split("/commits/", 1)[1])
         commits = load_json("commits.json", {})
         date_val = commits.get(branch_name)
         if not date_val:
@@ -212,6 +213,7 @@ cat >"$write_fixture_script" <<'PYEOF'
 import json
 import os
 import sys
+import urllib.parse
 
 state_dir = os.environ["MOCK_GH_STATE"]
 mode = sys.argv[1]
@@ -355,6 +357,56 @@ elif mode == "claim_scenarios":
             "comments": [],
         },
     ]
+    with open(os.path.join(state_dir, "branches_pages.json"), "w", encoding="utf-8") as f:
+        json.dump(pages, f)
+    with open(os.path.join(state_dir, "commits.json"), "w", encoding="utf-8") as f:
+        json.dump(commits, f)
+    with open(os.path.join(state_dir, "issues.json"), "w", encoding="utf-8") as f:
+        json.dump(issues, f)
+    sys.exit(0)
+elif mode == "unassigned_with_branch":
+    pages = [[{"name": "feat/99-orphan", "commit": {"sha": "dd1"}}]]
+    commits = {"feat/99-orphan": "2026-01-10T07:00:00Z"}
+    issues = [
+        {
+            "number": 99,
+            "title": "feat: unassigned stale issue with branch",
+            "assignees": [],
+            "labels": [{"name": "status:in-progress"}],
+            "comments": [{"createdAt": "2026-01-10T07:00:00Z", "body": "Claimed-By: @ghost"}],
+        }
+    ]
+    with open(os.path.join(state_dir, "branches_pages.json"), "w", encoding="utf-8") as f:
+        json.dump(pages, f)
+    with open(os.path.join(state_dir, "commits.json"), "w", encoding="utf-8") as f:
+        json.dump(commits, f)
+    with open(os.path.join(state_dir, "issues.json"), "w", encoding="utf-8") as f:
+        json.dump(issues, f)
+    sys.exit(0)
+elif mode == "encoded_branch":
+    bname = "feat/88-bug#1?x%20y"
+    pages = [[{"name": bname, "commit": {"sha": "ee1"}}]]
+    commits = {bname: "2026-01-10T11:30:00Z"}
+    issues = [
+        {
+            "number": 88,
+            "title": "fix: encoded branch lookup",
+            "assignees": [{"login": "dana"}],
+            "labels": [{"name": "status:in-progress"}],
+            "comments": [{"createdAt": "2026-01-10T07:00:00Z", "body": "Claimed-By: @dana"}],
+        }
+    ]
+    with open(os.path.join(state_dir, "branches_pages.json"), "w", encoding="utf-8") as f:
+        json.dump(pages, f)
+    with open(os.path.join(state_dir, "commits.json"), "w", encoding="utf-8") as f:
+        json.dump(commits, f)
+    with open(os.path.join(state_dir, "issues.json"), "w", encoding="utf-8") as f:
+        json.dump(issues, f)
+    sys.exit(0)
+elif mode == "empty_active":
+    pages = [[{"name": "main", "commit": {"sha": "ff1"}}]]
+    commits = {}
+    issues = []
     with open(os.path.join(state_dir, "branches_pages.json"), "w", encoding="utf-8") as f:
         json.dump(pages, f)
     with open(os.path.join(state_dir, "commits.json"), "w", encoding="utf-8") as f:
@@ -612,6 +664,66 @@ if [ "$resume_rc" -eq 0 ] && [ "$cur_branch_res" = "feat/23-resume-test" ] && [ 
   pass "claim_resume_checks_out_existing_remote_branch"
 else
   fail "claim_resume_checks_out_existing_remote_branch" "rc=$resume_rc branch=$cur_branch_res out=$resume_out"
+fi
+
+# Test 15 (Regression for MAJOR finding): unassigned status:in-progress issue with expired branch
+# must NOT pass --remove-assignee "<branch>" and must still preserve branch reference in comment.
+"$PY_BIN" "$write_fixture_script" unassigned_with_branch
+reset_mock_logs
+set +e
+unassigned_out=$(cd -- "$WORK_REPO" && sh -- "$SLOPHOUND_BIN" sweep --repo acme/demo --now 2026-01-10T12:00:00Z 2>&1)
+unassigned_rc=$?
+set -e
+if [ "$unassigned_rc" -eq 0 ] \
+  && grep -q '^issue edit 99 --repo acme/demo --remove-label status:in-progress --add-label status:ready$' "$MOCK_LOG" \
+  && ! grep -q -- '--remove-assignee' "$MOCK_LOG" \
+  && grep -q 'feat/99-orphan' "$MOCK_COMMENTS"; then
+  pass "sweep_unassigned_issue_with_branch_does_not_shift_columns"
+else
+  fail "sweep_unassigned_issue_with_branch_does_not_shift_columns" "rc=$unassigned_rc out=$unassigned_out log=$(cat -- "$MOCK_LOG") comments=$(cat -- "$MOCK_COMMENTS")"
+fi
+
+# Test 16 (Regression for MINOR finding): special chars in branch name are percent-encoded for commits API.
+"$PY_BIN" "$write_fixture_script" encoded_branch
+reset_mock_logs
+set +e
+enc_out=$(cd -- "$WORK_REPO" && sh -- "$SLOPHOUND_BIN" sweep --repo acme/demo --now 2026-01-10T12:00:00Z 2>&1)
+enc_rc=$?
+set -e
+if [ "$enc_rc" -eq 0 ] \
+  && grep -q '^api repos/acme/demo/commits/feat/88-bug%231%3Fx%2520y$' "$MOCK_LOG" \
+  && ! grep -q '^issue edit 88 ' "$MOCK_LOG"; then
+  pass "sweep_percent_encodes_branch_name_for_commit_lookup"
+else
+  fail "sweep_percent_encodes_branch_name_for_commit_lookup" "rc=$enc_rc out=$enc_out log=$(cat -- "$MOCK_LOG")"
+fi
+
+# Test 17 (Regression for MINOR finding): claim runs git fetch/checkout BEFORE gh issue edit,
+# so a nonexistent --base leaves zero GitHub mutations.
+(cd -- "$WORK_REPO" && git checkout -q main)
+"$PY_BIN" "$write_fixture_script" claim_scenarios
+reset_mock_logs
+set +e
+bad_base_out=$(cd -- "$WORK_REPO" && sh -- "$SLOPHOUND_BIN" claim 20 --repo acme/demo --base nonexistent-base --no-sweep 2>&1)
+bad_base_rc=$?
+set -e
+if [ "$bad_base_rc" -ne 0 ] && ! grep -q '^issue edit ' "$MOCK_LOG" && ! grep -q '^issue comment ' "$MOCK_LOG"; then
+  pass "claim_aborts_before_github_edit_if_git_fetch_fails"
+else
+  fail "claim_aborts_before_github_edit_if_git_fetch_fails" "rc=$bad_base_rc out=$bad_base_out log=$(cat -- "$MOCK_LOG")"
+fi
+
+# Test 18 (Regression for MINOR finding): sweep skips gh api --paginate when no active issues exist.
+"$PY_BIN" "$write_fixture_script" empty_active
+reset_mock_logs
+set +e
+empty_out=$(cd -- "$WORK_REPO" && sh -- "$SLOPHOUND_BIN" sweep --repo acme/demo --now 2026-01-10T12:00:00Z 2>&1)
+empty_rc=$?
+set -e
+if [ "$empty_rc" -eq 0 ] && ! grep -q -- '--paginate' "$MOCK_LOG"; then
+  pass "sweep_skips_branch_pagination_when_no_active_issues"
+else
+  fail "sweep_skips_branch_pagination_when_no_active_issues" "rc=$empty_rc out=$empty_out log=$(cat -- "$MOCK_LOG")"
 fi
 
 PATH=$OLD_PATH
