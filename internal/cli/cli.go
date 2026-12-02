@@ -24,8 +24,8 @@ import (
 	"github.com/LendYourAI/slophound/internal/syncer"
 )
 
-// Version is the Go CLI version reported by `slophound version`.
-const Version = "0.2.0"
+// Version is the Go CLI version reported by `slophound version` (overridable via -ldflags -X).
+var Version = "0.2.0"
 
 // Finding represents a normalized check result across all guardrail engines.
 type Finding struct {
