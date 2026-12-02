@@ -546,7 +546,7 @@ cur_branch_23=$(cd -- "$WORK_REPO" && git rev-parse --abbrev-ref HEAD)
 branch_len=${#cur_branch_23}
 if [ "$claim_long_rc" -eq 0 ] && [ "$branch_len" -le 60 ] && ! grep -q '^issue list ' "$MOCK_LOG"; then
   case "$cur_branch_23" in
-    feat/23-*[^-]) pass "claim_truncates_branch_to_60_chars_and_respects_no_sweep" ;;
+    feat/23-*[!-]) pass "claim_truncates_branch_to_60_chars_and_respects_no_sweep" ;;
     *) fail "claim_truncates_branch_to_60_chars_and_respects_no_sweep" "trailing dash or bad format: $cur_branch_23" ;;
   esac
 else
