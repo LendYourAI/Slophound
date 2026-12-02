@@ -10,16 +10,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LendYourAI/slophound/internal/board"
 	"github.com/LendYourAI/slophound/internal/config"
+	"github.com/LendYourAI/slophound/internal/contract"
 	"github.com/LendYourAI/slophound/internal/gitdiff"
+	"github.com/LendYourAI/slophound/internal/hooks"
+	"github.com/LendYourAI/slophound/internal/ledger"
 	"github.com/LendYourAI/slophound/internal/packs"
 	"github.com/LendYourAI/slophound/internal/packs/all"
+	"github.com/LendYourAI/slophound/internal/prmeta"
 	"github.com/LendYourAI/slophound/internal/secrets"
 	"github.com/LendYourAI/slophound/internal/slop"
+	"github.com/LendYourAI/slophound/internal/syncer"
 )
 
 // Version is the Go CLI version reported by `slophound version`.
-const Version = "0.2.0-dev"
+const Version = "0.2.0"
 
 // Finding represents a normalized check result across all guardrail engines.
 type Finding struct {
@@ -50,36 +56,55 @@ type Report struct {
 
 // App executes CLI commands against configurable streams and environment hooks.
 type App struct {
+	Stdin           io.Reader
 	Stdout          io.Writer
 	Stderr          io.Writer
+	Runner          board.Runner
+	Now             func() time.Time
 	StepSummaryPath string
 	ColorEnabled    bool
+	SelfRoot        string
 }
 
 // NewApp creates an App wired to stdout/stderr and standard environment variables.
 func NewApp(stdout, stderr io.Writer) *App {
 	return &App{
+		Stdin:           os.Stdin,
 		Stdout:          stdout,
 		Stderr:          stderr,
+		Runner:          board.ExecRunner{},
 		StepSummaryPath: os.Getenv("GITHUB_STEP_SUMMARY"),
 		ColorEnabled:    shouldUseColor(stdout),
+		SelfRoot:        os.Getenv("SLOPHOUND_ROOT"),
 	}
 }
 
-var placeholderCommands = map[string]bool{
-	"init":        true,
-	"sweep":       true,
-	"claim":       true,
-	"ping":        true,
-	"pause":       true,
-	"pr-meta":     true,
-	"contract":    true,
-	"verify":      true,
-	"sync":        true,
-	"status":      true,
-	"hook":        true,
-	"review-pack": true,
-	"doctor":      true,
+func (a *App) boardDeps() board.Deps {
+	runner := a.Runner
+	if runner == nil {
+		runner = board.ExecRunner{}
+	}
+	return board.Deps{
+		Runner:  runner,
+		Stdout:  a.Stdout,
+		Stderr:  a.Stderr,
+		WorkDir: ".",
+		Now:     a.Now,
+	}
+}
+
+func (a *App) syncOptions() syncer.Options {
+	runner := a.Runner
+	if runner == nil {
+		runner = board.ExecRunner{}
+	}
+	return syncer.Options{
+		Runner:           runner,
+		Stdout:           a.Stdout,
+		Stderr:           a.Stderr,
+		SlophoundVersion: Version,
+		SelfRoot:         a.SelfRoot,
+	}
 }
 
 // Run dispatches a CLI invocation and returns exit code 0, 1, or 2.
@@ -99,13 +124,35 @@ func (a *App) Run(args []string) int {
 	case "-V", "--version", "version":
 		fmt.Fprintf(a.Stdout, "slophound %s\n", Version)
 		return 0
+	case "init":
+		return syncer.RunInit(rest, a.syncOptions())
+	case "sweep":
+		return board.RunSweep(rest, a.boardDeps())
+	case "claim":
+		return board.RunClaim(rest, a.boardDeps())
+	case "ping":
+		return board.RunPing(rest, a.boardDeps())
+	case "pause":
+		return board.RunPause(rest, a.boardDeps())
+	case "status":
+		return board.RunStatus(rest, a.boardDeps())
 	case "check":
 		return a.runCheck(rest)
+	case "pr-meta":
+		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
+	case "review-pack":
+		return prmeta.RunReviewPack(rest, a.boardDeps())
+	case "contract":
+		return contract.RunCLI(rest, a.Stdin, a.Stdout, a.Stderr)
+	case "verify":
+		return ledger.RunCLI(rest, a.Stdout, a.Stderr)
+	case "sync":
+		return syncer.RunSync(rest, a.syncOptions())
+	case "hook":
+		return hooks.RunCLI(rest, a.Stdout, a.Stderr)
+	case "doctor":
+		return a.runDoctor(rest)
 	default:
-		if placeholderCommands[cmd] {
-			fmt.Fprintf(a.Stderr, "slophound: command %q is planned for v0.2 and not yet implemented in the Go CLI\n", cmd)
-			return 2
-		}
 		if strings.HasPrefix(cmd, "-") {
 			fmt.Fprintf(a.Stderr, "slophound: unknown option: %s\n", cmd)
 		} else {
@@ -120,13 +167,22 @@ func (a *App) printUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound <command> [options]
 
 Commands:
-  check       Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
-  version     Show slophound version
-  help        Show this help message
-
-Upcoming v0.2 commands (not yet implemented):
-  init, sweep, claim, ping, pause, pr-meta, contract, verify,
-  sync, status, hook, review-pack, doctor
+  init         Install canonical skills, personas, IDE rules, templates, and .slophound.json
+  sweep        Sweep expired status:in-progress (3h) and status:paused-quota (6h) claims
+  claim        Sweep stale claims, verify status:ready + unassigned, and claim issue <N>
+  ping         Post a /ping heartbeat comment to extend the active lease on issue <N>
+  pause        Transition issue <N> to status:paused-quota (6h hold) with handoff notes
+  status       Display open task-board issues, remaining TTLs, and PRs awaiting review
+  check        Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
+  pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
+  review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)
+  contract     Parse and validate JSON or Issue Form task contracts, path overlaps, and DAG cycles
+  verify       Initialize, record, and verify block specification invariants in a ledger
+  sync         Sync canonical skills, personas, templates, and stack packs into a target repo
+  hook         Install, uninstall, or inspect managed pre-commit and pre-push git hooks
+  doctor       Verify git, gh auth, .slophound.json, stack packs, git hooks, and IDE rules
+  version      Show slophound version
+  help         Show this help message
 
 Options:
   -h, --help      Show help
@@ -134,7 +190,7 @@ Options:
 
 Exit codes:
   0  Pass
-  1  Guardrail finding(s)
+  1  Check, guardrail, or validation failure
   2  Usage, configuration, or runtime error
 `)
 }

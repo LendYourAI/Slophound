@@ -3,12 +3,35 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+type doctorMockRunner struct {
+	failGit bool
+	failGH  bool
+}
+
+func (d doctorMockRunner) Run(_ string, _ []byte, name string, args ...string) ([]byte, []byte, error) {
+	if name == "git" {
+		if d.failGit {
+			return nil, []byte("git not found"), errors.New("not found")
+		}
+		return []byte("git version 2.45.0\n"), nil, nil
+	}
+	if name == "gh" {
+		if d.failGH {
+			return nil, []byte("not logged in"), errors.New("exit status 1")
+		}
+		return []byte("Logged in to github.com\n"), nil, nil
+	}
+	return nil, nil, nil
+}
 
 func initCLIRepo(t *testing.T) string {
 	t.Helper()
@@ -40,7 +63,7 @@ func writeFileCLI(t *testing.T, dir, rel, content string) {
 	}
 }
 
-func TestVersionHelpAndPlaceholders(t *testing.T) {
+func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	app := NewApp(&out, &errBuf)
 
@@ -56,19 +79,81 @@ func TestVersionHelpAndPlaceholders(t *testing.T) {
 	if code := app.Run([]string{"--help"}); code != 0 {
 		t.Fatalf("--help code = %d, want 0", code)
 	}
-	if !strings.Contains(out.String(), "check") {
-		t.Fatalf("expected check in help output: %q", out.String())
+	allCmds := []string{
+		"init", "sweep", "claim", "ping", "pause", "status",
+		"check", "pr-meta", "review-pack", "contract", "verify",
+		"sync", "hook", "doctor",
+	}
+	for _, cmd := range allCmds {
+		if !strings.Contains(out.String(), cmd) {
+			t.Fatalf("expected %q in help output: %q", cmd, out.String())
+		}
+		var hOut, hErr bytes.Buffer
+		hApp := NewApp(&hOut, &hErr)
+		if code := hApp.Run([]string{cmd, "--help"}); code != 0 {
+			t.Fatalf("%s --help code = %d, want 0 (stderr=%s)", cmd, code, hErr.String())
+		}
+		if strings.Contains(hErr.String(), "not yet implemented") {
+			t.Fatalf("%s still reports placeholder error: %s", cmd, hErr.String())
+		}
 	}
 
-	for _, cmd := range []string{"init", "sweep", "claim", "ping", "pause", "pr-meta", "contract", "verify", "sync", "status", "hook", "review-pack", "doctor"} {
-		out.Reset()
-		errBuf.Reset()
-		if code := app.Run([]string{cmd}); code != 2 {
-			t.Fatalf("placeholder %q exit code = %d, want 2", cmd, code)
-		}
-		if !strings.Contains(errBuf.String(), "not yet implemented") {
-			t.Fatalf("placeholder %q stderr = %q", cmd, errBuf.String())
-		}
+	out.Reset()
+	errBuf.Reset()
+	if code := app.Run([]string{"--unknown-flag"}); code != 2 {
+		t.Fatalf("unknown flag code = %d, want 2", code)
+	}
+}
+
+func TestDoctorTextJSONAndFailures(t *testing.T) {
+	repo := initCLIRepo(t)
+	writeFileCLI(t, repo, "go.mod", "module example.com/doc\n\ngo 1.21\n")
+	writeFileCLI(t, repo, ".slophound.json", `{"version":1,"packs":["go"]}`)
+	writeFileCLI(t, repo, "AGENTS.md", "# AGENTS\n")
+
+	var out, errBuf bytes.Buffer
+	app := &App{
+		Stdout: &out,
+		Stderr: &errBuf,
+		Runner: doctorMockRunner{},
+	}
+	start := time.Now()
+	code := app.Run([]string{"doctor", "--repo-dir", repo})
+	elapsed := time.Since(start)
+	if code != 0 {
+		t.Fatalf("doctor code = %d, want 0 (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("doctor took %v, expected <1s", elapsed)
+	}
+	if !strings.Contains(out.String(), "HEALTHY") || !strings.Contains(out.String(), "gh_auth") {
+		t.Fatalf("unexpected doctor text output:\n%s", out.String())
+	}
+
+	// JSON output with gh auth warn still exits 0.
+	out.Reset()
+	errBuf.Reset()
+	app.Runner = doctorMockRunner{failGH: true}
+	code = app.Run([]string{"doctor", "--repo-dir", repo, "--format", "json"})
+	if code != 0 {
+		t.Fatalf("doctor json code = %d, want 0", code)
+	}
+	var rep DoctorReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid doctor JSON: %v", err)
+	}
+	if !rep.OK || len(rep.Checks) < 6 {
+		t.Fatalf("unexpected doctor report: %+v", rep)
+	}
+
+	// Invalid .slophound.json or missing git causes exit 1.
+	writeFileCLI(t, repo, ".slophound.json", "{bad json")
+	out.Reset()
+	errBuf.Reset()
+	app.Runner = doctorMockRunner{failGit: true}
+	code = app.Run([]string{"doctor", "--repo-dir", repo})
+	if code != 1 {
+		t.Fatalf("doctor failure code = %d, want 1", code)
 	}
 }
 
