@@ -41,12 +41,112 @@ sync__realpath_dir() {
 }
 
 sync__has_traversal() {
-  case "${1:-}" in
-    ..|../*|*/..|*/../*|..\\*|*\\..|*\\..\\*)
+  norm_t=$(printf '%s' "${1:-}" | tr '\\' '/')
+  case "$norm_t" in
+    ..|../*|*/..|*/../*)
       return 0
       ;;
   esac
   return 1
+}
+
+sync__path_cmp_norm() {
+  if command -v cygpath >/dev/null 2>&1; then
+    printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]'
+  else
+    printf '%s' "${1:-}"
+  fi
+}
+
+sync__assert_no_symlink_ancestors() {
+  target_root=$1
+  rel_path=$2
+
+  case "$rel_path" in
+    ""|/*)
+      printf 'slophound sync: invalid relative target path: %s\n' "$rel_path" >&2
+      return 2
+      ;;
+  esac
+  if sync__has_traversal "$rel_path"; then
+    printf 'slophound sync: relative target path must not contain ..: %s\n' "$rel_path" >&2
+    return 2
+  fi
+
+  if [ -L "$target_root" ]; then
+    printf 'slophound sync: refusing symlink target root: %s\n' "$target_root" >&2
+    return 2
+  fi
+
+  root_real=$(sync__realpath_dir "$target_root") || {
+    printf 'slophound sync: unable to resolve target root: %s\n' "$target_root" >&2
+    return 2
+  }
+  root_cmp=$(sync__path_cmp_norm "$root_real")
+
+  cur=$target_root
+  rest=$rel_path
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      */*)
+        seg=${rest%%/*}
+        rest=${rest#*/}
+        ;;
+      *)
+        seg=$rest
+        rest=""
+        ;;
+    esac
+    [ -n "$seg" ] || continue
+    cur="$cur/$seg"
+    if [ -L "$cur" ]; then
+      printf 'slophound sync: refusing symlink path component: %s\n' "$cur" >&2
+      return 2
+    fi
+    if [ -d "$cur" ]; then
+      cur_real=$(sync__realpath_dir "$cur") || {
+        printf 'slophound sync: unable to resolve directory: %s\n' "$cur" >&2
+        return 2
+      }
+      cur_cmp=$(sync__path_cmp_norm "$cur_real")
+      case "$cur_cmp" in
+        "$root_cmp"|"$root_cmp"/*) ;;
+        *)
+          printf 'slophound sync: path resolves outside target root: %s\n' "$cur" >&2
+          return 2
+          ;;
+      esac
+    fi
+  done
+
+  return 0
+}
+
+sync__preflight_paths() {
+  target_root=$1
+  for check_rel in \
+    ".slophound.json" \
+    ".agents" \
+    ".agents/skills" \
+    ".agents/personas" \
+    ".agents/.slophound-manifest.json" \
+    ".claude" \
+    ".claude/agents" \
+    ".github" \
+    ".github/ISSUE_TEMPLATE" \
+    ".github/CODEOWNERS" \
+    ".github/pull_request_template.md" \
+    "skills" \
+    "personas" \
+    "packs" \
+    "tools" \
+    "tools/slophound" \
+    "tools/slophound/packs" \
+    "guardrails.config.php"
+  do
+    sync__assert_no_symlink_ancestors "$target_root" "$check_rel" || return $?
+  done
+  return 0
 }
 
 sync__validate_pack_name() {
@@ -100,11 +200,15 @@ sys.stdout.write(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + "\n")
 }
 
 sync__write_manifest() {
-  manifest_path=$1
+  target_root=$1
+  manifest_rel=".agents/.slophound-manifest.json"
+  manifest_path="$target_root/$manifest_rel"
   slophound_ver=$2
   packs_lines=$3
   synced_tsv=$4
   preserved_lines=$5
+
+  sync__assert_no_symlink_ancestors "$target_root" "$manifest_rel" || return $?
 
   kind=$(json__backend_kind) || {
     printf 'slophound sync: JSON backend (python3 or jq) is required to write manifest\n' >&2
@@ -113,7 +217,12 @@ sync__write_manifest() {
   bin=$(json__backend_bin) || return 2
 
   manifest_dir=$(dirname -- "$manifest_path")
+  if [ -L "$manifest_dir" ]; then
+    printf 'slophound sync: refusing symlink manifest directory: %s\n' "$manifest_dir" >&2
+    return 2
+  fi
   mkdir -p -- "$manifest_dir"
+  sync__assert_no_symlink_ancestors "$target_root" "$manifest_rel" || return $?
   case "$manifest_dir" in
     -*) safe_dir="./$manifest_dir" ;;
     *) safe_dir="$manifest_dir" ;;
@@ -183,6 +292,7 @@ ${entry}"
 
 sync__mark_preserved() {
   rel_path=$1
+  sync__assert_no_symlink_ancestors "$SYNC_TARGET_DIR" "$rel_path" || return $?
   dst_path="$SYNC_TARGET_DIR/$rel_path"
   [ -e "$dst_path" ] || return 0
   case "
@@ -207,11 +317,8 @@ sync__apply_file() {
     return 2
   fi
 
+  sync__assert_no_symlink_ancestors "$SYNC_TARGET_DIR" "$rel_dst" || return $?
   dst_file="$SYNC_TARGET_DIR/$rel_dst"
-  if [ -L "$dst_file" ]; then
-    printf 'slophound sync: refusing to overwrite symlink destination: %s\n' "$rel_dst" >&2
-    return 2
-  fi
 
   digest=$(sync__sha256_file "$src_file") || {
     printf 'slophound sync: failed to hash %s\n' "$src_file" >&2
@@ -270,11 +377,12 @@ sync__sync_pack() {
   pack_name=$2
   pack_src="$root_dir/packs/$pack_name"
 
-  if [ -d "$SYNC_TARGET_DIR/tools/slophound/packs/$pack_name" ]; then
+  if [ -d "$SYNC_TARGET_DIR/tools/slophound/packs/$pack_name" ] && [ ! -L "$SYNC_TARGET_DIR/tools/slophound/packs/$pack_name" ]; then
     pack_rel_dest="tools/slophound/packs/$pack_name"
   else
     pack_rel_dest="packs/$pack_name"
   fi
+  sync__assert_no_symlink_ancestors "$SYNC_TARGET_DIR" "$pack_rel_dest" || return $?
 
   for subdir in bin src skills; do
     [ -d "$pack_src/$subdir" ] || continue
@@ -295,14 +403,14 @@ EOF
     sync__apply_file "$pack_src/guardrails.config.example.php" "$pack_rel_dest/guardrails.config.example.php" "managed" 0 || return $?
   fi
 
-  sync__mark_preserved "$pack_rel_dest/guardrails.config.php"
+  sync__mark_preserved "$pack_rel_dest/guardrails.config.php" || return $?
 
   if [ -d "$pack_src/skills" ]; then
     while IFS= read -r skill_file; do
       [ -n "$skill_file" ] || continue
       rel_skill=${skill_file#"$pack_src/skills/"}
       sync__apply_file "$skill_file" ".agents/skills/$rel_skill" "preserve_unless_force" 0 || return $?
-      if [ -d "$SYNC_TARGET_DIR/skills" ]; then
+      if [ -d "$SYNC_TARGET_DIR/skills" ] && [ ! -L "$SYNC_TARGET_DIR/skills" ]; then
         sync__apply_file "$skill_file" "skills/$rel_skill" "preserve_unless_force" 0 || return $?
       fi
     done <<EOF
@@ -392,6 +500,11 @@ cmd_sync() {
     return 2
   fi
 
+  if [ -L "$target_dir" ]; then
+    printf 'slophound sync: refusing symlink target directory: %s\n' "$target_dir" >&2
+    return 2
+  fi
+
   if [ ! -d "$target_dir" ]; then
     printf 'slophound sync: target directory does not exist: %s\n' "$target_dir" >&2
     return 2
@@ -422,6 +535,8 @@ cmd_sync() {
   SYNC_SYNCED_TSV=""
   SYNC_PRESERVED_LINES=""
 
+  sync__preflight_paths "$target_dir" || return $?
+
   # Validate explicitly requested CLI packs.
   while IFS= read -r cli_pack; do
     [ -n "$cli_pack" ] || continue
@@ -435,7 +550,7 @@ EOF
 
   # Combine CLI packs with auto-detected packs from .slophound.json and target directories.
   active_packs=$cli_packs
-  if [ -f "$target_dir/.slophound.json" ]; then
+  if [ -f "$target_dir/.slophound.json" ] && [ ! -L "$target_dir/.slophound.json" ]; then
     if ! json_validate_object "$target_dir/.slophound.json"; then
       printf 'slophound sync: invalid JSON object in %s/.slophound.json\n' "$target_dir" >&2
       return 2
@@ -458,7 +573,8 @@ EOF
     for avail_pack_dir in "$root_dir/packs"/*; do
       [ -d "$avail_pack_dir" ] || continue
       avail_pack=$(basename -- "$avail_pack_dir")
-      if [ -d "$target_dir/packs/$avail_pack" ] || [ -d "$target_dir/tools/slophound/packs/$avail_pack" ]; then
+      if { [ -d "$target_dir/packs/$avail_pack" ] && [ ! -L "$target_dir/packs/$avail_pack" ]; } ||
+         { [ -d "$target_dir/tools/slophound/packs/$avail_pack" ] && [ ! -L "$target_dir/tools/slophound/packs/$avail_pack" ]; }; then
         active_packs=$(sync__append_unique_line "$active_packs" "$avail_pack")
       fi
     done
@@ -468,7 +584,7 @@ EOF
   for skill_name in task-board-claim slice-spec-and-verify independent-pr-review; do
     src_skill="$root_dir/skills/$skill_name/SKILL.md"
     sync__apply_file "$src_skill" ".agents/skills/$skill_name/SKILL.md" "managed" 0 || return $?
-    if [ -d "$target_dir/skills" ]; then
+    if [ -d "$target_dir/skills" ] && [ ! -L "$target_dir/skills" ]; then
       sync__apply_file "$src_skill" "skills/$skill_name/SKILL.md" "managed" 0 || return $?
     fi
   done
@@ -477,7 +593,7 @@ EOF
   for persona_name in spec-architect principal-craftsman ui-art-director adversarial-breaker reality-checker; do
     src_persona="$root_dir/personas/$persona_name.md"
     sync__apply_file "$src_persona" ".agents/personas/$persona_name.md" "managed" 0 || return $?
-    if [ -d "$target_dir/personas" ]; then
+    if [ -d "$target_dir/personas" ] && [ ! -L "$target_dir/personas" ]; then
       sync__apply_file "$src_persona" "personas/$persona_name.md" "managed" 0 || return $?
     fi
   done
@@ -497,7 +613,7 @@ EOF
   sync__apply_file "$root_dir/templates/github/CODEOWNERS.example" ".github/CODEOWNERS" "preserve_unless_force" 0 || return $?
 
   # 6. Always preserve repo-local guardrails.config.php.
-  sync__mark_preserved "guardrails.config.php"
+  sync__mark_preserved "guardrails.config.php" || return $?
 
   # 7. Optional or auto-detected stack packs.
   while IFS= read -r pack_name; do
@@ -515,16 +631,16 @@ $SYNC_SYNCED_TSV
 " in
         *"
 .agents/skills/$local_skill/SKILL.md	"*) ;;
-        *) sync__mark_preserved ".agents/skills/$local_skill/SKILL.md" ;;
+        *) sync__mark_preserved ".agents/skills/$local_skill/SKILL.md" || return $? ;;
       esac
     fi
-    if [ -d "$target_dir/skills" ] && [ -e "$target_dir/skills/$local_skill/SKILL.md" ]; then
+    if [ -d "$target_dir/skills" ] && [ ! -L "$target_dir/skills" ] && [ -e "$target_dir/skills/$local_skill/SKILL.md" ]; then
       case "
 $SYNC_SYNCED_TSV
 " in
         *"
 skills/$local_skill/SKILL.md	"*) ;;
-        *) sync__mark_preserved "skills/$local_skill/SKILL.md" ;;
+        *) sync__mark_preserved "skills/$local_skill/SKILL.md" || return $? ;;
       esac
     fi
   done
@@ -532,7 +648,7 @@ skills/$local_skill/SKILL.md	"*) ;;
   # 9. Write sync manifest ONLY on real sync (never during --dry-run).
   if [ "$SYNC_DRY_RUN" -eq 0 ]; then
     sync__write_manifest \
-      "$target_dir/.agents/.slophound-manifest.json" \
+      "$target_dir" \
       "${SLOPHOUND_VERSION:-0.1.0}" \
       "$active_packs" \
       "$SYNC_SYNCED_TSV" \

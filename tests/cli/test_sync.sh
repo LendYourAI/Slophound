@@ -47,6 +47,10 @@ sh -- "$SLOPHOUND_BIN" sync "$TMP_ROOT/does-not-exist" >/dev/null 2>&1
 rc_missing=$?
 sh -- "$SLOPHOUND_BIN" sync "$VALID_EMPTY/../valid-empty" >/dev/null 2>&1
 rc_trav=$?
+sh -- "$SLOPHOUND_BIN" sync "$VALID_EMPTY/..\\valid-empty" >/dev/null 2>&1
+rc_trav_mix1=$?
+sh -- "$SLOPHOUND_BIN" sync "$VALID_EMPTY\\../valid-empty" >/dev/null 2>&1
+rc_trav_mix2=$?
 sh -- "$SLOPHOUND_BIN" sync "$ROOT_DIR" >/dev/null 2>&1
 rc_self=$?
 sh -- "$SLOPHOUND_BIN" sync --pack nope "$VALID_EMPTY" >/dev/null 2>&1
@@ -55,10 +59,10 @@ sh -- "$SLOPHOUND_BIN" sync --bogus-flag "$VALID_EMPTY" >/dev/null 2>&1
 rc_bad_flag=$?
 set -e
 
-if [ "$rc_no_arg" -eq 2 ] && [ "$rc_missing" -eq 2 ] && [ "$rc_trav" -eq 2 ] && [ "$rc_self" -eq 2 ] && [ "$rc_bad_pack" -eq 2 ] && [ "$rc_bad_flag" -eq 2 ]; then
+if [ "$rc_no_arg" -eq 2 ] && [ "$rc_missing" -eq 2 ] && [ "$rc_trav" -eq 2 ] && [ "$rc_trav_mix1" -eq 2 ] && [ "$rc_trav_mix2" -eq 2 ] && [ "$rc_self" -eq 2 ] && [ "$rc_bad_pack" -eq 2 ] && [ "$rc_bad_flag" -eq 2 ]; then
   pass "sync_rejects_invalid_targets_traversal_self_and_flags"
 else
-  fail "sync_rejects_invalid_targets_traversal_self_and_flags" "expected exit 2 (got no_arg=$rc_no_arg missing=$rc_missing trav=$rc_trav self=$rc_self bad_pack=$rc_bad_pack bad_flag=$rc_bad_flag)"
+  fail "sync_rejects_invalid_targets_traversal_self_and_flags" "expected exit 2 (got no_arg=$rc_no_arg missing=$rc_missing trav=$rc_trav mix1=$rc_trav_mix1 mix2=$rc_trav_mix2 self=$rc_self bad_pack=$rc_bad_pack bad_flag=$rc_bad_flag)"
 fi
 
 # 2. Invariant I1: --dry-run modifies zero files and exits 0.
@@ -257,13 +261,20 @@ if [ -f "$CHECK_YML" ] && [ -f "$REVIEW_EX" ]; then
     fail "i3_ci_workflow_invariants" "check.yml contains forbidden schedule/cron trigger"
     ci_ok=0
   fi
-  if ! grep -qE '^permissions:\s*$' -- "$CHECK_YML" && ! grep -qE 'contents:\s*read' -- "$CHECK_YML"; then
+  if ! grep -qE '^permissions:[[:space:]]*$' -- "$CHECK_YML" || ! grep -qE '^[[:space:]]+contents:[[:space:]]*read[[:space:]]*$' -- "$CHECK_YML"; then
     fail "i3_ci_workflow_invariants" "check.yml missing permissions: contents: read"
     ci_ok=0
   fi
-  if ! grep -qE '@[0-9a-f]{40}\b' -- "$CHECK_YML"; then
-    fail "i3_ci_workflow_invariants" "check.yml actions not pinned to 40-char SHAs"
+  uses_lines=$(grep -E '^[[:space:]]*uses:[[:space:]]*' -- "$CHECK_YML" || true)
+  if [ -z "$uses_lines" ]; then
+    fail "i3_ci_workflow_invariants" "check.yml missing uses: steps"
     ci_ok=0
+  else
+    bad_uses=$(printf '%s\n' "$uses_lines" | grep -vE '@[0-9a-f]{40}([[:space:]]*(#.*)?)?$' || true)
+    if [ -n "$bad_uses" ]; then
+      fail "i3_ci_workflow_invariants" "check.yml contains unpinned uses: line: $bad_uses"
+      ci_ok=0
+    fi
   fi
   if grep -qE 'pull_request_target' -- "$CHECK_YML" "$REVIEW_EX"; then
     fail "i3_ci_workflow_invariants" "pull_request_target is forbidden"
@@ -278,6 +289,45 @@ if [ -f "$CHECK_YML" ] && [ -f "$REVIEW_EX" ]; then
   fi
 else
   fail "i3_ci_workflow_invariants" "missing check.yml or ai-pr-review.yml.example"
+fi
+
+# 9. Security regression: reject symlinked ancestor directories and symlinked manifest without writing outside.
+OUTSIDE_DIR="$TMP_ROOT/outside-escape"
+mkdir -p -- "$OUTSIDE_DIR"
+
+SYM_ANCESTOR_REPO="$TMP_ROOT/sym-ancestor-repo"
+mkdir -p -- "$SYM_ANCESTOR_REPO/.agents"
+MSYS=winsymlinks:nativestrict ln -s -- "$OUTSIDE_DIR" "$SYM_ANCESTOR_REPO/.agents/skills" 2>/dev/null || ln -s -- "$OUTSIDE_DIR" "$SYM_ANCESTOR_REPO/.agents/skills" 2>/dev/null || true
+
+SYM_GH_REPO="$TMP_ROOT/sym-gh-repo"
+mkdir -p -- "$SYM_GH_REPO"
+MSYS=winsymlinks:nativestrict ln -s -- "$OUTSIDE_DIR" "$SYM_GH_REPO/.github" 2>/dev/null || ln -s -- "$OUTSIDE_DIR" "$SYM_GH_REPO/.github" 2>/dev/null || true
+
+SYM_MAN_REPO="$TMP_ROOT/sym-manifest-repo"
+mkdir -p -- "$SYM_MAN_REPO/.agents"
+MSYS=winsymlinks:nativestrict ln -s -- "$OUTSIDE_DIR/escaped-manifest.json" "$SYM_MAN_REPO/.agents/.slophound-manifest.json" 2>/dev/null || ln -s -- "$OUTSIDE_DIR/escaped-manifest.json" "$SYM_MAN_REPO/.agents/.slophound-manifest.json" 2>/dev/null || true
+
+if [ -L "$SYM_ANCESTOR_REPO/.agents/skills" ] && [ -L "$SYM_GH_REPO/.github" ] && [ -L "$SYM_MAN_REPO/.agents/.slophound-manifest.json" ]; then
+  set +e
+  sh -- "$SLOPHOUND_BIN" sync "$SYM_ANCESTOR_REPO" >/dev/null 2>&1
+  rc_sym_skills=$?
+  sh -- "$SLOPHOUND_BIN" sync "$SYM_GH_REPO" >/dev/null 2>&1
+  rc_sym_gh=$?
+  sh -- "$SLOPHOUND_BIN" sync "$SYM_MAN_REPO" >/dev/null 2>&1
+  rc_sym_man=$?
+  set -e
+
+  if [ "$rc_sym_skills" -ne 0 ] && [ "$rc_sym_gh" -ne 0 ] && [ "$rc_sym_man" -ne 0 ] &&
+     [ ! -e "$OUTSIDE_DIR/task-board-claim" ] &&
+     [ ! -e "$OUTSIDE_DIR/pull_request_template.md" ] &&
+     [ ! -e "$OUTSIDE_DIR/escaped-manifest.json" ] &&
+     [ ! -e "$SYM_ANCESTOR_REPO/.agents/.slophound-manifest.json" ]; then
+    pass "sync_rejects_symlink_ancestors_and_manifest"
+  else
+    fail "sync_rejects_symlink_ancestors_and_manifest" "symlink escape not blocked cleanly (rc_skills=$rc_sym_skills rc_gh=$rc_sym_gh rc_man=$rc_sym_man)"
+  fi
+else
+  fail "sync_rejects_symlink_ancestors_and_manifest" "symlink creation unavailable in test environment"
 fi
 
 if [ "$FAIL_COUNT" -ne 0 ]; then
