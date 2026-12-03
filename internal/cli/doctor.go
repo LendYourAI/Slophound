@@ -28,6 +28,7 @@ type DoctorReport struct {
 	RepoDir    string        `json:"repo_dir"`
 	DurationMS int64         `json:"duration_ms"`
 	Checks     []DoctorCheck `json:"checks"`
+	Next       string        `json:"next,omitempty"`
 }
 
 func (a *App) runDoctor(args []string) int {
@@ -275,6 +276,7 @@ func (a *App) runDoctor(args []string) int {
 		RepoDir:    repoDir,
 		DurationMS: time.Since(start).Milliseconds(),
 		Checks:     checks,
+		Next:       ComputeNextHint(repoDir, runner, nil),
 	}
 
 	if format == "json" {
@@ -298,6 +300,9 @@ func (a *App) runDoctor(args []string) int {
 			summary = "UNHEALTHY"
 		}
 		fmt.Fprintf(a.Stdout, "slophound doctor: %s (%dms)\n", summary, rep.DurationMS)
+		if strings.TrimSpace(rep.Next) != "" {
+			fmt.Fprintf(a.Stdout, "Next: %s\n", rep.Next)
+		}
 	}
 
 	if hasFailure {

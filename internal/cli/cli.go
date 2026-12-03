@@ -6,6 +6,7 @@ import (
 	"github.com/LendYourAI/slophound/internal/contract"
 	"github.com/LendYourAI/slophound/internal/hooks"
 	"github.com/LendYourAI/slophound/internal/ledger"
+	"github.com/LendYourAI/slophound/internal/plan"
 	"github.com/LendYourAI/slophound/internal/prmeta"
 	"github.com/LendYourAI/slophound/internal/syncer"
 	"io"
@@ -84,6 +85,20 @@ func (a *App) boardDeps() board.Deps {
 		Stderr:  a.Stderr,
 		WorkDir: wd,
 		Now:     a.Now,
+		NextHint: func(rep board.StatusReport) string {
+			return ComputeNextHint(wd, runner, &rep)
+		},
+	}
+}
+
+func (a *App) planDeps() plan.Deps {
+	bd := a.boardDeps()
+	return plan.Deps{
+		Stdin:   a.Stdin,
+		Stdout:  bd.Stdout,
+		Stderr:  bd.Stderr,
+		Runner:  bd.Runner,
+		WorkDir: bd.WorkDir,
 	}
 }
 
@@ -105,6 +120,11 @@ func (a *App) syncOptions() syncer.Options {
 func (a *App) Run(args []string) int {
 	if len(args) == 0 {
 		a.printUsage(a.Stderr)
+		wd := strings.TrimSpace(a.WorkDir)
+		if wd == "" {
+			wd = "."
+		}
+		fmt.Fprintf(a.Stderr, "\nNext: %s\n", ComputeNextHint(wd, a.Runner, nil))
 		return 2
 	}
 
@@ -142,6 +162,8 @@ func (a *App) Run(args []string) int {
 		return a.runMCP(rest)
 	case "contract":
 		return contract.RunCLI(rest, a.Stdin, a.Stdout, a.Stderr)
+	case "plan":
+		return plan.RunCLI(rest, a.planDeps())
 	case "verify":
 		return ledger.RunCLI(rest, a.Stdout, a.Stderr)
 	case "sync":
@@ -177,6 +199,7 @@ Commands:
   review-gate  Enforce bounded 3-round AI review convergence and head SHA approval gate
   mcp          Start zero-dependency stdio JSON-RPC 2.0 MCP server for AI tools
   contract     Parse and validate JSON or Issue Form task contracts, path overlaps, and DAG cycles
+  plan         Check, preview, apply, and auto-unblock topological task DAG waves
   verify       Initialize, record, and verify block specification invariants in a ledger
   sync         Sync canonical skills, personas, templates, and stack packs into a target repo
   hook         Install, uninstall, or inspect managed git, Claude, and Cursor hooks

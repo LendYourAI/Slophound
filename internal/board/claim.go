@@ -169,6 +169,11 @@ func RunClaim(args []string, deps Deps) int {
 		if rc := execSweep(deps, repo, nowTime.UTC().Format(time.RFC3339), false); rc != 0 {
 			return rc
 		}
+	} else {
+		if _, err := ExecUnblock(deps, repo, false); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound claim: unblock check failed: %v\n", err)
+			return 1
+		}
 	}
 
 	out, errOut, err := deps.Runner.Run(
@@ -189,6 +194,13 @@ func RunClaim(args []string, deps Deps) int {
 	}
 
 	if ok, reason := canClaimIssue(iss); !ok {
+		if hasLabel(iss, "status:blocked") {
+			if openDeps := FindOpenDepIssues(deps, repo, iss); len(openDeps) > 0 {
+				reason = fmt.Sprintf("issue is still status:blocked by open prerequisite(s) %s", formatIssueTags(openDeps))
+			} else {
+				reason = "issue is status:blocked (manual block or unmet dependencies)"
+			}
+		}
 		fmt.Fprintf(deps.Stderr, "slophound claim: cannot claim #%d (%s)\n", issueNum, reason)
 		return 1
 	}
@@ -309,6 +321,15 @@ func canClaimIssue(iss Issue) (bool, string) {
 		return false, "missing status:ready label (labels: " + lblStr + ")"
 	}
 	return true, "ok"
+}
+
+func hasLabel(iss Issue, name string) bool {
+	for _, l := range iss.Labels {
+		if l.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func deriveSlug(title, branchType string, issueNum int) (string, error) {

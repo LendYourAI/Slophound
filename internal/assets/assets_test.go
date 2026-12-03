@@ -29,6 +29,7 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 		"templates/github/ISSUE_TEMPLATE/config.yml",
 		"templates/github/ISSUE_TEMPLATE/task-slice.yml",
 		"schema/task-contract.v1.json",
+		"schema/plan-manifest.v1.json",
 		"packs/typescript/skills/ts-clean-slice/SKILL.md",
 		"packs/python/skills/py-clean-slice/SKILL.md",
 		"packs/go/skills/go-clean-slice/SKILL.md",

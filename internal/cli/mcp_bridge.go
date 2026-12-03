@@ -47,11 +47,13 @@ func (a *App) runMCP(args []string) int {
 
 func (a *App) mcpHandlers() mcp.ToolHandlers {
 	return mcp.ToolHandlers{
-		Check:      a.mcpCallCheck,
-		Status:     a.mcpCallStatus,
-		Doctor:     a.mcpCallDoctor,
-		ReviewPack: a.mcpCallReviewPack,
-		ReviewGate: a.mcpCallReviewGate,
+		Check:       a.mcpCallCheck,
+		Status:      a.mcpCallStatus,
+		Doctor:      a.mcpCallDoctor,
+		ReviewPack:  a.mcpCallReviewPack,
+		ReviewGate:  a.mcpCallReviewGate,
+		PlanCheck:   a.mcpCallPlanCheck,
+		PlanPreview: a.mcpCallPlanPreview,
 	}
 }
 
@@ -234,6 +236,44 @@ func (a *App) mcpCallReviewGate(raw json.RawMessage, workDir string) (string, bo
 	return out, isErr, nil
 }
 
+func (a *App) mcpCallPlanCheck(raw json.RawMessage, workDir string) (string, bool, error) {
+	return a.mcpCallPlanSubcommand("check", "json", raw, workDir)
+}
+
+func (a *App) mcpCallPlanPreview(raw json.RawMessage, workDir string) (string, bool, error) {
+	return a.mcpCallPlanSubcommand("preview", "markdown", raw, workDir)
+}
+
+func (a *App) mcpCallPlanSubcommand(sub, defaultFormat string, raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		File            string `json:"file"`
+		RepoDir         string `json:"repo_dir"`
+		AllowCollisions bool   `json:"allow_collisions"`
+		Format          string `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid plan %s arguments: %w", sub, err)
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	manifestFile, err := mcp.ConfineFile(workDir, p.File)
+	if err != nil {
+		return "", false, err
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = defaultFormat
+	}
+	cliArgs := []string{"plan", sub, manifestFile, "--repo-dir", targetDir, "--format", format}
+	if p.AllowCollisions {
+		cliArgs = append(cliArgs, "--allow-collisions")
+	}
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
+	return out, isErr, nil
+}
+
 func printMCPUsage(w interface{ Write([]byte) (int, error) }) {
 	fmt.Fprint(w, `Usage: slophound mcp [options]
 
@@ -245,6 +285,8 @@ Tools exposed:
   slophound_doctor        Audit local Slophound configuration and hooks
   slophound_review_pack   Generate fenced PR review dossier
   slophound_review_gate   Evaluate bounded 3-round PR approval gate
+  slophound_plan_check    Validate a slices.json DAG, sizing, and parallel collisions
+  slophound_plan_preview  Render wave schedule table and Mermaid DAG for slices.json
 
 Options:
   --repo-dir <dir>   Workspace root directory (default '.')

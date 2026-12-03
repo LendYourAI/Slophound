@@ -35,11 +35,12 @@ func (ExecRunner) Run(dir string, stdin []byte, name string, args ...string) ([]
 
 // Deps holds injectable dependencies for deterministic testing.
 type Deps struct {
-	Runner  Runner
-	Stdout  io.Writer
-	Stderr  io.Writer
-	WorkDir string
-	Now     func() time.Time
+	Runner   Runner
+	Stdout   io.Writer
+	Stderr   io.Writer
+	WorkDir  string
+	Now      func() time.Time
+	NextHint func(StatusReport) string
 }
 
 func (d Deps) withDefaults() Deps {
@@ -65,6 +66,7 @@ func (d Deps) withDefaults() Deps {
 type Issue struct {
 	Number    int       `json:"number"`
 	Title     string    `json:"title"`
+	State     string    `json:"state,omitempty"`
 	Body      string    `json:"body,omitempty"`
 	Assignees []User    `json:"assignees"`
 	Labels    []Label   `json:"labels"`
