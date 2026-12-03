@@ -188,12 +188,18 @@ func (a *App) Run(args []string) int {
 		return ledger.RunCLI(rest, a.Stdout, a.Stderr)
 	case "sync":
 		return syncer.RunSync(rest, a.syncOptions())
+	case "deinit", "remove":
+		return syncer.RunDeinit(rest, a.syncOptions())
 	case "hook":
 		return hooks.RunCLI(rest, a.Stdout, a.Stderr)
 	case "doctor":
 		return a.runDoctor(rest)
+	case "update":
+		return a.runUpdate(rest)
 	case "upgrade", "self-update":
 		return a.runUpgrade(rest)
+	case "uninstall", "self-uninstall":
+		return a.runUninstall(rest)
 	default:
 		if strings.HasPrefix(cmd, "-") {
 			fmt.Fprintf(a.Stderr, "slophound: unknown option: %s\n", cmd)
@@ -228,9 +234,12 @@ Commands:
   plan         Check, preview, apply, and auto-unblock topological task DAG waves
   verify       Initialize, record, and verify block specification invariants in a ledger
   sync         Sync canonical skills, personas, templates, and stack packs into a target repo
-  hook         Install, uninstall, or inspect managed git, Claude, and Cursor hooks
+  deinit       Remove Slophound files, hooks, and IDE entries cleanly (alias: remove)
+  hook         Install, uninstall, or inspect managed git, Claude, Cursor, VS Code, and Gemini hooks
   doctor       Verify git, gh auth, .slophound.json, stack packs, hooks, and MCP config
+  update       Upgrade the slophound binary (if needed) and sync repository governance
   upgrade      Download, SHA256-verify, and atomically self-update the slophound binary (alias: self-update)
+  uninstall    Remove the installed slophound binary and clean PATH (alias: self-uninstall)
   version      Show slophound version
   help         Show this help message
 

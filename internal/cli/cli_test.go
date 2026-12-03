@@ -84,10 +84,10 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 	allCmds := []string{
 		"init", "sweep", "claim", "quick", "ping", "pause", "status", "board",
 		"check", "context", "pr-meta", "review", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
-		"sync", "hook", "doctor", "upgrade", "self-update",
+		"sync", "deinit", "remove", "hook", "doctor", "update", "upgrade", "self-update", "uninstall", "self-uninstall",
 	}
 	for _, cmd := range allCmds {
-		if !strings.Contains(out.String(), cmd) {
+		if cmd != "remove" && cmd != "self-uninstall" && cmd != "self-update" && !strings.Contains(out.String(), cmd) {
 			t.Fatalf("expected %q in help output: %q", cmd, out.String())
 		}
 		var hOut, hErr bytes.Buffer

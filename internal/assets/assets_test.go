@@ -42,6 +42,10 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 		"internal/assets/ide/cursor-slophound.mdc",
 		"internal/assets/ide/copilot-instructions.md",
 		"internal/assets/ide/agents-snippet.md",
+		"internal/assets/ide/windsurf-slophound.md",
+		"internal/assets/ide/cline-slophound.md",
+		"internal/assets/ide/continue-slophound.md",
+		"internal/assets/ide/junie-guidelines.md",
 	}
 
 	for _, p := range expectedFiles {
@@ -89,8 +93,18 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListIDE() failed: %v", err)
 	}
-	if len(ideFiles) != 4 {
-		t.Fatalf("ListIDE() count = %d, want 4 (%v)", len(ideFiles), ideFiles)
+	if len(ideFiles) != 8 {
+		t.Fatalf("ListIDE() count = %d, want 8 (%v)", len(ideFiles), ideFiles)
+	}
+	ideForbiddenRe := regexp.MustCompile(`(?i)(package\.json|node_modules|\bphp\b)`)
+	for _, idePath := range ideFiles {
+		ideRaw, rErr := ReadFile(idePath)
+		if rErr != nil {
+			t.Fatalf("ReadFile(%q): %v", idePath, rErr)
+		}
+		if ideForbiddenRe.Match(ideRaw) {
+			t.Errorf("IDE adapter asset %q must not mention package.json, node_modules, or PHP", idePath)
+		}
 	}
 
 	// Validate claude-settings.json is valid JSON.

@@ -225,17 +225,10 @@ func RunSync(args []string, opts Options) int {
 		}
 	}
 
-	// 3. Core .claude/agents/ shims (never delete repo-custom agents).
-	for _, agent := range coreClaudeAgents {
-		data, err := assets.ReadFile(".claude/agents/" + agent + ".md")
-		if err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
-			return 2
-		}
-		if err := st.applyFile(data, ".claude/agents/"+agent+".md", false); err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
-			return 2
-		}
+	// 3. Installed IDE adapters (AGENTS.md marker, .claude/agents/ when Claude is present, and existing IDE rules).
+	if err := syncIDEAdapters(st); err != nil {
+		fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
+		return 2
 	}
 
 	// 4. GitHub issue and PR templates.

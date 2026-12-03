@@ -80,7 +80,7 @@ func RunInit(args []string, opts Options) int {
 		targetDir = "."
 	}
 
-	ideSet, err := parseAgentsSelection(agentsSpec, targetDir)
+	ideSet, explicitIDE, err := parseAgentsSelection(agentsSpec, targetDir)
 	if err != nil {
 		fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
 		return 2
@@ -221,68 +221,10 @@ func RunInit(args []string, opts Options) int {
 		return 2
 	}
 
-	// Multi-IDE wiring.
-	if ideSet["codex"] {
-		snippetBytes, err := assets.ReadFile("internal/assets/ide/agents-snippet.md")
-		if err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-		if err := upsertAgentsMD(targetDir, rootReal, string(snippetBytes), force); err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-	}
-
-	if ideSet["claude"] {
-		if err := writeManagedFile(targetDir, rootReal, "CLAUDE.md", []byte("@AGENTS.md\n"), force, 0o644); err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-		for _, agent := range coreClaudeAgents {
-			data, err := assets.ReadFile(".claude/agents/" + agent + ".md")
-			if err != nil {
-				fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-				return 2
-			}
-			if err := writeManagedFile(targetDir, rootReal, ".claude/agents/"+agent+".md", data, force, 0o644); err != nil {
-				fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-				return 2
-			}
-		}
-		claudeSettings, err := assets.ReadFile("internal/assets/ide/claude-settings.json")
-		if err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-		if err := writeManagedFile(targetDir, rootReal, ".claude/settings.slophound.json", claudeSettings, force, 0o644); err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-	}
-
-	if ideSet["cursor"] {
-		cursorData, err := assets.ReadFile("internal/assets/ide/cursor-slophound.mdc")
-		if err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-		if err := writeManagedFile(targetDir, rootReal, ".cursor/rules/slophound.mdc", cursorData, force, 0o644); err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-	}
-
-	if ideSet["copilot"] {
-		copilotData, err := assets.ReadFile("internal/assets/ide/copilot-instructions.md")
-		if err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
-		if err := writeManagedFile(targetDir, rootReal, ".github/copilot-instructions.md", copilotData, force, 0o644); err != nil {
-			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-			return 2
-		}
+	// Universal Core (AGENTS.md) + selected IDE adapters.
+	if err := installIDEAdapters(targetDir, rootReal, ideSet, explicitIDE, force); err != nil {
+		fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
+		return 2
 	}
 
 	if !noLabels {

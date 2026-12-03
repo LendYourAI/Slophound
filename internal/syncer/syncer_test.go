@@ -31,7 +31,7 @@ func (m *mockLabelRunner) Run(dir string, stdin []byte, name string, args ...str
 }
 
 func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
-	// Fresh Go + Python repo auto-detects packs and wires auto IDEs (AGENTS.md, CLAUDE.md, .claude/, .cursor/).
+	// Fresh Go + Python repo auto-detects packs and installs Universal Core without IDE dotfile spam.
 	fresh := filepath.Join(t.TempDir(), "fresh-repo")
 	if err := os.MkdirAll(fresh, 0o755); err != nil {
 		t.Fatal(err)
@@ -48,11 +48,6 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 	expectedFiles := []string{
 		".slophound.json",
 		"AGENTS.md",
-		"CLAUDE.md",
-		".claude/agents/spec-architect.md",
-		".claude/agents/independent-pr-reviewer.md",
-		".claude/settings.slophound.json",
-		".cursor/rules/slophound.mdc",
 		".agents/skills/shape-plan/SKILL.md",
 		".agents/skills/create-tasks/SKILL.md",
 		".agents/skills/task-board-claim/SKILL.md",
@@ -74,8 +69,21 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 			t.Fatalf("duplicate root path %s should not be created by init", removedDup)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(fresh, ".github", "copilot-instructions.md")); !os.IsNotExist(err) {
-		t.Fatalf("copilot-instructions.md should not be created under --agents auto when absent")
+	for _, unwantedIDE := range []string{
+		"CLAUDE.md",
+		".claude",
+		".cursor",
+		".windsurf",
+		".clinerules",
+		".continue",
+		".junie",
+		".aider.conf.yml",
+		"GEMINI.md",
+		".github/copilot-instructions.md",
+	} {
+		if _, err := os.Stat(filepath.Join(fresh, filepath.FromSlash(unwantedIDE))); !os.IsNotExist(err) {
+			t.Fatalf("%s should not be created on a clean repo under --agents auto", unwantedIDE)
+		}
 	}
 
 	cfg, err := config.Load(fresh)
@@ -102,8 +110,22 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 	if !strings.Contains(agentsStr, "Never touch prod.") || !strings.Contains(agentsStr, agentsMarkerBegin) || !strings.Contains(agentsStr, agentsMarkerEnd) {
 		t.Fatalf("AGENTS.md did not preserve existing rules + managed block:\n%s", agentsStr)
 	}
-	if _, err := os.Stat(filepath.Join(existingAgentsRepo, ".github", "copilot-instructions.md")); err != nil {
-		t.Fatalf("expected copilot-instructions.md under --agents all: %v", err)
+	for _, allIDE := range []string{
+		"CLAUDE.md",
+		".claude/agents/spec-architect.md",
+		".claude/settings.slophound.json",
+		".cursor/rules/slophound.mdc",
+		".windsurf/rules/slophound.md",
+		".github/copilot-instructions.md",
+		"GEMINI.md",
+		".clinerules/slophound.md",
+		".continue/rules/slophound.md",
+		".junie/guidelines.md",
+		".aider.conf.yml",
+	} {
+		if _, err := os.Stat(filepath.Join(existingAgentsRepo, filepath.FromSlash(allIDE))); err != nil {
+			t.Fatalf("expected %s under --agents all: %v", allIDE, err)
+		}
 	}
 
 	// Idempotency without --force preserves custom CODEOWNERS, .slophound.json, and custom skills.

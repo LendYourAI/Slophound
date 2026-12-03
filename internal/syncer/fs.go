@@ -152,14 +152,11 @@ func upsertAgentsMD(targetDir, rootReal, snippet string, force bool) error {
 	}
 
 	existing := strings.ReplaceAll(string(existingBytes), "\r\n", "\n")
-	beginIdx := strings.Index(existing, agentsMarkerBegin)
-	endIdx := strings.Index(existing, agentsMarkerEnd)
-	if beginIdx >= 0 && endIdx > beginIdx {
+	if beginIdx, endIdx, ok := findAgentsMarkerSpan(existing); ok {
 		if !force {
 			return nil
 		}
-		afterEnd := endIdx + len(agentsMarkerEnd)
-		updated := existing[:beginIdx] + managedBlock + existing[afterEnd:]
+		updated := existing[:beginIdx] + managedBlock + existing[endIdx:]
 		return contract.WriteFileAtomic(dst, []byte(updated), 0o644)
 	}
 
@@ -171,48 +168,6 @@ func upsertAgentsMD(targetDir, rootReal, snippet string, force bool) error {
 		updated = trimmed + "\n\n" + managedBlock + "\n"
 	}
 	return contract.WriteFileAtomic(dst, []byte(updated), 0o644)
-}
-
-func parseAgentsSelection(spec, targetDir string) (map[string]bool, error) {
-	trimmed := strings.TrimSpace(strings.ToLower(spec))
-	if trimmed == "" || trimmed == "auto" {
-		selected := map[string]bool{
-			"codex":  true,
-			"claude": true,
-			"cursor": true,
-		}
-		copilotPath := filepath.Join(targetDir, ".github", "copilot-instructions.md")
-		if info, err := os.Lstat(copilotPath); err == nil && !info.IsDir() {
-			selected["copilot"] = true
-		}
-		return selected, nil
-	}
-	if trimmed == "all" {
-		return map[string]bool{
-			"codex":   true,
-			"claude":  true,
-			"cursor":  true,
-			"copilot": true,
-		}, nil
-	}
-
-	selected := make(map[string]bool)
-	for _, tok := range strings.Split(trimmed, ",") {
-		name := strings.TrimSpace(tok)
-		if name == "" {
-			continue
-		}
-		switch name {
-		case "codex", "claude", "cursor", "copilot":
-			selected[name] = true
-		default:
-			return nil, fmt.Errorf("unknown --agents target %q (expected auto, all, or comma-separated claude,cursor,codex,copilot)", name)
-		}
-	}
-	if len(selected) == 0 {
-		return nil, fmt.Errorf("--agents requires at least one target")
-	}
-	return selected, nil
 }
 
 func ensureGitignoreEntry(targetDir, rootReal, entry string) error {

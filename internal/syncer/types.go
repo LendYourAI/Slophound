@@ -11,6 +11,7 @@ import (
 
 const (
 	agentsMarkerBegin = "<!-- slophound:begin -->"
+	agentsMarkerStart = "<!-- slophound:start -->"
 	agentsMarkerEnd   = "<!-- slophound:end -->"
 )
 
@@ -125,14 +126,26 @@ func nonNilEntries(in []syncManifestEntry) []syncManifestEntry {
 }
 
 func printInitUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: slophound init [--agents auto|all|claude,cursor,codex,copilot] [--force] [--no-labels] [--pack <name>] [target-dir]
+	fmt.Fprint(w, `Usage: slophound init [--agents auto|all|<list>] [--force] [--no-labels] [--pack <name>] [target-dir]
 
 Options:
-  --agents <mode> IDE wiring targets (default 'auto')
+  --agents <mode> IDE adapters: auto, all, or comma list (claude,cursor,windsurf,copilot,gemini,cline,continue,jetbrains,aider,codex)
   --force         Overwrite existing managed files and .slophound.json
   --no-labels     Skip creating status:* GitHub labels via gh
   --pack <name>   Enable a stack pack in .slophound.json (repeatable)
   -h, --help      Show init usage
+`)
+}
+
+func printDeinitUsage(w io.Writer) {
+	fmt.Fprint(w, `Usage: slophound deinit [--dry-run] [--purge] [target-dir]
+
+Alias: remove
+
+Options:
+  --dry-run       Report files and entries that would be removed without modifying disk
+  --purge         Also remove .slophound.json, .slophound/board.json, and modified Slophound templates/skills
+  -h, --help      Show deinit usage
 `)
 }
 
