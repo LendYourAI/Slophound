@@ -7,6 +7,7 @@
 .tmp/
 .backups/
 .slophound-ledger.json
+.slophound/active-task.json
 .phpunit.cache/
 .phpstan-cache/
 

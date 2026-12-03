@@ -89,7 +89,7 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 	if parsed[7].Error != nil || string(parsed[7].ID) != "2" {
 		t.Fatalf("expected ping response id=2 (notification must be silent), got %s", rawResps[7])
 	}
-	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_review_gate") || !strings.Contains(rawResps[8], "slophound_plan_check") || !strings.Contains(rawResps[8], "slophound_plan_preview") {
+	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_context") || !strings.Contains(rawResps[8], "slophound_review_gate") || !strings.Contains(rawResps[8], "slophound_plan_check") || !strings.Contains(rawResps[8], "slophound_plan_preview") {
 		t.Fatalf("tools/list missing expected tools: %s", rawResps[8])
 	}
 	if !strings.Contains(rawResps[9], "slophound check: PASS") || !strings.Contains(rawResps[9], `"isError":false`) {

@@ -214,3 +214,37 @@ func parseAgentsSelection(spec, targetDir string) (map[string]bool, error) {
 	}
 	return selected, nil
 }
+
+func ensureGitignoreEntry(targetDir, rootReal, entry string) error {
+	rel := ".gitignore"
+	if err := assertNoSymlinkAncestors(targetDir, rootReal, rel); err != nil {
+		return err
+	}
+	dst := filepath.Join(targetDir, rel)
+	existingBytes, err := os.ReadFile(dst)
+	if os.IsNotExist(err) {
+		return contract.WriteFileAtomic(dst, []byte(entry+"\n"), 0o644)
+	}
+	if err != nil {
+		return err
+	}
+
+	existing := strings.ReplaceAll(string(existingBytes), "\r\n", "\n")
+	for _, line := range strings.Split(existing, "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch trimmed {
+		case entry, "/" + entry, ".slophound/", "/.slophound/", ".slophound", "/.slophound":
+			return nil
+		}
+	}
+
+	var updated string
+	if existing == "" {
+		updated = entry + "\n"
+	} else if strings.HasSuffix(existing, "\n") {
+		updated = existing + entry + "\n"
+	} else {
+		updated = existing + "\n" + entry + "\n"
+	}
+	return contract.WriteFileAtomic(dst, []byte(updated), 0o644)
+}

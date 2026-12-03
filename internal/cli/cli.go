@@ -37,11 +37,21 @@ type Summary struct {
 	DurationMS   int64    `json:"duration_ms"`
 }
 
+// ActiveTaskBinding records an active issue task contract bound to the current branch.
+type ActiveTaskBinding struct {
+	Issue          int      `json:"issue"`
+	Title          string   `json:"title,omitempty"`
+	Branch         string   `json:"branch"`
+	AllowedPaths   []string `json:"allowed_paths,omitempty"`
+	ProtectedPaths []string `json:"protected_paths,omitempty"`
+}
+
 // Report is the top-level structured output emitted by `slophound check`.
 type Report struct {
-	OK       bool      `json:"ok"`
-	Summary  Summary   `json:"summary"`
-	Findings []Finding `json:"findings"`
+	OK         bool               `json:"ok"`
+	ActiveTask *ActiveTaskBinding `json:"active_task,omitempty"`
+	Summary    Summary            `json:"summary"`
+	Findings   []Finding          `json:"findings"`
 }
 
 // App executes CLI commands against configurable streams and environment hooks.
@@ -153,6 +163,8 @@ func (a *App) Run(args []string) int {
 		return board.RunStatus(rest, a.boardDeps())
 	case "check":
 		return a.runCheck(rest)
+	case "context":
+		return a.runContext(rest)
 	case "pr-meta":
 		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
 	case "review":
@@ -197,6 +209,7 @@ Commands:
   pause        Transition issue <N> to status:paused-quota (6h hold) with handoff notes
   status       Display open task-board issues, remaining TTLs, and PRs awaiting review
   check        Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
+  context      Print concise (<350-token) session-resume briefing for current branch and active task
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate
   review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)

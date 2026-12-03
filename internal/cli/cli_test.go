@@ -83,7 +83,7 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 	}
 	allCmds := []string{
 		"init", "sweep", "claim", "ping", "pause", "status",
-		"check", "pr-meta", "review", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
+		"check", "context", "pr-meta", "review", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
 		"sync", "hook", "doctor",
 	}
 	for _, cmd := range allCmds {

@@ -19,6 +19,17 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
+			"name":        "slophound_context",
+			"description": "Return a concise (<350-token) session-resume briefing with current branch, active task contract, git dirty/staged counts, local status, and next action.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"repo_dir": map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
+					"format":   map[string]any{"type": "string", "enum": []string{"text", "json", "markdown"}, "description": "Output format (default text)"},
+				},
+			},
+		},
+		{
 			"name":        "slophound_status",
 			"description": "Report current repository task-board issue leases, paused-quota expiries, and PR review queues.",
 			"inputSchema": map[string]any{

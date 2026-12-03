@@ -48,6 +48,7 @@ func (a *App) runMCP(args []string) int {
 func (a *App) mcpHandlers() mcp.ToolHandlers {
 	return mcp.ToolHandlers{
 		Check:       a.mcpCallCheck,
+		Context:     a.mcpCallContext,
 		Status:      a.mcpCallStatus,
 		Doctor:      a.mcpCallDoctor,
 		ReviewPack:  a.mcpCallReviewPack,
@@ -124,6 +125,26 @@ func (a *App) mcpCallCheck(raw json.RawMessage, workDir string) (string, bool, e
 	}
 	cliArgs = append(cliArgs, "--format", format)
 	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
+	return out, isErr, nil
+}
+
+func (a *App) mcpCallContext(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		RepoDir string `json:"repo_dir"`
+		Format  string `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid context arguments: %w", err)
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = "text"
+	}
+	out, isErr := a.runSubCommandForMCP(targetDir, []string{"context", "--repo-dir", targetDir, "--format", format})
 	return out, isErr, nil
 }
 
@@ -281,6 +302,7 @@ Starts the zero-dependency JSON-RPC 2.0 MCP server over stdin/stdout.
 
 Tools exposed:
   slophound_check         Run guardrail check on staged/diff changes
+  slophound_context       Return concise (<350-token) session-resume briefing
   slophound_status        Report active issue leases and PR review queue
   slophound_doctor        Audit local Slophound configuration and hooks
   slophound_review_pack   Generate fenced PR review dossier

@@ -17,6 +17,7 @@ const defaultProtocolVersion = "2024-11-05"
 // ToolHandlers connects MCP tool invocations to Slophound commands without exiting the process.
 type ToolHandlers struct {
 	Check       func(args json.RawMessage, workDir string) (string, bool, error)
+	Context     func(args json.RawMessage, workDir string) (string, bool, error)
 	Status      func(args json.RawMessage, workDir string) (string, bool, error)
 	Doctor      func(args json.RawMessage, workDir string) (string, bool, error)
 	ReviewPack  func(args json.RawMessage, workDir string) (string, bool, error)
@@ -311,6 +312,8 @@ func dispatchToolCall(name string, args json.RawMessage, cfg Config) (string, bo
 	switch name {
 	case "slophound_check":
 		handler = cfg.Handlers.Check
+	case "slophound_context":
+		handler = cfg.Handlers.Context
 	case "slophound_status":
 		handler = cfg.Handlers.Status
 	case "slophound_doctor":
