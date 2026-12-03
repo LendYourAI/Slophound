@@ -293,15 +293,15 @@ parse_line() {
   file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//; s/^\*//')
   printf '%s|%s\n' "$sha" "$file"
 }
-parse_line "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  slophound_0.4.0_linux_amd64.tar.gz"
-parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *slophound_0.4.0_darwin_arm64.tar.gz"
+parse_line "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  slophound_0.4.1_linux_amd64.tar.gz"
+parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *slophound_0.4.1_darwin_arm64.tar.gz"
 `
 		out, err := exec.Command(shBin, "-c", checksumScript).CombinedOutput()
 		if err != nil {
 			t.Errorf("POSIX checksum parser check failed: %v\n%s", err, string(out))
 		} else {
-			want := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|slophound_0.4.0_linux_amd64.tar.gz\n" +
-				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|slophound_0.4.0_darwin_arm64.tar.gz\n"
+			want := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|slophound_0.4.1_linux_amd64.tar.gz\n" +
+				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|slophound_0.4.1_darwin_arm64.tar.gz\n"
 			if strings.ReplaceAll(string(out), "\r\n", "\n") != want {
 				t.Errorf("checksum parser output = %q, want %q", string(out), want)
 			}
@@ -398,17 +398,17 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 		tmpDir := t.TempDir()
 		distAbs := filepath.ToSlash(tmpDir)
 		checksums := strings.Join([]string{
-			"1111111111111111111111111111111111111111111111111111111111111111  slophound_0.4.0_darwin_arm64.tar.gz",
-			"2222222222222222222222222222222222222222222222222222222222222222  slophound_0.4.0_darwin_amd64.tar.gz",
-			"3333333333333333333333333333333333333333333333333333333333333333  slophound_0.4.0_linux_arm64.tar.gz",
-			"4444444444444444444444444444444444444444444444444444444444444444  slophound_0.4.0_linux_amd64.tar.gz",
-			"5555555555555555555555555555555555555555555555555555555555555555 *slophound_0.4.0_windows_amd64.zip",
+			"1111111111111111111111111111111111111111111111111111111111111111  slophound_0.4.1_darwin_arm64.tar.gz",
+			"2222222222222222222222222222222222222222222222222222222222222222  slophound_0.4.1_darwin_amd64.tar.gz",
+			"3333333333333333333333333333333333333333333333333333333333333333  slophound_0.4.1_linux_arm64.tar.gz",
+			"4444444444444444444444444444444444444444444444444444444444444444  slophound_0.4.1_linux_amd64.tar.gz",
+			"5555555555555555555555555555555555555555555555555555555555555555 *slophound_0.4.1_windows_amd64.zip",
 		}, "\n") + "\n"
 		if err := os.WriteFile(filepath.Join(tmpDir, "checksums.txt"), []byte(checksums), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
-		fullScript := "set -eu\nversion=0.4.0\ndist_abs=" + distAbs + "\n" + manifestScript
+		fullScript := "set -eu\nversion=0.4.1\ndist_abs=" + distAbs + "\n" + manifestScript
 		scriptPath := filepath.Join(tmpDir, "gen.sh")
 		if err := os.WriteFile(scriptPath, []byte(fullScript), 0o755); err != nil {
 			t.Fatal(err)
@@ -423,7 +423,7 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 		rbData := readRepoFileForDistTests(t, tmpDir, "slophound.rb")
 		for _, want := range []string{
 			`class Slophound < Formula`,
-			`version "0.4.0"`,
+			`version "0.4.1"`,
 			`sha256 "1111111111111111111111111111111111111111111111111111111111111111"`,
 			`sha256 "2222222222222222222222222222222222222222222222222222222222222222"`,
 			`sha256 "3333333333333333333333333333333333333333333333333333333333333333"`,

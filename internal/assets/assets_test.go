@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -190,7 +191,7 @@ func TestMarkdownContextBudgetsAndNoDuplicates(t *testing.T) {
 	}
 
 	assertBudget("AGENTS.md", 85, 3600)
-	assertBudget("internal/assets/ide/agents-snippet.md", 85, 3600)
+	assertBudget("internal/assets/ide/agents-snippet.md", 35, 3600)
 
 	checkGlob := func(pattern string, maxLines, maxBytes int) {
 		matches, globErr := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
@@ -297,4 +298,50 @@ func TestUniversalSkillsExamplesAndStackNeutrality(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestEmbeddedSkillsUseWhenFrontmatter(t *testing.T) {
+	skills, err := ListSkills()
+	if err != nil {
+		t.Fatalf("ListSkills() failed: %v", err)
+	}
+	if len(skills) != 11 {
+		t.Fatalf("ListSkills() count = %d, want 11 (%v)", len(skills), skills)
+	}
+
+	for _, rel := range skills {
+		raw, rErr := ReadFile(rel)
+		if rErr != nil {
+			t.Fatalf("ReadFile(%q): %v", rel, rErr)
+		}
+		desc, ok := extractFrontmatterDescription(string(raw))
+		if !ok {
+			t.Fatalf("%s missing YAML frontmatter description", rel)
+		}
+		if !strings.HasPrefix(desc, "Use when ") && !strings.HasPrefix(desc, "Use whenever ") {
+			t.Errorf("%s description must start with 'Use when ' or 'Use whenever ' (case-sensitive), got %q", rel, desc)
+		}
+	}
+}
+
+func extractFrontmatterDescription(content string) (string, bool) {
+	norm := strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
+		return "", false
+	}
+	for i := 1; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "---" {
+			break
+		}
+		if strings.HasPrefix(trimmed, "description:") {
+			val := strings.TrimSpace(strings.TrimPrefix(trimmed, "description:"))
+			if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+				val = val[1 : len(val)-1]
+			}
+			return val, true
+		}
+	}
+	return "", false
 }

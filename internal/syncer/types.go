@@ -35,7 +35,7 @@ func (o Options) withDefaults() Options {
 		o.Stderr = io.Discard
 	}
 	if o.SlophoundVersion == "" {
-		o.SlophoundVersion = "0.4.0"
+		o.SlophoundVersion = "0.4.1"
 	}
 	return o
 }

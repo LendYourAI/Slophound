@@ -1,6 +1,6 @@
 ---
 name: independent-pr-review
-description: Audit a status:needs-review PR as a separate reviewer using bounded 3-round convergence, strict [DEFECT]/[NIT] rules, and slophound review submit/gate.
+description: Use when reviewing a status:needs-review pull request in a separate zero-context session, auditing diffs for defects, or enforcing review-gate.
 ---
 
 # Independent AI Pull-Request Review

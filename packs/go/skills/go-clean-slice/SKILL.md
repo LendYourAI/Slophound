@@ -1,6 +1,6 @@
 ---
 name: go-clean-slice
-description: Build idiomatic zero-nonsense Go slices with explicit %w error wrapping, context propagation, parameterized SQL, and race-free table-driven tests.
+description: Use when adding, fixing, debugging, or refactoring Go packages, CLI commands, HTTP handlers, SQL queries, or table-driven tests.
 ---
 
 # Go Clean Slice Playbook

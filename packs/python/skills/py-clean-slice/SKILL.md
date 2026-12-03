@@ -1,6 +1,6 @@
 ---
 name: py-clean-slice
-description: Build strictly typed Python slices with explicit exception handling, parameterized SQL, safe process/YAML I/O, and deterministic pytest coverage.
+description: Use when adding, fixing, debugging, or refactoring Python modules, CLI tools, database queries, YAML loaders, or pytest suites.
 ---
 
 # Python Clean Slice Playbook

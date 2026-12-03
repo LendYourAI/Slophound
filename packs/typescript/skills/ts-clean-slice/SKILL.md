@@ -1,6 +1,6 @@
 ---
 name: ts-clean-slice
-description: Build strict TypeScript slices with discriminated unions, explicit runtime boundary validation, clean async error handling, and deterministic tests.
+description: Use when adding, fixing, debugging, or refactoring TypeScript or JavaScript modules, runtime validators, async handlers, or tests.
 ---
 
 # TypeScript / JavaScript Clean Slice Playbook

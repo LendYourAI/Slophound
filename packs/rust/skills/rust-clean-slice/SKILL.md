@@ -1,6 +1,6 @@
 ---
 name: rust-clean-slice
-description: Build memory-safe Rust slices with Result/thiserror propagation, documented unsafe invariants, strict Clippy compliance, and comprehensive unit/integration tests.
+description: Use when adding, fixing, debugging, or refactoring Rust crates, typed error enums, unsafe blocks, Clippy fixes, or Cargo tests.
 ---
 
 # Rust Clean Slice Playbook
