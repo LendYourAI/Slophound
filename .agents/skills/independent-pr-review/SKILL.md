@@ -65,7 +65,7 @@ Format your review comment using this exact contract (paired with `slophound rev
 *(Write `None — all invariants, boundaries, and checks verified.` when clean.)*
 
 ### Verification Audit
-- [x] Round convergence rules & `Reviewed Head == headRefOid` respected
+- [x] Round convergence rules & `Checked Head == headRefOid` respected
 - [x] Security, path confinement, and zero-proprietary-coupling verified
 - [x] `go vet ./...`, `go test -count=1 ./...`, and `./tests/run.sh` verified on checked head
 ```

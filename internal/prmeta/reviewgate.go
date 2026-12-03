@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
 )
@@ -58,24 +59,27 @@ type gatePR struct {
 }
 
 type parsedReviewEntry struct {
-	timestamp   string
-	orderIdx    int
-	checkedHead string
-	verdict     string
-	defects     int
-	nits        int
-	rawBody     string
+	timestamp          string
+	parsedTime         time.Time
+	hasTime            bool
+	orderIdx           int
+	checkedHead        string
+	verdict            string
+	defects            int
+	nits               int
+	untrackedInlineNIT int
+	rawBody            string
 }
 
 var (
 	reviewHeadingRe   = regexp.MustCompile(`(?im)^##\s+Independent\s+AI\s+PR\s+Review\b`)
-	checkedHeadRe     = regexp.MustCompile(`(?im)^\*\*Checked Head:\*\*\s*` + "`?" + `([0-9a-f]{7,40})` + "`?")
-	verdictRe         = regexp.MustCompile(`(?im)^\*\*Verdict:\*\*\s*` + "`?" + `(APPROVE|REQUEST_CHANGES)` + "`?")
+	checkedHeadRe     = regexp.MustCompile("(?im)^\\*\\*Checked Head:\\*\\*\\s*`?([0-9a-f]{7,40})`?(?:\\s|$)")
+	verdictRe         = regexp.MustCompile("(?im)^\\*\\*Verdict:\\*\\*\\s*`?(APPROVE|REQUEST_CHANGES)`?(?:\\s|$)")
 	findingsHeadingRe = regexp.MustCompile(`(?im)^###\s+Findings\s*$`)
 	anySubHeadingRe   = regexp.MustCompile(`(?m)^#{1,3}\s+`)
-	defectLineRe      = regexp.MustCompile(`(?i)^\s*[-*]\s+\*{0,2}\[(DEFECT|BLOCKER|MAJOR)\]\*{0,2}`)
-	nitLineRe         = regexp.MustCompile(`(?i)^\s*[-*]\s+\*{0,2}\[(NIT|MINOR)\]\*{0,2}`)
-	trackedIssueRe    = regexp.MustCompile(`(?i)\b(?:Tracked-In|Deferred-Issue)\s*:\s*#([0-9]+)\b`)
+	defectLineRe      = regexp.MustCompile("(?i)^\\s*(?:[-*]|[0-9]+\\.)\\s+(?:\\*\\*|`)*\\[(DEFECT|BLOCKER|MAJOR)\\](?:\\*\\*|`)*")
+	nitLineRe         = regexp.MustCompile("(?i)^\\s*(?:[-*]|[0-9]+\\.)\\s+(?:\\*\\*|`)*\\[(NIT|MINOR)\\](?:\\*\\*|`)*")
+	trackedIssueRe    = regexp.MustCompile(`(?i)\b(?:Tracked-In|Deferred-Issue)\s*:\s*#([1-9][0-9]*)\b`)
 )
 
 // RunReviewGate parses `slophound review-gate` arguments and verifies bounded convergence before merge.
@@ -181,7 +185,7 @@ func RunReviewGate(args []string, deps board.Deps) int {
 		deps.WorkDir, nil, "gh",
 		"pr", "view", strconv.Itoa(prNum),
 		"--repo", repo,
-		"--json", "number,url,body,headRefOid,labels,reviews,comments",
+		"--json", "number,url,headRefOid,labels,reviews,comments",
 	)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound review-gate: gh pr view #%d: %s\n", prNum, strings.TrimSpace(string(prErr)))
@@ -253,52 +257,44 @@ func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
 	}
 
 	latestOverall := entries[len(entries)-1]
-	if rep.RequestChangesRounds > maxRounds || (rep.RequestChangesRounds >= maxRounds && latestOverall.verdict == "REQUEST_CHANGES") {
+	rep.CheckedHead = latestOverall.checkedHead
+	rep.Verdict = latestOverall.verdict
+	rep.Defects = latestOverall.defects
+	rep.NITs = latestOverall.nits
+
+	if rep.Rounds > maxRounds || rep.RequestChangesRounds > maxRounds ||
+		(rep.RequestChangesRounds >= maxRounds && latestOverall.verdict == "REQUEST_CHANGES") {
 		rep.Status = "CIRCUIT-BREAKER"
-		rep.CheckedHead = latestOverall.checkedHead
-		rep.Verdict = latestOverall.verdict
-		rep.Errors = append(rep.Errors, fmt.Sprintf("CIRCUIT-BREAKER: reached %d REQUEST_CHANGES rounds (max %d); escalate via status:blocked-human", rep.RequestChangesRounds, maxRounds))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("CIRCUIT-BREAKER: reached %d review rounds (%d REQUEST_CHANGES, max %d); escalate via status:blocked-human", rep.Rounds, rep.RequestChangesRounds, maxRounds))
 		return rep
 	}
 
-	// Find latest review matching current headRefOid.
-	var matched *parsedReviewEntry
-	for i := len(entries) - 1; i >= 0; i-- {
-		if headMatches(pr.HeadRefOid, entries[i].checkedHead) {
-			cp := entries[i]
-			matched = &cp
-			break
+	if latestOverall.verdict != "APPROVE" {
+		if !headMatches(pr.HeadRefOid, latestOverall.checkedHead) {
+			rep.Status = "STALE-REVIEW"
+			rep.Errors = append(rep.Errors, fmt.Sprintf("latest review is on stale head %s with Verdict=%s (current headRefOid: %s)", shortSHA(latestOverall.checkedHead), latestOverall.verdict, shortSHA(pr.HeadRefOid)))
+			return rep
 		}
-	}
-
-	if matched == nil {
-		rep.Status = "STALE-REVIEW"
-		rep.CheckedHead = latestOverall.checkedHead
-		rep.Verdict = latestOverall.verdict
-		rep.Errors = append(rep.Errors, fmt.Sprintf("no review matches current headRefOid %s (latest Checked Head: %s)", shortSHA(pr.HeadRefOid), shortSHA(latestOverall.checkedHead)))
-		return rep
-	}
-
-	rep.CheckedHead = matched.checkedHead
-	rep.Verdict = matched.verdict
-	rep.Defects = matched.defects
-	rep.NITs = matched.nits
-
-	if matched.verdict != "APPROVE" {
 		rep.Status = "REQUEST-CHANGES"
-		rep.Errors = append(rep.Errors, fmt.Sprintf("latest review for head %s has Verdict=%s (expected APPROVE)", shortSHA(pr.HeadRefOid), matched.verdict))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("latest review for head %s has Verdict=%s (expected APPROVE)", shortSHA(pr.HeadRefOid), latestOverall.verdict))
 		return rep
 	}
 
-	if matched.defects > 0 {
+	if !headMatches(pr.HeadRefOid, latestOverall.checkedHead) {
+		rep.Status = "STALE-REVIEW"
+		rep.Errors = append(rep.Errors, fmt.Sprintf("latest review checks head %s, which does not match current headRefOid %s", shortSHA(latestOverall.checkedHead), shortSHA(pr.HeadRefOid)))
+		return rep
+	}
+
+	if latestOverall.defects > 0 {
 		rep.Status = "UNRESOLVED-DEFECTS"
-		rep.Errors = append(rep.Errors, fmt.Sprintf("review approved head %s while still listing %d [DEFECT]/[BLOCKER]/[MAJOR] finding(s)", shortSHA(pr.HeadRefOid), matched.defects))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("review approved head %s while still listing %d [DEFECT]/[BLOCKER]/[MAJOR] finding(s)", shortSHA(pr.HeadRefOid), latestOverall.defects))
 		return rep
 	}
 
-	if matched.nits > 0 && len(trackedIssues) < matched.nits {
+	if latestOverall.untrackedInlineNIT > 0 && len(trackedIssues) == 0 {
 		rep.Status = "UNTRACKED-NITS"
-		rep.Errors = append(rep.Errors, fmt.Sprintf("review lists %d [NIT]/[MINOR] item(s) but only %d Tracked-In/Deferred-Issue link(s) found", matched.nits, len(trackedIssues)))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("review lists %d untracked [NIT]/[MINOR] item(s) without any Tracked-In/Deferred-Issue link", latestOverall.untrackedInlineNIT))
 		return rep
 	}
 
@@ -318,8 +314,7 @@ func collectReviewsAndTracking(pr gatePR) ([]parsedReviewEntry, []string) {
 		}
 	}
 
-	scanTracking(pr.Body)
-
+	// Scan only review and comment bodies (never author-controlled untrusted PR body) for Tracked-In / Deferred-Issue links.
 	for _, r := range pr.Reviews {
 		scanTracking(r.Body)
 		if !reviewHeadingRe.MatchString(r.Body) {
@@ -341,7 +336,11 @@ func collectReviewsAndTracking(pr gatePR) ([]parsedReviewEntry, []string) {
 	}
 
 	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].timestamp != entries[j].timestamp {
+		if entries[i].hasTime && entries[j].hasTime {
+			if !entries[i].parsedTime.Equal(entries[j].parsedTime) {
+				return entries[i].parsedTime.Before(entries[j].parsedTime)
+			}
+		} else if entries[i].timestamp != entries[j].timestamp {
 			return entries[i].timestamp < entries[j].timestamp
 		}
 		return entries[i].orderIdx < entries[j].orderIdx
@@ -361,6 +360,10 @@ func parseReviewEntry(body, ts, fallbackSHA, fallbackState string, orderIdx int)
 		orderIdx:  orderIdx,
 		rawBody:   body,
 	}
+	if parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(ts)); err == nil {
+		entry.parsedTime = parsed.UTC()
+		entry.hasTime = true
+	}
 
 	if m := checkedHeadRe.FindStringSubmatch(body); m != nil {
 		entry.checkedHead = strings.ToLower(m[1])
@@ -379,13 +382,14 @@ func parseReviewEntry(body, ts, fallbackSHA, fallbackState string, orderIdx int)
 		}
 	}
 
-	defects, nits := countFindings(body)
+	defects, nits, untrackedInlineNIT := countFindings(body)
 	entry.defects = defects
 	entry.nits = nits
+	entry.untrackedInlineNIT = untrackedInlineNIT
 	return entry
 }
 
-func countFindings(body string) (defects int, nits int) {
+func countFindings(body string) (defects int, nits int, untrackedInlineNIT int) {
 	norm := strings.ReplaceAll(body, "\r\n", "\n")
 	lines := strings.Split(norm, "\n")
 	inFindings := false
@@ -404,9 +408,12 @@ func countFindings(body string) (defects int, nits int) {
 			defects++
 		} else if nitLineRe.MatchString(line) {
 			nits++
+			if !trackedIssueRe.MatchString(line) {
+				untrackedInlineNIT++
+			}
 		}
 	}
-	return defects, nits
+	return defects, nits, untrackedInlineNIT
 }
 
 func headMatches(headRefOid, checkedHead string) bool {
@@ -466,7 +473,7 @@ func printReviewGateUsage(w io.Writer) {
 
 Options:
   --repo <owner/repo>    Target GitHub repository (defaults to origin remote)
-  --max-rounds <N>       Maximum REQUEST_CHANGES rounds before CIRCUIT-BREAKER (default 3)
+  --max-rounds <N>       Maximum review rounds before CIRCUIT-BREAKER (default 3)
   --format <text|json>   Output format (default 'text')
   -h, --help             Show review-gate usage
 `)

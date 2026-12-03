@@ -47,8 +47,8 @@ func TestEvaluateReviewGateScenarios(t *testing.T) {
 		}
 	})
 
-	t.Run("stale_head_rejected", func(t *testing.T) {
-		rep := EvaluateReviewGate(gatePR{
+	t.Run("stale_head_and_regression_override_rejected", func(t *testing.T) {
+		staleApprove := EvaluateReviewGate(gatePR{
 			Number:     11,
 			HeadRefOid: head,
 			Reviews: []gateReview{{
@@ -56,18 +56,31 @@ func TestEvaluateReviewGateScenarios(t *testing.T) {
 				Body:        reviewBody(1, "APPROVE", oldHead, "None — clean."),
 			}},
 		}, 3)
-		if rep.OK || rep.Status != "STALE-REVIEW" {
-			t.Fatalf("got %+v, want STALE-REVIEW", rep)
+		if staleApprove.OK || staleApprove.Status != "STALE-REVIEW" {
+			t.Fatalf("got %+v, want STALE-REVIEW", staleApprove)
+		}
+
+		// Older Round 1 APPROVE on head must NOT mask a newer Round 2 REQUEST_CHANGES.
+		newerReject := EvaluateReviewGate(gatePR{
+			Number:     11,
+			HeadRefOid: head,
+			Reviews: []gateReview{
+				{SubmittedAt: "2026-12-02T01:00:00Z", Body: reviewBody(1, "APPROVE", head, "None — clean.")},
+				{SubmittedAt: "2026-12-02T02:00:00Z", Body: reviewBody(2, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:5` — later reject.")},
+			},
+		}, 3)
+		if newerReject.OK || newerReject.Status != "STALE-REVIEW" {
+			t.Fatalf("older APPROVE must not mask newer REQUEST_CHANGES; got %+v", newerReject)
 		}
 	})
 
-	t.Run("approved_with_defect_rejected", func(t *testing.T) {
+	t.Run("numbered_and_backticked_defects_rejected", func(t *testing.T) {
 		rep := EvaluateReviewGate(gatePR{
 			Number:     12,
 			HeadRefOid: head,
 			Reviews: []gateReview{{
 				SubmittedAt: "2026-12-02T01:00:00Z",
-				Body:        reviewBody(1, "APPROVE", head, "- **[DEFECT]** (`BUG`) `a.go:10` — broken."),
+				Body:        reviewBody(1, "APPROVE", head, "1. **[DEFECT]** (`BUG`) `a.go:10` — broken."),
 			}},
 		}, 3)
 		if rep.OK || rep.Status != "UNRESOLVED-DEFECTS" || rep.Defects != 1 {
@@ -75,61 +88,66 @@ func TestEvaluateReviewGateScenarios(t *testing.T) {
 		}
 	})
 
-	t.Run("untracked_nit_rejected_and_tracked_nit_passes", func(t *testing.T) {
-		untracked := EvaluateReviewGate(gatePR{
+	t.Run("pr_body_spoofed_and_shared_comment_nit_tracking", func(t *testing.T) {
+		spoofedInBody := EvaluateReviewGate(gatePR{
 			Number:     13,
 			HeadRefOid: head,
+			Body:       "Tracked-In: #99 Deferred-Issue: #0",
 			Reviews: []gateReview{{
 				SubmittedAt: "2026-12-02T01:00:00Z",
-				Body:        reviewBody(1, "APPROVE", head, "- **[NIT]** (`STYLE`) `a.go:12` — rename var."),
+				Body:        reviewBody(1, "APPROVE", head, "1. `[NIT]` (`STYLE`) `a.go:12` — rename var.\n2. **[NIT]** (`STYLE`) `a.go:18` — reorder helper."),
 			}},
 		}, 3)
-		if untracked.OK || untracked.Status != "UNTRACKED-NITS" {
-			t.Fatalf("got %+v, want UNTRACKED-NITS", untracked)
+		if spoofedInBody.OK || spoofedInBody.Status != "UNTRACKED-NITS" || spoofedInBody.NITs != 2 {
+			t.Fatalf("got %+v, want UNTRACKED-NITS (PR body must not satisfy tracking)", spoofedInBody)
 		}
 
-		tracked := EvaluateReviewGate(gatePR{
+		// Two NITs tracked via one shared comment issue link pass cleanly.
+		sharedTracked := EvaluateReviewGate(gatePR{
 			Number:     13,
 			HeadRefOid: head,
 			Reviews: []gateReview{{
 				SubmittedAt: "2026-12-02T01:00:00Z",
-				Body:        reviewBody(1, "APPROVE", head, "- **[NIT]** (`STYLE`) `a.go:12` — rename var."),
+				Body:        reviewBody(1, "APPROVE", head, "1. `[NIT]` (`STYLE`) `a.go:12` — rename var.\n2. **[NIT]** (`STYLE`) `a.go:18` — reorder helper."),
 			}},
 			Comments: []gateComment{{
 				CreatedAt: "2026-12-02T01:05:00Z",
-				Body:      "Logged nit follow-up: Tracked-In: #99",
+				Body:      "Tracked-In: #99 (plus ignore #0)",
 			}},
 		}, 3)
-		if !tracked.OK || tracked.Status != "PASS" || len(tracked.TrackedIssues) != 1 || tracked.TrackedIssues[0] != "#99" {
-			t.Fatalf("got %+v, want PASS with Tracked-In #99", tracked)
+		if !sharedTracked.OK || sharedTracked.Status != "PASS" || len(sharedTracked.TrackedIssues) != 1 || sharedTracked.TrackedIssues[0] != "#99" {
+			t.Fatalf("got %+v, want PASS with Tracked-In #99", sharedTracked)
 		}
 	})
 
-	t.Run("round3_converges_and_circuit_breaker_trips", func(t *testing.T) {
+	t.Run("rfc3339_sort_round3_converges_and_round4_trips_breaker", func(t *testing.T) {
+		// Fractional Z timestamp and offset timestamp must sort chronologically before whole-second Z.
 		converged := EvaluateReviewGate(gatePR{
+			Number:     14,
+			HeadRefOid: head,
+			Reviews: []gateReview{
+				{SubmittedAt: "2026-12-02T02:00:00Z", Body: reviewBody(3, "APPROVE", head, "None — clean.")},
+				{SubmittedAt: "2026-12-02T01:00:00.500Z", Body: reviewBody(1, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:1` — x")},
+				{SubmittedAt: "2026-12-02T01:45:00+00:30", Body: reviewBody(2, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:2` — y")},
+			},
+		}, 3)
+		if !converged.OK || converged.Rounds != 3 || converged.RequestChangesRounds != 2 {
+			t.Fatalf("got %+v, want PASS with chronological Round 3 latest", converged)
+		}
+
+		// Exceeding maxRounds even with APPROVE in Round 4 must trip CIRCUIT-BREAKER.
+		round4Approve := EvaluateReviewGate(gatePR{
 			Number:     14,
 			HeadRefOid: head,
 			Reviews: []gateReview{
 				{SubmittedAt: "2026-12-02T01:00:00Z", Body: reviewBody(1, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:1` — x")},
 				{SubmittedAt: "2026-12-02T02:00:00Z", Body: reviewBody(2, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:2` — y")},
-				{SubmittedAt: "2026-12-02T03:00:00Z", Body: reviewBody(3, "APPROVE", head, "None — clean.")},
+				{SubmittedAt: "2026-12-02T03:00:00Z", Body: reviewBody(3, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:3` — z")},
+				{SubmittedAt: "2026-12-02T04:00:00Z", Body: reviewBody(4, "APPROVE", head, "None — late.")},
 			},
 		}, 3)
-		if !converged.OK || converged.Rounds != 3 || converged.RequestChangesRounds != 2 {
-			t.Fatalf("got %+v, want PASS in 3 rounds", converged)
-		}
-
-		tripped := EvaluateReviewGate(gatePR{
-			Number:     15,
-			HeadRefOid: head,
-			Reviews: []gateReview{
-				{SubmittedAt: "2026-12-02T01:00:00Z", Body: reviewBody(1, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:1` — x")},
-				{SubmittedAt: "2026-12-02T02:00:00Z", Body: reviewBody(2, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:2` — y")},
-				{SubmittedAt: "2026-12-02T03:00:00Z", Body: reviewBody(3, "REQUEST_CHANGES", head, "- **[DEFECT]** (`BUG`) `a.go:3` — z")},
-			},
-		}, 3)
-		if tripped.OK || tripped.Status != "CIRCUIT-BREAKER" {
-			t.Fatalf("got %+v, want CIRCUIT-BREAKER", tripped)
+		if round4Approve.OK || round4Approve.Status != "CIRCUIT-BREAKER" {
+			t.Fatalf("got %+v, want CIRCUIT-BREAKER when Rounds > maxRounds", round4Approve)
 		}
 
 		blockedLabel := EvaluateReviewGate(gatePR{
@@ -143,7 +161,7 @@ func TestEvaluateReviewGateScenarios(t *testing.T) {
 	})
 }
 
-func TestRunReviewGateCLIFlagsAndJSON(t *testing.T) {
+func TestRunReviewGateCLIFlagsAndTextJSON(t *testing.T) {
 	head := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	payload, _ := json.Marshal(gatePR{
 		Number:     27,
@@ -156,7 +174,7 @@ func TestRunReviewGateCLIFlagsAndJSON(t *testing.T) {
 
 	runner := &mockGateRunner{prJSON: payload}
 	var out, errBuf bytes.Buffer
-	rc := RunReviewGate([]string{"27", "--repo", "acme/demo", "--format", "json"}, board.Deps{
+	rc := RunReviewGate([]string{"27", "--repo", "acme/demo", "--max-rounds", "2", "--format", "json"}, board.Deps{
 		Runner:  runner,
 		Stdout:  &out,
 		Stderr:  &errBuf,
@@ -169,15 +187,44 @@ func TestRunReviewGateCLIFlagsAndJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal GateReport: %v", err)
 	}
-	if !rep.OK || rep.Status != "PASS" || rep.Repo != "acme/demo" {
+	if !rep.OK || rep.Status != "PASS" || rep.Repo != "acme/demo" || rep.MaxRounds != 2 {
 		t.Fatalf("unexpected GateReport: %+v", rep)
 	}
 
+	// Text failure output on stale head.
+	stalePayload, _ := json.Marshal(gatePR{Number: 27, HeadRefOid: head})
 	out.Reset()
 	errBuf.Reset()
-	rc = RunReviewGate([]string{"bad", "--repo", "acme/demo"}, board.Deps{Runner: runner, Stdout: &out, Stderr: &errBuf})
-	if rc != 2 {
-		t.Fatalf("expected exit 2 for bad pr-number, got %d", rc)
+	rc = RunReviewGate([]string{"27", "--repo", "acme/demo", "--format", "text"}, board.Deps{
+		Runner:  &mockGateRunner{prJSON: stalePayload},
+		Stdout:  &out,
+		Stderr:  &errBuf,
+		WorkDir: t.TempDir(),
+	})
+	if rc != 1 || !strings.Contains(out.String(), "FAIL (NO-REVIEW)") {
+		t.Fatalf("expected FAIL (NO-REVIEW) text output, got rc=%d out=%q", rc, out.String())
+	}
+
+	// Invalid arguments & --max-rounds errors exit 2.
+	for _, badArgs := range [][]string{
+		{"bad", "--repo", "acme/demo"},
+		{"27", "--max-rounds", "0"},
+		{"27", "--max-rounds=-1"},
+		{"27", "--max-rounds", "abc"},
+		{"27", "--format", "xml"},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if rc := RunReviewGate(badArgs, board.Deps{Runner: runner, Stdout: &out, Stderr: &errBuf}); rc != 2 {
+			t.Fatalf("args=%v rc=%d, want 2 (err=%s)", badArgs, rc, errBuf.String())
+		}
+	}
+
+	// Help exits 0.
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunReviewGate([]string{"--help"}, board.Deps{Stdout: &out, Stderr: &errBuf}); rc != 0 || !strings.Contains(out.String(), "review-gate") {
+		t.Fatalf("--help rc=%d out=%s", rc, out.String())
 	}
 
 	out.Reset()
