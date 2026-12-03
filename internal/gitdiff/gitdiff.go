@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// Options controls which git diff target Inspect evaluates.
 type Options struct {
 	RepoDir   string
 	Staged    bool
@@ -121,6 +122,7 @@ func Inspect(opts Options) (*DiffResult, error) {
 
 // Evaluate checks diff entries, tracked paths, and change volume against cfg.
 
+// ParseRawDiff parses NUL-delimited output from `git diff --raw -M -C -z`.
 func ParseRawDiff(raw []byte) []Entry {
 	tokens := bytes.Split(raw, []byte{0})
 	var entries []Entry

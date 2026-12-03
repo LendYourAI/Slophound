@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+// ParseText parses either JSON or GitHub Issue Form Markdown into a normalized contract map.
 func ParseText(raw, titleOverride, idOverride, sourceName string) (map[string]any, error) {
 	raw = strings.TrimPrefix(raw, "\xef\xbb\xbf")
 	trimmed := strings.TrimSpace(raw)
@@ -240,5 +241,3 @@ func isFenceClose(trimmed string, fenceChar byte, fenceLen int) bool {
 	}
 	return true
 }
-
-// ValidateContract validates schema rules, path safety, and allowed_paths vs protected_paths overlaps.

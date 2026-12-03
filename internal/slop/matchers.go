@@ -335,6 +335,3 @@ func isNonProdPathForStub(norm string) bool {
 	}
 	return false
 }
-
-// StripQuotedLiterals replaces the interior of "...", '...', and `...` literals
-// with spaces while preserving quotes and surrounding syntax.

@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+// Finding represents a single universal anti-slop rule violation.
 type Finding struct {
 	RuleID   string
 	Severity string

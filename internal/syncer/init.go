@@ -10,6 +10,7 @@ import (
 	"strings"
 )
 
+// RunInit parses `slophound init` arguments and installs Slophound governance + multi-IDE rules.
 func RunInit(args []string, opts Options) int {
 	opts = opts.withDefaults()
 	force := false

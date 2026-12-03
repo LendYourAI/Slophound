@@ -252,5 +252,3 @@ func checkSelectStarOffset(sc *repoScanner, cfg Config, _ RunOptions) []packs.Fi
 	}
 	return findings
 }
-
-// 15. migration-immutable

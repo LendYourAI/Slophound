@@ -5,6 +5,8 @@ import (
 	"unicode/utf8"
 )
 
+// StripQuotedLiterals replaces the interior of "...", '...', and `...` literals
+// with spaces while preserving quotes and surrounding syntax.
 func StripQuotedLiterals(line string) string {
 	var b strings.Builder
 	b.Grow(len(line))

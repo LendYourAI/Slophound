@@ -327,5 +327,3 @@ func hasStrictTrueArg(args [][]Token) bool {
 	}
 	return false
 }
-
-// 5. superglobals

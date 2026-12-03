@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+// ResolveRepo determines the target GitHub owner/repo from explicit input, git origin remote, or `gh repo view`.
 func ResolveRepo(deps Deps, explicit string) (string, error) {
 	return resolveRepo(deps.withDefaults(), explicit)
 }

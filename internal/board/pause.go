@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// RunPing parses `slophound ping` arguments and posts a /ping heartbeat comment.
 func RunPing(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var issueArg, explicitRepo string

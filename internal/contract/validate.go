@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 )
 
+// ValidateContract validates schema rules, path safety, and allowed_paths vs protected_paths overlaps.
 func ValidateContract(c map[string]any, extraProtected []string) []string {
 	var errs []string
 

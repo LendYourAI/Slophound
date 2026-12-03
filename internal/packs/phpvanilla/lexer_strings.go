@@ -197,5 +197,3 @@ func isIdentStart(c byte) bool {
 func isIdentCont(c byte) bool {
 	return isIdentStart(c) || (c >= '0' && c <= '9')
 }
-
-// IsIgnorable reports whether tok is whitespace or a comment.

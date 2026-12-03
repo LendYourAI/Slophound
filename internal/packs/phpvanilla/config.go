@@ -10,6 +10,7 @@ import (
 	"strings"
 )
 
+// Config holds all configuration for the 21 php-vanilla checks.
 type Config struct {
 	Paths                      PathsConfig
 	TokensCSSPath              string

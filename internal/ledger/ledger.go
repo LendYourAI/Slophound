@@ -12,6 +12,7 @@ import (
 	"strings"
 )
 
+// ContractInvariant records a declared invariant from a linked task contract.
 type ContractInvariant struct {
 	Key     string `json:"key"`
 	Display string `json:"display"`

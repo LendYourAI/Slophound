@@ -429,5 +429,3 @@ func checkDomainIO(sc *repoScanner, cfg Config, _ RunOptions) []packs.Finding {
 	}
 	return findings
 }
-
-// 11. policy-first

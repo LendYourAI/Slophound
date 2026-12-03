@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// Runner executes external commands (git, gh) without shell interpolation.
 type Runner interface {
 	Run(dir string, stdin []byte, name string, args ...string) (stdout []byte, stderr []byte, err error)
 }
@@ -126,5 +127,3 @@ var heartbeatMarkers = []string{
 	"/ping",
 	"Status: status:paused-quota",
 }
-
-// RunSweep parses `slophound sweep` arguments and executes a stale-lease sweep.

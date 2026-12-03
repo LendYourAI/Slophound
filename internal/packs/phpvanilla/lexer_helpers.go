@@ -2,6 +2,7 @@ package phpvanilla
 
 import "strings"
 
+// IsIgnorable reports whether tok is whitespace or a comment.
 func IsIgnorable(tok Token) bool {
 	return tok.Kind == TokWhitespace || tok.Kind == TokComment || tok.Kind == TokDocComment
 }

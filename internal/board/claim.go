@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// RunClaim parses `slophound claim` arguments and claims a status:ready issue.
 func RunClaim(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var issueArg, explicitSlug, nowArg, explicitRepo string

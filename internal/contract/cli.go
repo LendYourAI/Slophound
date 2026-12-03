@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// RunCLI dispatches `slophound contract <subcommand>` and returns exit code 0, 1, or 2.
 func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)

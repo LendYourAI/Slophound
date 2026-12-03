@@ -341,5 +341,3 @@ func checkNoNode(sc *repoScanner, _ Config, _ RunOptions) []packs.Finding {
 	}
 	return findings
 }
-
-// 21. css-architecture

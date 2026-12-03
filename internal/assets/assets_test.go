@@ -193,3 +193,27 @@ func TestMarkdownContextBudgetsAndNoDuplicates(t *testing.T) {
 	checkGlob("packs/*/skills/*/SKILL.md", 75, 3000)
 	checkGlob(".agents/personas/*.md", 45, 1800)
 }
+
+func TestCanonicalAssetPath(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{".", ""},
+		{"skills", ".agents/skills"},
+		{"skills/task-board-claim/SKILL.md", ".agents/skills/task-board-claim/SKILL.md"},
+		{"personas", ".agents/personas"},
+		{"personas/reality-checker.md", ".agents/personas/reality-checker.md"},
+		{"templates/github/pull_request_template.md", ".github/pull_request_template.md"},
+		{"templates/github/ISSUE_TEMPLATE", ".github/ISSUE_TEMPLATE"},
+		{"templates/github/ISSUE_TEMPLATE/config.yml", ".github/ISSUE_TEMPLATE/config.yml"},
+		{"templates/github/CODEOWNERS.example", "templates/github/CODEOWNERS.example"},
+		{".agents/skills/task-board-claim/SKILL.md", ".agents/skills/task-board-claim/SKILL.md"},
+	}
+	for _, tc := range cases {
+		if got := CanonicalAssetPath(tc.in); got != tc.want {
+			t.Errorf("CanonicalAssetPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

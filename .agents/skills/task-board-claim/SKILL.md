@@ -11,7 +11,6 @@ Use `slophound` CLI subcommands (Go-native sweep, lease math, and branch creatio
 - `status:ready` — Unclaimed slice ready for work.
 - `status:in-progress` — Claimed (`3h` TTL; renewed by pushes or `slophound ping`).
 - `status:paused-quota` — Paused on AI usage limit (`6h` TTL; WIP pushed).
-- `status:blocked` — Waiting on prerequisite `#<N>` dependencies (auto-unblocks on close).
 - `status:needs-review` / `status:changes-requested` / `status:approved` / `status:blocked-human`.
 
 ## 2. Inspect, Claim & Renew
@@ -19,7 +18,7 @@ Use `slophound` CLI subcommands (Go-native sweep, lease math, and branch creatio
 slophound status
 slophound claim <N> --type <feat|fix|refactor|docs|test> --slug <short-slug>
 ```
-`claim` sweeps expired `in-progress`/`paused-quota` leases, unblocks ready downstream slices, assigns `@me`, posts `Claimed-By:`, and creates `<type>/<N>-<slug>`. Never steal an active claim.
+`claim` sweeps expired `in-progress`/`paused-quota` leases, assigns `@me`, posts `Claimed-By:`, and creates `<type>/<N>-<slug>`. Never steal an active claim.
 - **Keep lease alive (>2h work without a push):**
   ```sh
   slophound ping <N> "active progress summary"
@@ -35,7 +34,7 @@ Never leave local uncommitted WIP when hitting a usage limit:
 3. Resume later with `slophound claim <N> --resume`.
 
 ## 4. Open PR for Independent Review (`status:needs-review`)
-1. Rebase/sync cleanly with `origin/main` and pass `slophound check --staged` plus the project test suite.
+1. Rebase/sync cleanly with `origin/main` and pass `slophound check --base origin/main --head HEAD --format text` plus the project test suite.
 2. Fill `.github/pull_request_template.md` (`Closes #<N>` and empirical `## Verification` output) and validate metadata:
    ```sh
    slophound pr-meta --title "<type>(scope): <subject>" --branch "<branch>" --base origin/main --head HEAD --body-file -

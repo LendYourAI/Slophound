@@ -2,6 +2,7 @@ package phpvanilla
 
 import "strings"
 
+// Tokenize lexes PHP source into tokens without executing PHP.
 func Tokenize(src string) []Token {
 	var tokens []Token
 	n := len(src)
@@ -446,5 +447,3 @@ func Tokenize(src string) []Token {
 
 	return tokens
 }
-
-// lexSimpleStringVar parses $var and optional simple ->prop or [key] directly attached inside string interpolation.

@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+// Evaluate checks diff entries, tracked paths, and change volume against cfg.
 func Evaluate(res *DiffResult, cfg config.Config) []Violation {
 	if res == nil {
 		return nil
@@ -118,6 +119,8 @@ func Evaluate(res *DiffResult, cfg config.Config) []Violation {
 
 // ParseRawDiff parses NUL-delimited output from `git diff --raw -M -C -z`.
 
+// MatchGlob matches a repo-relative path against a Slophound glob pattern without regex compilation.
+// Supported wildcards: **/, **, *, ?, and trailing /.
 func MatchGlob(pattern, target string) bool {
 	pat := strings.TrimPrefix(pattern, "./")
 	if strings.HasSuffix(pat, "/") {

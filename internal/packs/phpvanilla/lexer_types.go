@@ -1,5 +1,6 @@
 package phpvanilla
 
+// TokenKind identifies lexical token categories produced by the pure-Go PHP lexer.
 type TokenKind int
 
 const (
@@ -119,5 +120,3 @@ type lexerFrame struct {
 	braceDepth int
 	heredocEnd string
 }
-
-// Tokenize lexes PHP source into tokens without executing PHP.

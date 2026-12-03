@@ -7,6 +7,7 @@ import (
 	"strings"
 )
 
+// ParsePHPConfigArray parses a PHP `return [ ... ];` or `return array( ... );` config file without executing PHP.
 func ParsePHPConfigArray(src string) (map[string]any, error) {
 	tokens := Tokenize(src)
 	p := &phpConfigParser{tokens: tokens}

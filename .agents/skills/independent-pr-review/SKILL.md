@@ -22,8 +22,13 @@ Audit PRs labeled `status:needs-review` from a fresh, independent context.
 - **Round 3 (Final Gate or Circuit Breaker):** If `0 [DEFECT]`s remain -> `APPROVE`. If any `[DEFECT]` remains after 3 rounds -> apply `status:blocked-human`, tag `@CODEOWNERS`, and STOP.
 
 ## 4. Audit & Submission Procedure
-1. Build fenced dossier: `slophound review-pack <PR> --repo <owner/repo>` (add `--allow-same-user` for owner-launched isolated subagents).
-2. Check security (`exec.Command` + `--`, NUL diffs, symlink/rename confinement, secret patterns, XML fencing) and craft (`go.mod` stdlib-only, no Node/PHP/downstream namespaces, LF endings, passing `go vet ./...`, `go test -count=1 ./...`, `./tests/run.sh`).
-3. Submit structured review (`**Verdict:**`, `**Checked Head:**` = current `headRefOid`, `### Findings`):
-   - Same login fallback: `gh pr review <PR> --comment --body-file <file>` + Owner-Override Note + label sync (`status:approved`, `status:changes-requested`, or `status:blocked-human`).
-4. Confirm `slophound review-gate <PR> --repo <owner/repo>` exits `0` before human merge.
+1. Build fenced dossier: `slophound review-pack <PR> --repo <owner/repo> --round <1|2|3>` (add `--allow-same-user` for owner-launched isolated subagents).
+2. Check security (`exec.Command` + `--`, NUL diffs, symlink/rename confinement, secret patterns, XML fencing) and craft (`go.mod` stdlib-only, zero Node/PHP/downstream namespaces, LF endings, passing `go vet ./...`, `go test -count=1 ./...`, `./tests/run.sh`).
+3. Format review starting with exact gate tokens:
+   - Heading: `## Independent AI PR Review (Round <1|2|3>)`
+   - Fields: `**Verdict:** \`APPROVE\` | \`REQUEST_CHANGES\``, `**Checked Head:** <headRefOid>`
+   - Bullets: `### Findings` with `- **[DEFECT]** (\`BUG|SECURITY|SPEC-DRIFT|TEST-GAP\`) ...` / `- **[NIT]** (\`STYLE\`) ...` (or `None.`)
+4. Submit review and sync labels (`status:approved`, `status:changes-requested`, or `status:blocked-human` after Round 3):
+   - Different login: `gh pr review <PR> --repo <owner/repo> --approve --body-file <file>` (or `--request-changes`).
+   - Same login: `gh pr review <PR> --repo <owner/repo> --comment --body-file <file>` with Owner-Override Note + `gh pr edit <PR> --remove-label status:needs-review --add-label <next-label>`.
+5. Confirm `slophound review-gate <PR> --repo <owner/repo>` exits `0` before human merge.

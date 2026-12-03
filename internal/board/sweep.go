@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// RunSweep parses `slophound sweep` arguments and executes a stale-lease sweep.
 func RunSweep(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var nowArg, explicitRepo string

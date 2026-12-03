@@ -13,6 +13,7 @@ import (
 	"strings"
 )
 
+// RunSync parses `slophound sync` arguments and syncs canonical assets into target-repo safely.
 func RunSync(args []string, opts Options) int {
 	opts = opts.withDefaults()
 	dryRun := false

@@ -10,6 +10,7 @@ import (
 	"strings"
 )
 
+// DAGNode links a parsed contract to its source label for validation errors.
 type DAGNode struct {
 	Source   string
 	Contract map[string]any
@@ -244,5 +245,3 @@ func DetectDAGCycle(contracts []map[string]any) []string {
 	}
 	return nil
 }
-
-// InvKey extracts the canonical invariant ID prefix (e.g. "I1") or full string.

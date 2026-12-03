@@ -7,6 +7,7 @@ import (
 	"strings"
 )
 
+// RunCLI dispatches `slophound verify <init|record|check>` and returns exit code 0, 1, or 2.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	return RunCLIWithDir(".", args, stdout, stderr)
 }
