@@ -62,12 +62,14 @@ var (
 		"status:needs-review",
 		"status:changes-requested",
 		"status:approved",
+		"status:blocked-human",
 		"status:ready",
 	}
 	statusPRLabelSet = map[string]bool{
 		"status:needs-review":      true,
 		"status:changes-requested": true,
 		"status:approved":          true,
+		"status:blocked-human":     true,
 	}
 	commentBranchRe = regexp.MustCompile(`(?m)^Branch:\s*(\S+)`)
 	pauseBranchRe   = regexp.MustCompile(`(?m)^Branch / Draft PR:\s*([^\s(]+)`)

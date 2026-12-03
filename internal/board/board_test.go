@@ -643,6 +643,11 @@ func TestStatusTextAndJSON(t *testing.T) {
 				Title:  "feat: ready slice",
 				Labels: []Label{{Name: "status:ready"}},
 			},
+			{
+				Number: 19,
+				Title:  "feat: escalated after 3 rounds",
+				Labels: []Label{{Name: "status:blocked-human"}},
+			},
 		},
 		prs: []ghPR{
 			{
@@ -661,6 +666,14 @@ func TestStatusTextAndJSON(t *testing.T) {
 				Labels:      []Label{{Name: "status:in-progress"}},
 				IsDraft:     true,
 			},
+			{
+				Number:      47,
+				Title:       "fix: stalled pr",
+				Author:      User{Login: "erin"},
+				HeadRefName: "fix/19-stalled",
+				Labels:      []Label{{Name: "status:blocked-human"}},
+				URL:         "https://github.com/acme/demo/pull/47",
+			},
 		},
 	}
 
@@ -669,7 +682,7 @@ func TestStatusTextAndJSON(t *testing.T) {
 		t.Fatalf("status text rc=%d err=%s", rc, errBuf.String())
 	}
 	text := out.String()
-	for _, want := range []string{"#16", "status:in-progress", "2h15m left", "#17", "EXPIRED", "#18", "status:ready", "#45", "status:needs-review", "@alice"} {
+	for _, want := range []string{"#16", "status:in-progress", "2h15m left", "#17", "EXPIRED", "#18", "status:ready", "#19", "status:blocked-human", "#45", "status:needs-review", "#47", "@alice"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("status text missing %q:\n%s", want, text)
 		}
@@ -686,7 +699,7 @@ func TestStatusTextAndJSON(t *testing.T) {
 	if err := json.Unmarshal(outJSON.Bytes(), &rep); err != nil {
 		t.Fatalf("invalid status JSON: %v\n%s", err, outJSON.String())
 	}
-	if len(rep.Issues) != 3 || len(rep.PullRequests) != 1 || rep.PullRequests[0].Number != 45 {
+	if len(rep.Issues) != 4 || len(rep.PullRequests) != 2 || rep.PullRequests[0].Number != 45 || rep.PullRequests[1].Status != "status:blocked-human" {
 		t.Fatalf("unexpected status report: %+v", rep)
 	}
 	if rep.Issues[0].Expired || !rep.Issues[1].Expired {

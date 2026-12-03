@@ -142,6 +142,8 @@ func (a *App) Run(args []string) int {
 		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
 	case "review-pack":
 		return prmeta.RunReviewPack(rest, a.boardDeps())
+	case "review-gate":
+		return prmeta.RunReviewGate(rest, a.boardDeps())
 	case "contract":
 		return contract.RunCLI(rest, a.Stdin, a.Stdout, a.Stderr)
 	case "verify":
@@ -176,6 +178,7 @@ Commands:
   check        Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)
+  review-gate  Enforce bounded 3-round AI review convergence and head SHA approval gate
   contract     Parse and validate JSON or Issue Form task contracts, path overlaps, and DAG cycles
   verify       Initialize, record, and verify block specification invariants in a ledger
   sync         Sync canonical skills, personas, templates, and stack packs into a target repo
