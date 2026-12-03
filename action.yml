@@ -23,7 +23,7 @@ inputs:
     required: false
     default: 'github'
   version:
-    description: 'Slophound release version tag (e.g. v0.3.0) or latest'
+    description: 'Slophound release version tag (e.g. v0.3.1) or latest'
     required: false
     default: 'latest'
 

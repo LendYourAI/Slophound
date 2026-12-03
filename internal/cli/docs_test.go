@@ -210,12 +210,12 @@ func TestV03DocsConsistency(t *testing.T) {
 	}
 
 	arch := readRepoFileForDistTests(t, root, "docs/architecture.md")
-	for _, want := range []string{"review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml"} {
+	for _, want := range []string{"plan", "PLAN-WAVE-COLLISION", "ConfineFile", "slophound_plan_check", "review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml"} {
 		if !strings.Contains(arch, want) {
-			t.Fatalf("docs/architecture.md missing v0.3 component %q", want)
+			t.Fatalf("docs/architecture.md missing v0.3.1 component %q", want)
 		}
 	}
-	archRuleRe := regexp.MustCompile("`((?:SLOP|TS|PY|GO|RS|SQL|GHA)-[A-Z0-9-]+)`")
+	archRuleRe := regexp.MustCompile("`((?:SLOP|TS|PY|GO|RS|SQL|GHA|PLAN)-[A-Z0-9-]+)`")
 	for _, m := range archRuleRe.FindAllStringSubmatch(arch, -1) {
 		if !isKnownRuleID(m[1]) {
 			t.Fatalf("docs/architecture.md references unknown/stale rule ID [%s]", m[1])
@@ -223,16 +223,16 @@ func TestV03DocsConsistency(t *testing.T) {
 	}
 
 	readme := readRepoFileForDistTests(t, root, "README.md")
-	for _, want := range []string{"slophound mcp", "review-gate", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
+	for _, want := range []string{"slophound mcp", "slophound plan", "shape-plan", "create-tasks", "PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview", "review-gate", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
 		if !strings.Contains(readme, want) {
-			t.Fatalf("README.md missing v0.3 reference %q", want)
+			t.Fatalf("README.md missing v0.3.1 reference %q", want)
 		}
 	}
 	if !strings.Contains(readme, "flowchart TD") {
 		t.Fatalf("README.md missing architecture flowchart TD Mermaid diagram")
 	}
-	if Version != "0.3.0" {
-		t.Fatalf("cli.Version = %q, want 0.3.0", Version)
+	if Version != "0.3.1" {
+		t.Fatalf("cli.Version = %q, want 0.3.1", Version)
 	}
 	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh"} {
 		body := readRepoFileForDistTests(t, root, verFile)
@@ -255,6 +255,7 @@ func isKnownRuleID(id string) bool {
 		"RS-UNWRAP": true, "RS-PLACEHOLDER": true, "RS-UNSAFE-SAFETY": true,
 		"SQL-MIGRATION-IMMUTABLE": true, "SQL-DESTRUCTIVE-DDL": true, "SQL-SELECT-STAR": true, "SQL-OFFSET-PAGINATION": true,
 		"GHA-SCRIPT-INJECT": true, "GHA-PR-TARGET": true, "GHA-UNPINNED-ACTION": true,
+		"PLAN-WAVE-COLLISION": true,
 	}
 	return known[id]
 }

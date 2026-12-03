@@ -1,6 +1,12 @@
 # AGENTS.md — Slophound Repository Rules
 
-**Repository:** `github.com/LendYourAI/slophound` (Slophound v0.3)
+**Repository:** `github.com/LendYourAI/slophound` (Slophound v0.3.1)
+
+## Workflow Skills (Load Just-In-Time)
+- **Rough idea -> `PLAN.md`:** Use `.agents/skills/shape-plan/SKILL.md` (silent recon + `<= 5` `(Recommended)` questions -> `PLAN.md`, never creates issues).
+- **Approved `PLAN.md` -> GitHub Issues:** Use `.agents/skills/create-tasks/SKILL.md` (`slices.json` -> `slophound plan check/preview/apply`).
+- **Claim, Renew, Pause & PR:** Use `.agents/skills/task-board-claim/SKILL.md` (`slophound status`, `claim`, `ping`, `pause`, `pr-meta`).
+- **Invariants & Verification:** Use `.agents/skills/slice-spec-and-verify/SKILL.md` and `.agents/skills/independent-pr-review/SKILL.md`.
 
 ## Engineering Stack & Constraints
 - **Go 1.21+ standard library only:** Zero third-party `require` dependencies in `go.mod`.
