@@ -34,6 +34,20 @@ func (a *App) renderText(report Report) {
 		}
 	}
 
+	if report.ActiveTask != nil {
+		allowed := "default"
+		if len(report.ActiveTask.AllowedPaths) > 0 {
+			allowed = strings.Join(report.ActiveTask.AllowedPaths, ",")
+		}
+		fmt.Fprintf(
+			a.Stdout,
+			"slophound check: active-task=#%d branch=%s allowed=%s\n",
+			report.ActiveTask.Issue,
+			sanitizeOneLine(report.ActiveTask.Branch),
+			sanitizeOneLine(allowed),
+		)
+	}
+
 	statusLabel := "PASS"
 	if !report.OK {
 		statusLabel = "FAIL"
@@ -118,6 +132,9 @@ func appendStepSummary(summaryPath string, report Report) error {
 	fmt.Fprintf(&b, "| Files changed | %d |\n", report.Summary.FilesChanged)
 	fmt.Fprintf(&b, "| Lines changed | +%d / -%d |\n", report.Summary.LinesAdded, report.Summary.LinesDeleted)
 	fmt.Fprintf(&b, "| Detected stacks | %s |\n", escapeMarkdownCell(stacks))
+	if report.ActiveTask != nil {
+		fmt.Fprintf(&b, "| Active task | #%d (`%s`) |\n", report.ActiveTask.Issue, escapeMarkdownCell(report.ActiveTask.Branch))
+	}
 	fmt.Fprintf(&b, "| Findings | %d |\n", report.Summary.FindingCount)
 	fmt.Fprintf(&b, "| Duration | %dms |\n", report.Summary.DurationMS)
 

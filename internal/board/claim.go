@@ -288,6 +288,10 @@ func RunClaim(args []string, deps Deps) int {
 		fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
 		return 1
 	}
+	if err := writeClaimedActiveTask(deps, repo, iss, branchName, nowTime); err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound claim: write active task: %v\n", err)
+		return 1
+	}
 
 	fmt.Fprintf(deps.Stdout, "slophound claim: claimed #%d on branch %s (expires %s)\n", issueNum, branchName, leaseExpires)
 	return 0

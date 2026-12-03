@@ -215,6 +215,12 @@ func RunInit(args []string, opts Options) int {
 		return 2
 	}
 
+	// Ensure .slophound/active-task.json is ignored in .gitignore.
+	if err := ensureGitignoreEntry(targetDir, rootReal, ".slophound/active-task.json"); err != nil {
+		fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
+		return 2
+	}
+
 	// Multi-IDE wiring.
 	if ideSet["codex"] {
 		snippetBytes, err := assets.ReadFile("internal/assets/ide/agents-snippet.md")

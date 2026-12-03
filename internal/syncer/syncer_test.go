@@ -372,3 +372,51 @@ func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
 		t.Fatalf("--force did not update .agents/skills/go-clean-slice/SKILL.md")
 	}
 }
+
+func TestInitGitignoreActiveTaskManagement(t *testing.T) {
+	// Fresh repo gets .gitignore with .slophound/active-task.json.
+	fresh := t.TempDir()
+	var out, errBuf bytes.Buffer
+	if rc := RunInit([]string{"--no-labels", fresh}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init fresh rc=%d err=%s", rc, errBuf.String())
+	}
+	giBytes, err := os.ReadFile(filepath.Join(fresh, ".gitignore"))
+	if err != nil {
+		t.Fatalf("read .gitignore: %v", err)
+	}
+	if !strings.Contains(string(giBytes), ".slophound/active-task.json") {
+		t.Fatalf(".gitignore missing .slophound/active-task.json:\n%s", string(giBytes))
+	}
+
+	// Existing .gitignore gets entry appended without duplication on re-run.
+	existing := t.TempDir()
+	giPath := filepath.Join(existing, ".gitignore")
+	if err := os.WriteFile(giPath, []byte(".env\n.tmp/"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := RunInit([]string{"--no-labels", existing}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init existing rc=%d err=%s", rc, errBuf.String())
+	}
+	if rc := RunInit([]string{"--no-labels", existing}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("re-init existing rc=%d err=%s", rc, errBuf.String())
+	}
+	after, _ := os.ReadFile(giPath)
+	if !strings.Contains(string(after), ".env\n.tmp/\n.slophound/active-task.json\n") {
+		t.Fatalf("unexpected .gitignore content:\n%s", string(after))
+	}
+	if strings.Count(string(after), ".slophound/active-task.json") != 1 {
+		t.Fatalf("duplicate .slophound/active-task.json entry:\n%s", string(after))
+	}
+
+	// Symlinked .gitignore is refused.
+	outside := filepath.Join(t.TempDir(), "evil-gi")
+	_ = os.WriteFile(outside, []byte(""), 0o644)
+	symRepo := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(symRepo, ".gitignore")); err == nil {
+		out.Reset()
+		errBuf.Reset()
+		if rc := RunInit([]string{"--no-labels", symRepo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 2 {
+			t.Fatalf("expected rc=2 for symlinked .gitignore, got %d", rc)
+		}
+	}
+}

@@ -30,6 +30,7 @@ Options:
   --allowed <glob>           Override allowed_paths globs (repeatable)
   --protected <glob>         Override protected_paths globs (repeatable)
   --held <glob>              Override held_paths globs (repeatable)
+  --ignore-active-task       Ignore .slophound/active-task.json branch binding
   --max-files <N>            Override max_files limit
   --max-changed-lines <N>    Override max_changed_lines limit
   --format <text|json|github>
@@ -48,6 +49,7 @@ func (a *App) runCheck(args []string) int {
 	skipSecrets := false
 	skipSlop := false
 	skipPacks := false
+	ignoreActiveTask := false
 	format := "text"
 
 	var allowedSet, protectedSet, heldSet bool
@@ -148,6 +150,8 @@ func (a *App) runCheck(args []string) int {
 				cliHeld = append(cliHeld, val)
 			}
 			i = next
+		case "--ignore-active-task":
+			ignoreActiveTask = true
 		case "--max-files":
 			val, next, ok := requireVal(i, arg)
 			if !ok {
@@ -194,6 +198,12 @@ func (a *App) runCheck(args []string) int {
 
 	start := time.Now()
 	cfg, err := config.Load(repoDir)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "slophound check: %v\n", err)
+		return 2
+	}
+
+	activeBinding, err := a.applyActiveTaskBinding(repoDir, ignoreActiveTask, allowedSet, &cfg)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "slophound check: %v\n", err)
 		return 2
@@ -359,7 +369,8 @@ func (a *App) runCheck(args []string) int {
 	}
 	ok := len(findings) == 0
 	report := Report{
-		OK: ok,
+		OK:         ok,
+		ActiveTask: activeBinding,
 		Summary: Summary{
 			OK:           ok,
 			FilesChanged: len(diffRes.Entries),
