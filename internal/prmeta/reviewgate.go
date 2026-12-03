@@ -240,7 +240,7 @@ func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
 		}
 	}
 
-	entries, trackedIssues := collectReviewsAndTracking(pr)
+	entries, trackedIssues, commentTracked := collectReviewsAndTracking(pr)
 	rep.Rounds = len(entries)
 	rep.TrackedIssues = trackedIssues
 
@@ -292,7 +292,7 @@ func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
 		return rep
 	}
 
-	if latestOverall.untrackedInlineNIT > 0 && len(trackedIssues) == 0 {
+	if latestOverall.untrackedInlineNIT > 0 && !commentTracked {
 		rep.Status = "UNTRACKED-NITS"
 		rep.Errors = append(rep.Errors, fmt.Sprintf("review lists %d untracked [NIT]/[MINOR] item(s) without any Tracked-In/Deferred-Issue link", latestOverall.untrackedInlineNIT))
 		return rep
@@ -303,20 +303,25 @@ func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
 	return rep
 }
 
-func collectReviewsAndTracking(pr gatePR) ([]parsedReviewEntry, []string) {
+func collectReviewsAndTracking(pr gatePR) ([]parsedReviewEntry, []string, bool) {
 	var entries []parsedReviewEntry
 	trackedSet := make(map[string]bool)
+	commentTracked := false
 	seq := 0
 
-	scanTracking := func(body string) {
+	scanTracking := func(body string, isStandaloneComment bool) {
 		for _, m := range trackedIssueRe.FindAllStringSubmatch(body, -1) {
 			trackedSet["#"+m[1]] = true
+			if isStandaloneComment {
+				commentTracked = true
+			}
 		}
 	}
 
 	// Scan only review and comment bodies (never author-controlled untrusted PR body) for Tracked-In / Deferred-Issue links.
+	// Standalone PR comments satisfy untracked [NIT] items collectively; inline links inside a [NIT] line only satisfy that line.
 	for _, r := range pr.Reviews {
-		scanTracking(r.Body)
+		scanTracking(r.Body, false)
 		if !reviewHeadingRe.MatchString(r.Body) {
 			seq++
 			continue
@@ -326,8 +331,9 @@ func collectReviewsAndTracking(pr gatePR) ([]parsedReviewEntry, []string) {
 	}
 
 	for _, c := range pr.Comments {
-		scanTracking(c.Body)
-		if !reviewHeadingRe.MatchString(c.Body) {
+		isReview := reviewHeadingRe.MatchString(c.Body)
+		scanTracking(c.Body, !isReview)
+		if !isReview {
 			seq++
 			continue
 		}
@@ -351,7 +357,7 @@ func collectReviewsAndTracking(pr gatePR) ([]parsedReviewEntry, []string) {
 		tracked = append(tracked, k)
 	}
 	sort.Strings(tracked)
-	return entries, tracked
+	return entries, tracked, commentTracked
 }
 
 func parseReviewEntry(body, ts, fallbackSHA, fallbackState string, orderIdx int) parsedReviewEntry {

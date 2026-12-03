@@ -102,6 +102,19 @@ func TestEvaluateReviewGateScenarios(t *testing.T) {
 			t.Fatalf("got %+v, want UNTRACKED-NITS (PR body must not satisfy tracking)", spoofedInBody)
 		}
 
+		// One inline-tracked [NIT] plus one untracked [NIT] (without a standalone comment) must fail UNTRACKED-NITS.
+		mixedInline := EvaluateReviewGate(gatePR{
+			Number:     13,
+			HeadRefOid: head,
+			Reviews: []gateReview{{
+				SubmittedAt: "2026-12-02T01:00:00Z",
+				Body:        reviewBody(1, "APPROVE", head, "1. `[NIT]` (`STYLE`) `a.go:12` — rename var (`Tracked-In: #88`).\n2. **[NIT]** (`STYLE`) `a.go:18` — reorder helper."),
+			}},
+		}, 3)
+		if mixedInline.OK || mixedInline.Status != "UNTRACKED-NITS" || mixedInline.NITs != 2 {
+			t.Fatalf("got %+v, want UNTRACKED-NITS when second [NIT] lacks tracking", mixedInline)
+		}
+
 		// Two NITs tracked via one shared comment issue link pass cleanly.
 		sharedTracked := EvaluateReviewGate(gatePR{
 			Number:     13,
