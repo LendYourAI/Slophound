@@ -11,19 +11,20 @@ import (
 )
 
 type ideRuleSpec struct {
-	asset string
-	dst   string
+	asset               string
+	dst                 string
+	preserveUnlessForce bool
 }
 
 var ideRuleFiles = []ideRuleSpec{
-	{"internal/assets/ide/cursor-slophound.mdc", ".cursor/rules/slophound.mdc"},
-	{"internal/assets/ide/windsurf-slophound.md", ".windsurf/rules/slophound.md"},
-	{"internal/assets/ide/copilot-instructions.md", ".github/copilot-instructions.md"},
-	{"internal/assets/ide/cline-slophound.md", ".clinerules/slophound.md"},
-	{"internal/assets/ide/cline-slophound.md", ".roo/rules/slophound.md"},
-	{"internal/assets/ide/cline-slophound.md", ".kilocode/rules/slophound.md"},
-	{"internal/assets/ide/continue-slophound.md", ".continue/rules/slophound.md"},
-	{"internal/assets/ide/junie-guidelines.md", ".junie/guidelines.md"},
+	{"internal/assets/ide/cursor-slophound.mdc", ".cursor/rules/slophound.mdc", false},
+	{"internal/assets/ide/windsurf-slophound.md", ".windsurf/rules/slophound.md", false},
+	{"internal/assets/ide/copilot-instructions.md", ".github/copilot-instructions.md", true},
+	{"internal/assets/ide/cline-slophound.md", ".clinerules/slophound.md", false},
+	{"internal/assets/ide/cline-slophound.md", ".roo/rules/slophound.md", false},
+	{"internal/assets/ide/cline-slophound.md", ".kilocode/rules/slophound.md", false},
+	{"internal/assets/ide/continue-slophound.md", ".continue/rules/slophound.md", false},
+	{"internal/assets/ide/junie-guidelines.md", ".junie/guidelines.md", true},
 }
 
 func parseAgentsSelection(spec, targetDir string) (map[string]bool, bool, error) {
@@ -274,7 +275,7 @@ func syncIDEAdapters(st *syncState) error {
 		if err != nil {
 			return err
 		}
-		if err := st.applyFile(data, spec.dst, false); err != nil {
+		if err := st.applyFile(data, spec.dst, spec.preserveUnlessForce); err != nil {
 			return err
 		}
 	}

@@ -254,3 +254,73 @@ func TestDeinitAndPurgeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncPreservesSharedUserRuleFilesAndDeinitRegularClinerules(t *testing.T) {
+	// 1. Sync preserves user-customized .github/copilot-instructions.md and .junie/guidelines.md unless --force.
+	repo := filepath.Join(t.TempDir(), "shared-rules")
+	_ = os.MkdirAll(filepath.Join(repo, ".github"), 0o755)
+	_ = os.MkdirAll(filepath.Join(repo, ".junie"), 0o755)
+	_ = os.MkdirAll(filepath.Join(repo, ".cursor", "rules"), 0o755)
+	customCopilot := "# Custom Copilot Rules\nAlways write docstrings.\n"
+	customJunie := "# Custom Junie Guidelines\nKeep modules small.\n"
+	_ = os.WriteFile(filepath.Join(repo, ".github", "copilot-instructions.md"), []byte(customCopilot), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, ".junie", "guidelines.md"), []byte(customJunie), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, ".cursor", "rules", "slophound.mdc"), []byte("# stale\n"), 0o644)
+
+	var out, errBuf bytes.Buffer
+	if rc := RunSync([]string{repo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("sync rc=%d err=%s", rc, errBuf.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".github", "copilot-instructions.md")); string(b) != customCopilot {
+		t.Fatalf("sync overwrote user .github/copilot-instructions.md without --force:\n%s", string(b))
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".junie", "guidelines.md")); string(b) != customJunie {
+		t.Fatalf("sync overwrote user .junie/guidelines.md without --force:\n%s", string(b))
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".cursor", "rules", "slophound.mdc")); string(b) == "# stale\n" {
+		t.Fatalf("sync did not update dedicated .cursor/rules/slophound.mdc")
+	}
+
+	// --force updates shared-name files when requested.
+	if rc := RunSync([]string{"--force", repo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("sync --force rc=%d err=%s", rc, errBuf.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".github", "copilot-instructions.md")); string(b) == customCopilot {
+		t.Fatalf("sync --force did not update .github/copilot-instructions.md")
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".junie", "guidelines.md")); string(b) == customJunie {
+		t.Fatalf("sync --force did not update .junie/guidelines.md")
+	}
+
+	// 2. Legacy regular-file .clinerules + .aider.conf.yml `read: # comment` survive init and deinit cleanly.
+	clineRepo := filepath.Join(t.TempDir(), "legacy-clinerules")
+	_ = os.MkdirAll(clineRepo, 0o755)
+	legacyCline := "Always follow local style.\n"
+	_ = os.WriteFile(filepath.Join(clineRepo, ".clinerules"), []byte(legacyCline), 0o644)
+	_ = os.WriteFile(filepath.Join(clineRepo, ".aider.conf.yml"), []byte("read: # user comment\n  - CONVENTIONS.md\n"), 0o644)
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunInit([]string{"--no-labels", clineRepo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init with regular .clinerules rc=%d err=%s", rc, errBuf.String())
+	}
+	aiderAfterInit, _ := os.ReadFile(filepath.Join(clineRepo, ".aider.conf.yml"))
+	if !strings.Contains(string(aiderAfterInit), "read: # user comment") ||
+		!strings.Contains(string(aiderAfterInit), "- CONVENTIONS.md") ||
+		!strings.Contains(string(aiderAfterInit), "- AGENTS.md") {
+		t.Fatalf("unexpected .aider.conf.yml with inline comment after init:\n%s", string(aiderAfterInit))
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunDeinit([]string{clineRepo}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("deinit with regular .clinerules rc=%d err=%s", rc, errBuf.String())
+	}
+	if b, err := os.ReadFile(filepath.Join(clineRepo, ".clinerules")); err != nil || string(b) != legacyCline {
+		t.Fatalf("regular .clinerules modified or missing (err=%v):\n%s", err, string(b))
+	}
+	aiderAfterDeinit, _ := os.ReadFile(filepath.Join(clineRepo, ".aider.conf.yml"))
+	if !strings.Contains(string(aiderAfterDeinit), "- CONVENTIONS.md") || strings.Contains(string(aiderAfterDeinit), "AGENTS.md") {
+		t.Fatalf("unexpected .aider.conf.yml after deinit:\n%s", string(aiderAfterDeinit))
+	}
+}

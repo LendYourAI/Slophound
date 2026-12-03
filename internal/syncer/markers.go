@@ -236,10 +236,14 @@ func isTopLevelYAMLKey(line, key string) bool {
 }
 
 func splitYAMLComment(s string) (val, comment string) {
-	if idx := strings.Index(s, " #"); idx >= 0 {
-		return strings.TrimSpace(s[:idx]), s[idx:]
+	trimmed := strings.TrimSpace(s)
+	if strings.HasPrefix(trimmed, "#") {
+		return "", " " + trimmed
 	}
-	return strings.TrimSpace(s), ""
+	if idx := strings.Index(trimmed, " #"); idx >= 0 {
+		return strings.TrimSpace(trimmed[:idx]), trimmed[idx:]
+	}
+	return trimmed, ""
 }
 
 func parseYAMLListItem(trimmed string) (string, bool) {

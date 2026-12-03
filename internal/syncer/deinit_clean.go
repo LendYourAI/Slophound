@@ -86,6 +86,11 @@ func (d *deinitState) removeByAssetSHA(srcAsset, relDst string, forceRemove bool
 }
 
 func (d *deinitState) removeIfMatchesSHA(relDst, wantSHA string, forceRemove bool) error {
+	if blocked, err := parentBlockedByRegularFile(d.targetDir, relDst); err != nil {
+		return err
+	} else if blocked {
+		return nil
+	}
 	if err := assertNoSymlinkAncestors(d.targetDir, d.rootReal, relDst); err != nil {
 		return err
 	}
@@ -118,6 +123,11 @@ func (d *deinitState) removeIfMatchesSHA(relDst, wantSHA string, forceRemove boo
 }
 
 func (d *deinitState) removeRegularFile(relDst string) error {
+	if blocked, err := parentBlockedByRegularFile(d.targetDir, relDst); err != nil {
+		return err
+	} else if blocked {
+		return nil
+	}
 	if err := assertNoSymlinkAncestors(d.targetDir, d.rootReal, relDst); err != nil {
 		return err
 	}
@@ -181,6 +191,9 @@ func (d *deinitState) cleanupEmptyManagedDirs() {
 }
 
 func (d *deinitState) removeDirIfEmpty(rel string) {
+	if blocked, err := parentBlockedByRegularFile(d.targetDir, rel); err != nil || blocked {
+		return
+	}
 	if err := assertNoSymlinkAncestors(d.targetDir, d.rootReal, rel); err != nil {
 		return
 	}
@@ -193,6 +206,34 @@ func (d *deinitState) removeDirIfEmpty(rel string) {
 		return
 	}
 	_ = os.Remove(p)
+}
+
+func parentBlockedByRegularFile(targetDir, relPath string) (bool, error) {
+	parts := strings.Split(filepath.ToSlash(relPath), "/")
+	if len(parts) <= 1 {
+		return false, nil
+	}
+	cur := targetDir
+	for _, seg := range parts[:len(parts)-1] {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("refusing symlink path component: %s", cur)
+		}
+		if !info.IsDir() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func sha256HexBytes(b []byte) string {
