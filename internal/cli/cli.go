@@ -64,6 +64,7 @@ type App struct {
 	StepSummaryPath string
 	ColorEnabled    bool
 	SelfRoot        string
+	WorkDir         string
 }
 
 // NewApp creates an App wired to stdout/stderr and standard environment variables.
@@ -84,11 +85,15 @@ func (a *App) boardDeps() board.Deps {
 	if runner == nil {
 		runner = board.ExecRunner{}
 	}
+	wd := strings.TrimSpace(a.WorkDir)
+	if wd == "" {
+		wd = "."
+	}
 	return board.Deps{
 		Runner:  runner,
 		Stdout:  a.Stdout,
 		Stderr:  a.Stderr,
-		WorkDir: ".",
+		WorkDir: wd,
 		Now:     a.Now,
 	}
 }

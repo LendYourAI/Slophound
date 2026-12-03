@@ -310,11 +310,13 @@ func InspectStatus(repoDir string) (StatusReport, error) {
 		}
 		rep.Hooks = append(rep.Hooks, st)
 	}
-	if claudeOK, mcpOK, cursorOK, ideErr := InspectIDEHooks(repoDir); ideErr == nil {
-		rep.ClaudeHooks = claudeOK
-		rep.MCPJSON = mcpOK
-		rep.CursorMCP = cursorOK
+	claudeOK, mcpOK, cursorOK, ideErr := InspectIDEHooks(repoDir)
+	if ideErr != nil {
+		return StatusReport{}, ideErr
 	}
+	rep.ClaudeHooks = claudeOK
+	rep.MCPJSON = mcpOK
+	rep.CursorMCP = cursorOK
 	return rep, nil
 }
 
@@ -351,7 +353,7 @@ func parseHookFlags(sub string, args []string, stdout, stderr io.Writer) (repoDi
 	return repoDir, claude, cursor, useGit, -1
 }
 
-func resolveConfinedHooksDir(repoDir string, create bool) (string, error) {
+func resolveConfinedRepoRoot(repoDir string) (string, error) {
 	info, err := os.Lstat(repoDir)
 	if err != nil {
 		return "", fmt.Errorf("stat repo dir %s: %w", repoDir, err)
@@ -365,6 +367,14 @@ func resolveConfinedHooksDir(repoDir string, create bool) (string, error) {
 	rootReal, err := filepath.EvalSymlinks(repoDir)
 	if err != nil {
 		return "", fmt.Errorf("resolve repo dir %s: %w", repoDir, err)
+	}
+	return rootReal, nil
+}
+
+func resolveConfinedHooksDir(repoDir string, create bool) (string, error) {
+	rootReal, err := resolveConfinedRepoRoot(repoDir)
+	if err != nil {
+		return "", err
 	}
 
 	gitPath := filepath.Join(repoDir, ".git")

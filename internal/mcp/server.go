@@ -156,30 +156,49 @@ func writeResponse(out io.Writer, resp rpcResponse) error {
 }
 
 func handleMessage(raw []byte, cfg Config) (rpcResponse, bool) {
-	var req rpcRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
+	var probe any
+	if err := json.Unmarshal(raw, &probe); err != nil {
 		return rpcResponse{
 			JSONRPC: "2.0",
 			ID:      json.RawMessage("null"),
 			Error:   &rpcError{Code: -32700, Message: "parse error"},
 		}, true
 	}
-
-	hasID := len(bytes.TrimSpace(req.ID)) > 0
-	isNotification := !hasID || string(bytes.TrimSpace(req.ID)) == "null" && strings.HasPrefix(req.Method, "notifications/")
-	if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
-		if !hasID {
-			return rpcResponse{}, false
-		}
+	if _, isObj := probe.(map[string]any); !isObj {
 		return rpcResponse{
 			JSONRPC: "2.0",
-			ID:      req.ID,
+			ID:      json.RawMessage("null"),
 			Error:   &rpcError{Code: -32600, Message: "invalid request"},
 		}, true
 	}
 
-	// Notifications carry no request id and must produce zero stdout response.
-	if isNotification || !hasID {
+	var req rpcRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return rpcResponse{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage("null"),
+			Error:   &rpcError{Code: -32600, Message: "invalid request"},
+		}, true
+	}
+
+	trimmedID := bytes.TrimSpace(req.ID)
+	hasID := len(trimmedID) > 0
+	respID := req.ID
+	if !hasID {
+		respID = json.RawMessage("null")
+	}
+
+	if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
+		return rpcResponse{
+			JSONRPC: "2.0",
+			ID:      respID,
+			Error:   &rpcError{Code: -32600, Message: "invalid request"},
+		}, true
+	}
+
+	// Valid JSON-RPC 2.0 notifications omit "id" (or pass null id on notifications/*) and produce zero stdout response.
+	isNotification := !hasID || (string(trimmedID) == "null" && strings.HasPrefix(req.Method, "notifications/"))
+	if isNotification {
 		return rpcResponse{}, false
 	}
 
@@ -313,8 +332,9 @@ func toolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"repo":   map[string]any{"type": "string", "description": "GitHub repository owner/name"},
-					"format": map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default json)"},
+					"repo":     map[string]any{"type": "string", "description": "GitHub repository owner/name"},
+					"format":   map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default json)"},
+					"repo_dir": map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
 				},
 			},
 		},
@@ -333,12 +353,13 @@ func toolDefinitions() []map[string]any {
 			"name":        "slophound_review_pack",
 			"description": "Build a prompt-injection-fenced PR review dossier with metadata checks and local diff summary.",
 			"inputSchema": map[string]any{
-				"type": "object",
+				"type":     "object",
 				"required": []string{"pr"},
 				"properties": map[string]any{
 					"pr":              map[string]any{"type": "integer", "description": "Pull request number"},
 					"repo":            map[string]any{"type": "string", "description": "GitHub repository owner/name"},
 					"allow_same_user": map[string]any{"type": "boolean", "description": "Allow dossier generation when reviewer matches author"},
+					"repo_dir":        map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
 				},
 			},
 		},
@@ -353,6 +374,7 @@ func toolDefinitions() []map[string]any {
 					"repo":       map[string]any{"type": "string", "description": "GitHub repository owner/name"},
 					"max_rounds": map[string]any{"type": "integer", "description": "Maximum review rounds before CIRCUIT-BREAKER (default 3)"},
 					"format":     map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default json)"},
+					"repo_dir":   map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
 				},
 			},
 		},

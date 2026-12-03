@@ -10,7 +10,10 @@ import (
 )
 
 func (a *App) runMCP(args []string) int {
-	repoDir := "."
+	repoDir := strings.TrimSpace(a.WorkDir)
+	if repoDir == "" {
+		repoDir = "."
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -52,12 +55,16 @@ func (a *App) mcpHandlers() mcp.ToolHandlers {
 	}
 }
 
-func (a *App) runSubCommandForMCP(args []string) (string, bool) {
+func (a *App) runSubCommandForMCP(workDir string, args []string) (string, bool) {
 	var outBuf, errBuf bytes.Buffer
 	sub := &App{
 		Stdin:        strings.NewReader(""),
 		Stdout:       &outBuf,
 		Stderr:       &errBuf,
+		Runner:       a.Runner,
+		Now:          a.Now,
+		SelfRoot:     a.SelfRoot,
+		WorkDir:      workDir,
 		ColorEnabled: false,
 	}
 	code := sub.Run(args)
@@ -114,17 +121,22 @@ func (a *App) mcpCallCheck(raw json.RawMessage, workDir string) (string, bool, e
 		format = "text"
 	}
 	cliArgs = append(cliArgs, "--format", format)
-	out, isErr := a.runSubCommandForMCP(cliArgs)
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
 	return out, isErr, nil
 }
 
 func (a *App) mcpCallStatus(raw json.RawMessage, workDir string) (string, bool, error) {
 	var p struct {
-		Repo   string `json:"repo"`
-		Format string `json:"format"`
+		Repo    string `json:"repo"`
+		Format  string `json:"format"`
+		RepoDir string `json:"repo_dir"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return "", false, fmt.Errorf("invalid status arguments: %w", err)
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
 	}
 	format := strings.TrimSpace(p.Format)
 	if format == "" {
@@ -134,7 +146,7 @@ func (a *App) mcpCallStatus(raw json.RawMessage, workDir string) (string, bool, 
 	if strings.TrimSpace(p.Repo) != "" {
 		cliArgs = append(cliArgs, "--repo", strings.TrimSpace(p.Repo))
 	}
-	out, isErr := a.runSubCommandForMCP(cliArgs)
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
 	return out, isErr, nil
 }
 
@@ -154,7 +166,7 @@ func (a *App) mcpCallDoctor(raw json.RawMessage, workDir string) (string, bool, 
 	if format == "" {
 		format = "json"
 	}
-	out, isErr := a.runSubCommandForMCP([]string{"doctor", "--repo-dir", targetDir, "--format", format})
+	out, isErr := a.runSubCommandForMCP(targetDir, []string{"doctor", "--repo-dir", targetDir, "--format", format})
 	return out, isErr, nil
 }
 
@@ -163,6 +175,7 @@ func (a *App) mcpCallReviewPack(raw json.RawMessage, workDir string) (string, bo
 		PR            int    `json:"pr"`
 		Repo          string `json:"repo"`
 		AllowSameUser bool   `json:"allow_same_user"`
+		RepoDir       string `json:"repo_dir"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return "", false, fmt.Errorf("invalid review_pack arguments: %w", err)
@@ -170,14 +183,18 @@ func (a *App) mcpCallReviewPack(raw json.RawMessage, workDir string) (string, bo
 	if p.PR <= 0 {
 		return "", false, fmt.Errorf("pr must be a positive integer")
 	}
-	cliArgs := []string{"review-pack", fmt.Sprintf("%d", p.PR), "--repo-dir", workDir}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	cliArgs := []string{"review-pack", fmt.Sprintf("%d", p.PR), "--repo-dir", targetDir}
 	if strings.TrimSpace(p.Repo) != "" {
 		cliArgs = append(cliArgs, "--repo", strings.TrimSpace(p.Repo))
 	}
 	if p.AllowSameUser {
 		cliArgs = append(cliArgs, "--allow-same-user")
 	}
-	out, isErr := a.runSubCommandForMCP(cliArgs)
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
 	return out, isErr, nil
 }
 
@@ -185,14 +202,22 @@ func (a *App) mcpCallReviewGate(raw json.RawMessage, workDir string) (string, bo
 	var p struct {
 		PR        int    `json:"pr"`
 		Repo      string `json:"repo"`
-		MaxRounds int    `json:"max_rounds"`
+		MaxRounds *int   `json:"max_rounds"`
 		Format    string `json:"format"`
+		RepoDir   string `json:"repo_dir"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return "", false, fmt.Errorf("invalid review_gate arguments: %w", err)
 	}
 	if p.PR <= 0 {
 		return "", false, fmt.Errorf("pr must be a positive integer")
+	}
+	if p.MaxRounds != nil && *p.MaxRounds <= 0 {
+		return "", false, fmt.Errorf("max_rounds must be a positive integer")
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
 	}
 	format := strings.TrimSpace(p.Format)
 	if format == "" {
@@ -202,10 +227,10 @@ func (a *App) mcpCallReviewGate(raw json.RawMessage, workDir string) (string, bo
 	if strings.TrimSpace(p.Repo) != "" {
 		cliArgs = append(cliArgs, "--repo", strings.TrimSpace(p.Repo))
 	}
-	if p.MaxRounds > 0 {
-		cliArgs = append(cliArgs, "--max-rounds", fmt.Sprintf("%d", p.MaxRounds))
+	if p.MaxRounds != nil {
+		cliArgs = append(cliArgs, "--max-rounds", fmt.Sprintf("%d", *p.MaxRounds))
 	}
-	out, isErr := a.runSubCommandForMCP(cliArgs)
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
 	return out, isErr, nil
 }
 

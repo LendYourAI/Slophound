@@ -211,6 +211,18 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
 		t.Fatalf("InspectIDEHooks = (%v,%v,%v,%v), want all true", claudeOK, mcpOK, cursorOK, err)
 	}
 
+	// Status JSON surfaces claude_hooks, mcp_json, and cursor_mcp booleans cleanly.
+	out.Reset()
+	errBuf.Reset()
+	_ = RunCLI([]string{"status", "--repo-dir", repo, "--format", "json"}, &out, &errBuf)
+	var stRep StatusReport
+	if uErr := json.Unmarshal(out.Bytes(), &stRep); uErr != nil {
+		t.Fatalf("status JSON invalid: %v", uErr)
+	}
+	if !stRep.ClaudeHooks || !stRep.MCPJSON || !stRep.CursorMCP {
+		t.Fatalf("expected IDE hook booleans true in status JSON, got %+v", stRep)
+	}
+
 	// Uninstall --claude --cursor preserves user hooks & servers.
 	if rc := RunCLI([]string{"uninstall", "--claude", "--cursor", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
 		t.Fatalf("uninstall rc=%d err=%s", rc, errBuf.String())
@@ -223,17 +235,80 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
 	if !strings.Contains(string(afterMCP), "other-mcp") || strings.Contains(string(afterMCP), `"slophound"`) {
 		t.Fatalf("uninstall --claude failed on .mcp.json:\n%s", string(afterMCP))
 	}
+	afterCursor, _ := os.ReadFile(filepath.Join(repo, ".cursor", "mcp.json"))
+	if strings.Contains(string(afterCursor), "mcpServers") {
+		t.Fatalf("expected empty mcpServers key pruned from .cursor/mcp.json:\n%s", string(afterCursor))
+	}
 
-	// Malformed JSON refuses to overwrite and returns exit 2.
+	// Sibling user command in the same entry array must survive install + uninstall cleanly, and unchanged settings must not rewrite.
+	mixedSettings := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo sibling-stop"},{"type":"command","command":"slophound check --skip-paths"}]}]}}`
+	settingsPath := filepath.Join(repo, ".claude", "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(mixedSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := RunCLI([]string{"install", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("install over mixed entry rc=%d err=%s", rc, errBuf.String())
+	}
+	mixedAfterInstall, _ := os.ReadFile(settingsPath)
+	if !strings.Contains(string(mixedAfterInstall), "echo sibling-stop") || strings.Count(string(mixedAfterInstall), claudeStopCmd) != 1 {
+		t.Fatalf("sibling stop hook clobbered on install:\n%s", string(mixedAfterInstall))
+	}
+	if rc := RunCLI([]string{"uninstall", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("uninstall mixed rc=%d err=%s", rc, errBuf.String())
+	}
+	mixedAfterUninstall, _ := os.ReadFile(settingsPath)
+	if !strings.Contains(string(mixedAfterUninstall), "echo sibling-stop") || strings.Contains(string(mixedAfterUninstall), claudeStopCmd) {
+		t.Fatalf("sibling stop hook lost on uninstall:\n%s", string(mixedAfterUninstall))
+	}
+
+	// Second uninstall when unchanged does not modify settings file bytes.
+	if err := os.WriteFile(settingsPath, []byte("{\n  \"custom\": 1\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := RunCLI([]string{"uninstall", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("noop uninstall rc=%d err=%s", rc, errBuf.String())
+	}
+	unchangedBytes, _ := os.ReadFile(settingsPath)
+	if string(unchangedBytes) != "{\n  \"custom\": 1\n}\n" {
+		t.Fatalf("expected unchanged settings file not to be reformatted/rewritten, got:\n%s", string(unchangedBytes))
+	}
+
+	// Malformed .mcp.json must NOT leave .claude/settings.json partially mutated on InstallClaude failure.
+	beforePartial, _ := os.ReadFile(settingsPath)
 	if err := os.WriteFile(filepath.Join(repo, ".mcp.json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if rc := RunCLI([]string{"install", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 2 {
 		t.Fatalf("expected exit 2 on malformed .mcp.json, got %d", rc)
 	}
+	afterPartial, _ := os.ReadFile(settingsPath)
+	if string(afterPartial) != string(beforePartial) {
+		t.Fatalf(".claude/settings.json was partially mutated despite .mcp.json error")
+	}
 
-	// Symlink .cursor dir refuses to write outside repo.
+	// Restore valid .mcp.json; malformed .claude/settings.json must fail `hook status` cleanly (exit 2).
+	if err := os.WriteFile(filepath.Join(repo, ".mcp.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{bad`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := RunCLI([]string{"status", "--repo-dir", repo}, &out, &errBuf); rc != 2 {
+		t.Fatalf("expected exit 2 on malformed .claude/settings.json during status, got %d", rc)
+	}
+
+	// Symlink .claude dir and symlink .cursor dir refuse writes cleanly.
 	outside := t.TempDir()
+	_ = os.RemoveAll(filepath.Join(repo, ".claude"))
+	if err := os.Symlink(outside, filepath.Join(repo, ".claude")); err == nil {
+		if rc := RunCLI([]string{"install", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 2 {
+			t.Fatalf("expected exit 2 on symlink .claude, got %d", rc)
+		}
+		if rc := RunCLI([]string{"status", "--repo-dir", repo}, &out, &errBuf); rc != 2 {
+			t.Fatalf("expected exit 2 on symlink .claude status, got %d", rc)
+		}
+		_ = os.Remove(filepath.Join(repo, ".claude"))
+	}
 	_ = os.RemoveAll(filepath.Join(repo, ".cursor"))
 	if err := os.Symlink(outside, filepath.Join(repo, ".cursor")); err == nil {
 		if rc := RunCLI([]string{"install", "--cursor", "--repo-dir", repo}, &out, &errBuf); rc != 2 {
