@@ -25,6 +25,7 @@ type PHPVanillaConfig struct {
 type Config struct {
 	Version            int               `json:"version"`
 	Packs              []string          `json:"packs"`
+	BoardMode          string            `json:"board_mode,omitempty"`
 	LeaseTTLHours      int               `json:"lease_ttl_hours"`
 	QuotaPauseTTLHours int               `json:"quota_pause_ttl_hours"`
 	MaxFiles           int               `json:"max_files"`
@@ -43,6 +44,7 @@ type Config struct {
 type rawConfig struct {
 	Version            *int              `json:"version"`
 	Packs              *[]string         `json:"packs"`
+	BoardMode          *string           `json:"board_mode"`
 	LeaseTTLHours      *int              `json:"lease_ttl_hours"`
 	QuotaPauseTTLHours *int              `json:"quota_pause_ttl_hours"`
 	MaxFiles           *int              `json:"max_files"`
@@ -64,6 +66,7 @@ func Default() Config {
 	return Config{
 		Version:            1,
 		Packs:              nil,
+		BoardMode:          BoardModeAuto,
 		LeaseTTLHours:      3,
 		QuotaPauseTTLHours: 6,
 		MaxFiles:           40,
@@ -177,6 +180,13 @@ func Load(dir string) (Config, error) {
 	if raw.Packs != nil {
 		cfg.Packs = append([]string(nil), (*raw.Packs)...)
 	}
+	if raw.BoardMode != nil {
+		mode, err := NormalizeBoardMode(*raw.BoardMode)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.BoardMode = mode
+	}
 	if raw.AllowedPaths != nil {
 		if err := ValidateGlobList(*raw.AllowedPaths, "allowed_paths"); err != nil {
 			return Config{}, err
@@ -238,6 +248,9 @@ func Load(dir string) (Config, error) {
 		cfg.PHPVanilla = &pv
 	}
 
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 

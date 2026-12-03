@@ -14,7 +14,7 @@ import (
 func RunSweep(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var nowArg, explicitRepo string
-	var dryRun bool
+	var dryRun, localMode bool
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -24,6 +24,8 @@ func RunSweep(args []string, deps Deps) int {
 			return 0
 		case arg == "--dry-run":
 			dryRun = true
+		case arg == "--local":
+			localMode = true
 		case arg == "--now":
 			if i+1 >= len(args) {
 				fmt.Fprintln(deps.Stderr, "slophound sweep: --now requires a value")
@@ -48,6 +50,19 @@ func RunSweep(args []string, deps Deps) int {
 		}
 	}
 
+	mode, cfg, err := ResolveBoardMode(deps, localMode)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+		return 2
+	}
+	if mode == config.BoardModeLocal {
+		nowTime, err := resolveNow(deps.Now, nowArg)
+		if err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: invalid --now timestamp: %s\n", nowArg)
+			return 2
+		}
+		return execLocalSweep(deps, cfg, nowTime, dryRun)
+	}
 	return execSweep(deps, explicitRepo, nowArg, dryRun)
 }
 
@@ -270,6 +285,7 @@ func printSweepUsage(w io.Writer) {
 Options:
   --now <ISO8601>      Override current UTC timestamp (for deterministic sweeps)
   --dry-run            Report expired claims without modifying GitHub issues
+  --local              Force local .slophound/board.json mode
   --repo <owner/repo>  Target GitHub repository (defaults to origin remote)
   -h, --help           Show sweep usage
 `)

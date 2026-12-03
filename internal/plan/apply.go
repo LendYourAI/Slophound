@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/config"
 	"github.com/LendYourAI/slophound/internal/contract"
 )
 
@@ -107,6 +108,14 @@ func Apply(m Manifest, rep CheckReport, opts ApplyOptions) (ApplyResult, error) 
 	}
 	if strings.TrimSpace(deps.WorkDir) == "" {
 		deps.WorkDir = opts.RepoDir
+	}
+
+	cfg, err := config.Load(deps.WorkDir)
+	if err != nil {
+		return ApplyResult{}, err
+	}
+	if config.ResolveBoardMode(deps.WorkDir, cfg, opts.Local, func() bool { return board.IsGHOnline(deps) }) == config.BoardModeLocal {
+		return applyLocal(m, rep, opts, deps)
 	}
 
 	repo := strings.TrimSpace(opts.Repo)
