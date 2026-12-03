@@ -214,7 +214,15 @@ func (a *App) runDoctor(args []string) int {
 		"CLAUDE.md",
 		".claude/settings.slophound.json",
 		".cursor/rules/slophound.mdc",
+		".windsurf/rules/slophound.md",
 		".github/copilot-instructions.md",
+		"GEMINI.md",
+		".clinerules/slophound.md",
+		".roo/rules/slophound.md",
+		".kilocode/rules/slophound.md",
+		".continue/rules/slophound.md",
+		".junie/guidelines.md",
+		".aider.conf.yml",
 	}
 	var presentIDE []string
 	for _, rel := range ideCandidates {
@@ -233,19 +241,19 @@ func (a *App) runDoctor(args []string) int {
 			Name:   "ide_rules",
 			Status: "warn",
 			Detail: "no IDE rule files detected",
-			Hint:   "Run `slophound init` to wire AGENTS.md, CLAUDE.md, and .cursor/rules/slophound.mdc",
+			Hint:   "Run `slophound init` to install AGENTS.md and IDE adapters",
 		})
 	}
 
 	// 7 & 8. Claude Code hooks & MCP config readiness checks.
-	claudeHooks, mcpJSON, cursorMCP, ideErr := hooks.InspectIDEHooks(repoDir)
+	ideSt, ideErr := hooks.InspectAllIDEHooks(repoDir)
 	if ideErr != nil {
 		checks = append(checks,
 			DoctorCheck{Name: "claude_hooks", Status: "warn", Detail: ideErr.Error(), Hint: "Ensure .claude and .mcp.json are not symlinks"},
-			DoctorCheck{Name: "mcp_config", Status: "warn", Detail: ideErr.Error(), Hint: "Ensure .mcp.json and .cursor are not symlinks"},
+			DoctorCheck{Name: "mcp_config", Status: "warn", Detail: ideErr.Error(), Hint: "Ensure IDE MCP directories and files are not symlinks"},
 		)
 	} else {
-		if claudeHooks {
+		if ideSt.ClaudeHooks {
 			checks = append(checks, DoctorCheck{
 				Name:   "claude_hooks",
 				Status: "ok",
@@ -260,11 +268,17 @@ func (a *App) runDoctor(args []string) int {
 			})
 		}
 		var mcpFiles []string
-		if mcpJSON {
+		if ideSt.MCPJSON {
 			mcpFiles = append(mcpFiles, ".mcp.json")
 		}
-		if cursorMCP {
+		if ideSt.CursorMCP {
 			mcpFiles = append(mcpFiles, ".cursor/mcp.json")
+		}
+		if ideSt.VSCodeMCP {
+			mcpFiles = append(mcpFiles, ".vscode/mcp.json")
+		}
+		if ideSt.GeminiMCP {
+			mcpFiles = append(mcpFiles, ".gemini/settings.json")
 		}
 		if len(mcpFiles) > 0 {
 			checks = append(checks, DoctorCheck{
@@ -276,8 +290,8 @@ func (a *App) runDoctor(args []string) int {
 			checks = append(checks, DoctorCheck{
 				Name:   "mcp_config",
 				Status: "warn",
-				Detail: "no slophound MCP server config in .mcp.json or .cursor/mcp.json",
-				Hint:   "Run `slophound hook install --claude --cursor`",
+				Detail: "no slophound MCP server config in .mcp.json, .cursor/mcp.json, .vscode/mcp.json, or .gemini/settings.json",
+				Hint:   "Run `slophound hook install --all` (or --claude / --cursor / --vscode / --gemini)",
 			})
 		}
 	}

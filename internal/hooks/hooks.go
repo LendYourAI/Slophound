@@ -31,6 +31,17 @@ type StatusReport struct {
 	ClaudeHooks bool        `json:"claude_hooks,omitempty"`
 	MCPJSON     bool        `json:"mcp_json,omitempty"`
 	CursorMCP   bool        `json:"cursor_mcp,omitempty"`
+	VSCodeMCP   bool        `json:"vscode_mcp,omitempty"`
+	GeminiMCP   bool        `json:"gemini_mcp,omitempty"`
+}
+
+type hookTargetFlags struct {
+	repoDir string
+	useGit  bool
+	claude  bool
+	cursor  bool
+	vscode  bool
+	gemini  bool
 }
 
 var managedHooks = []struct {
@@ -65,13 +76,13 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	repoDir, claude, cursor, useGit, code := parseHookFlags("install", args, stdout, stderr)
+	tf, code := parseHookFlags("install", args, stdout, stderr)
 	if code != -1 {
 		return code
 	}
 
-	if useGit {
-		hooksDir, err := resolveConfinedHooksDir(repoDir, true)
+	if tf.useGit {
+		hooksDir, err := resolveConfinedHooksDir(tf.repoDir, true)
 		if err != nil {
 			fmt.Fprintf(stderr, "slophound hook install: %v\n", err)
 			return 2
@@ -102,31 +113,45 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if claude {
-		if err := InstallClaude(repoDir); err != nil {
+	if tf.claude {
+		if err := InstallClaude(tf.repoDir); err != nil {
 			fmt.Fprintf(stderr, "slophound hook install --claude: %v\n", err)
 			return 2
 		}
 		fmt.Fprintln(stdout, "slophound hook: installed Claude Code hooks (.claude/settings.json) and MCP config (.mcp.json)")
 	}
-	if cursor {
-		if err := InstallCursor(repoDir); err != nil {
+	if tf.cursor {
+		if err := InstallCursor(tf.repoDir); err != nil {
 			fmt.Fprintf(stderr, "slophound hook install --cursor: %v\n", err)
 			return 2
 		}
 		fmt.Fprintln(stdout, "slophound hook: installed Cursor MCP config (.cursor/mcp.json)")
 	}
+	if tf.vscode {
+		if err := InstallVSCode(tf.repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook install --vscode: %v\n", err)
+			return 2
+		}
+		fmt.Fprintln(stdout, "slophound hook: installed VS Code / Copilot MCP config (.vscode/mcp.json)")
+	}
+	if tf.gemini {
+		if err := InstallGemini(tf.repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook install --gemini: %v\n", err)
+			return 2
+		}
+		fmt.Fprintln(stdout, "slophound hook: installed Gemini MCP config (.gemini/settings.json)")
+	}
 	return 0
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
-	repoDir, claude, cursor, useGit, code := parseHookFlags("uninstall", args, stdout, stderr)
+	tf, code := parseHookFlags("uninstall", args, stdout, stderr)
 	if code != -1 {
 		return code
 	}
 
-	if useGit {
-		hooksDir, err := resolveConfinedHooksDir(repoDir, false)
+	if tf.useGit {
+		hooksDir, err := resolveConfinedHooksDir(tf.repoDir, false)
 		if err != nil {
 			fmt.Fprintf(stderr, "slophound hook uninstall: %v\n", err)
 			return 2
@@ -170,19 +195,33 @@ func runUninstall(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if claude {
-		if err := UninstallClaude(repoDir); err != nil {
+	if tf.claude {
+		if err := UninstallClaude(tf.repoDir); err != nil {
 			fmt.Fprintf(stderr, "slophound hook uninstall --claude: %v\n", err)
 			return 2
 		}
 		fmt.Fprintln(stdout, "slophound hook: removed managed Claude Code hooks and .mcp.json entry")
 	}
-	if cursor {
-		if err := UninstallCursor(repoDir); err != nil {
+	if tf.cursor {
+		if err := UninstallCursor(tf.repoDir); err != nil {
 			fmt.Fprintf(stderr, "slophound hook uninstall --cursor: %v\n", err)
 			return 2
 		}
 		fmt.Fprintln(stdout, "slophound hook: removed .cursor/mcp.json slophound entry")
+	}
+	if tf.vscode {
+		if err := UninstallVSCode(tf.repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook uninstall --vscode: %v\n", err)
+			return 2
+		}
+		fmt.Fprintln(stdout, "slophound hook: removed .vscode/mcp.json slophound entry")
+	}
+	if tf.gemini {
+		if err := UninstallGemini(tf.repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook uninstall --gemini: %v\n", err)
+			return 2
+		}
+		fmt.Fprintln(stdout, "slophound hook: removed .gemini/settings.json slophound entry")
 	}
 	return 0
 }
@@ -258,6 +297,12 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		if rep.CursorMCP {
 			fmt.Fprintln(stdout, "cursor-mcp: configured (.cursor/mcp.json)")
 		}
+		if rep.VSCodeMCP {
+			fmt.Fprintln(stdout, "vscode-mcp: configured (.vscode/mcp.json)")
+		}
+		if rep.GeminiMCP {
+			fmt.Fprintln(stdout, "gemini-mcp: configured (.gemini/settings.json)")
+		}
 	}
 
 	if !rep.AllActive {
@@ -309,56 +354,68 @@ func InspectStatus(repoDir string) (StatusReport, error) {
 		}
 		rep.Hooks = append(rep.Hooks, st)
 	}
-	claudeOK, mcpOK, cursorOK, ideErr := InspectIDEHooks(repoDir)
+	ideSt, ideErr := InspectAllIDEHooks(repoDir)
 	if ideErr != nil {
 		return StatusReport{}, ideErr
 	}
-	rep.ClaudeHooks = claudeOK
-	rep.MCPJSON = mcpOK
-	rep.CursorMCP = cursorOK
+	rep.ClaudeHooks = ideSt.ClaudeHooks
+	rep.MCPJSON = ideSt.MCPJSON
+	rep.CursorMCP = ideSt.CursorMCP
+	rep.VSCodeMCP = ideSt.VSCodeMCP
+	rep.GeminiMCP = ideSt.GeminiMCP
 	return rep, nil
 }
 
-func parseHookFlags(sub string, args []string, stdout, stderr io.Writer) (repoDir string, claude, cursor, useGit bool, code int) {
-	repoDir = "."
+func parseHookFlags(sub string, args []string, stdout, stderr io.Writer) (hookTargetFlags, int) {
+	tf := hookTargetFlags{repoDir: "."}
 	var sawGit bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "-h" || arg == "--help":
 			printUsage(stdout)
-			return "", false, false, false, 0
+			return hookTargetFlags{}, 0
 		case arg == "--claude":
-			claude = true
+			tf.claude = true
 		case arg == "--cursor":
-			cursor = true
+			tf.cursor = true
+		case arg == "--vscode" || arg == "--copilot":
+			tf.vscode = true
+		case arg == "--gemini":
+			tf.gemini = true
+		case arg == "--all":
+			sawGit = true
+			tf.claude = true
+			tf.cursor = true
+			tf.vscode = true
+			tf.gemini = true
 		case arg == "--git":
 			sawGit = true
 		case arg == "--repo-dir":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "slophound hook %s: --repo-dir requires a value\n", sub)
-				return "", false, false, false, 2
+				return hookTargetFlags{}, 2
 			}
-			repoDir = args[i+1]
+			tf.repoDir = args[i+1]
 			i++
 		case strings.HasPrefix(arg, "--repo-dir="):
-			repoDir = strings.TrimPrefix(arg, "--repo-dir=")
+			tf.repoDir = strings.TrimPrefix(arg, "--repo-dir=")
 		default:
 			fmt.Fprintf(stderr, "slophound hook %s: unknown option: %s\n", sub, arg)
-			return "", false, false, false, 2
+			return hookTargetFlags{}, 2
 		}
 	}
-	useGit = sawGit || (!claude && !cursor)
-	return repoDir, claude, cursor, useGit, -1
+	tf.useGit = sawGit || (!tf.claude && !tf.cursor && !tf.vscode && !tf.gemini)
+	return tf, -1
 }
 
 func printUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound hook <install|uninstall|status> [options]
 
 Subcommands:
-  install [--repo-dir <dir>] [--claude] [--cursor] [--git]
-                                 Install git hooks (default) and/or Claude Code / Cursor MCP hooks
-  uninstall [--repo-dir <dir>] [--claude] [--cursor] [--git]
+  install [--repo-dir <dir>] [--git] [--claude] [--cursor] [--vscode|--copilot] [--gemini] [--all]
+                                 Install git hooks (default) and/or IDE hooks + MCP configs
+  uninstall [--repo-dir <dir>] [--git] [--claude] [--cursor] [--vscode|--copilot] [--gemini] [--all]
                                  Remove managed Slophound hooks cleanly
   status [--repo-dir <dir>] [--format text|json]
                                  Report installation status for managed hooks

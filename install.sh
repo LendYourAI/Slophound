@@ -4,6 +4,7 @@ set -eu
 REPO="LendYourAI/slophound"
 SLOPHOUND_VERSION="${SLOPHOUND_VERSION:-latest}"
 SLOPHOUND_INSTALL_DIR="${SLOPHOUND_INSTALL_DIR:-${HOME}/.local/bin}"
+SLOPHOUND_UNINSTALL=0
 
 usage() {
   cat <<'EOF'
@@ -15,6 +16,7 @@ or fall back to `go install` when no release is published yet.
 Options:
   --version <ver>   Release tag to install (e.g. v0.4.0 or latest; default: latest)
   --dir <path>      Installation directory (default: $HOME/.local/bin)
+  --uninstall       Remove the installed slophound binary from --dir
   -h, --help        Show this help message
 
 Environment:
@@ -53,6 +55,10 @@ while [ "$#" -gt 0 ]; do
       SLOPHOUND_INSTALL_DIR="${1#--dir=}"
       shift
       ;;
+    --uninstall)
+      SLOPHOUND_UNINSTALL=1
+      shift
+      ;;
     --)
       shift
       break
@@ -79,6 +85,17 @@ fi
 if [ -z "$SLOPHOUND_INSTALL_DIR" ]; then
   printf 'install.sh: install directory must not be empty\n' >&2
   exit 2
+fi
+
+if [ "$SLOPHOUND_UNINSTALL" -eq 1 ]; then
+  target_bin="${SLOPHOUND_INSTALL_DIR%/}/slophound"
+  if [ -e "$target_bin" ] || [ -L "$target_bin" ]; then
+    rm -f -- "$target_bin"
+    printf 'Removed %s\n' "$target_bin"
+  else
+    printf 'No slophound binary found at %s\n' "$target_bin"
+  fi
+  exit 0
 fi
 
 fallback_go_install() {

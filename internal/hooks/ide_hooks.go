@@ -66,27 +66,7 @@ func InstallClaude(repoDir string) error {
 // InstallCursor writes a symlink-confined `slophound mcp` entry into .cursor/mcp.json
 // while preserving all existing MCP servers and top-level keys.
 func InstallCursor(repoDir string) error {
-	if strings.TrimSpace(repoDir) == "" {
-		repoDir = "."
-	}
-	existing, err := resolveConfinedTargetFile(repoDir, ".cursor", "mcp.json", false)
-	if err != nil {
-		return err
-	}
-	var mcpRoot map[string]any
-	if existing != "" {
-		mcpRoot, err = prepareMCPServerMerge(existing)
-	} else {
-		mcpRoot, err = mergeMCPServerObject(make(map[string]any), filepath.Join(repoDir, ".cursor", "mcp.json"))
-	}
-	if err != nil {
-		return err
-	}
-	cursorMCPPath, err := resolveConfinedTargetFile(repoDir, ".cursor", "mcp.json", true)
-	if err != nil {
-		return err
-	}
-	return writeJSONObject(cursorMCPPath, mcpRoot)
+	return installMCPFile(repoDir, ".cursor", "mcp.json", "mcpServers", false)
 }
 
 // UninstallClaude removes managed Slophound hooks from .claude/settings.json and
@@ -137,57 +117,17 @@ func UninstallClaude(repoDir string) error {
 
 // UninstallCursor removes the `slophound` entry from .cursor/mcp.json cleanly.
 func UninstallCursor(repoDir string) error {
-	if strings.TrimSpace(repoDir) == "" {
-		repoDir = "."
-	}
-	cursorMCPPath, err := resolveConfinedTargetFile(repoDir, ".cursor", "mcp.json", false)
-	if err != nil {
-		return err
-	}
-	if cursorMCPPath == "" {
-		return nil
-	}
-	nextMCP, changed, err := prepareMCPServerRemoval(cursorMCPPath)
-	if err != nil || !changed {
-		return err
-	}
-	return writeJSONObject(cursorMCPPath, nextMCP)
+	return uninstallMCPFile(repoDir, ".cursor", "mcp.json", "mcpServers")
 }
 
 // InspectIDEHooks checks whether Claude hooks (.claude/settings.json), .mcp.json,
 // and .cursor/mcp.json have Slophound configured cleanly inside repoDir.
 func InspectIDEHooks(repoDir string) (claudeHooks, mcpJSON, cursorMCP bool, err error) {
-	if strings.TrimSpace(repoDir) == "" {
-		repoDir = "."
+	st, err := InspectAllIDEHooks(repoDir)
+	if err != nil {
+		return false, false, false, err
 	}
-	if sp, rErr := resolveConfinedTargetFile(repoDir, ".claude", "settings.json", false); rErr != nil {
-		return false, false, false, rErr
-	} else if sp != "" {
-		ok, pErr := hasClaudeManagedHooks(sp)
-		if pErr != nil {
-			return false, false, false, pErr
-		}
-		claudeHooks = ok
-	}
-	if mp, rErr := resolveConfinedTargetFile(repoDir, "", ".mcp.json", false); rErr != nil {
-		return false, false, false, rErr
-	} else if mp != "" {
-		ok, pErr := hasMCPServerEntry(mp)
-		if pErr != nil {
-			return false, false, false, pErr
-		}
-		mcpJSON = ok
-	}
-	if cp, rErr := resolveConfinedTargetFile(repoDir, ".cursor", "mcp.json", false); rErr != nil {
-		return false, false, false, rErr
-	} else if cp != "" {
-		ok, pErr := hasMCPServerEntry(cp)
-		if pErr != nil {
-			return false, false, false, pErr
-		}
-		cursorMCP = ok
-	}
-	return claudeHooks, mcpJSON, cursorMCP, nil
+	return st.ClaudeHooks, st.MCPJSON, st.CursorMCP, nil
 }
 
 func resolveConfinedTargetFile(repoDir, subDir, fileName string, create bool) (string, error) {

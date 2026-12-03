@@ -232,6 +232,7 @@ func TestInstallersSafetyInvariants(t *testing.T) {
 		"SLOPHOUND_INSTALL_DIR",
 		"--version",
 		"--dir",
+		"--uninstall",
 		"--help",
 		"checksums.txt",
 		"sha256sum",
@@ -262,6 +263,24 @@ func TestInstallersSafetyInvariants(t *testing.T) {
 		badCmd := exec.Command(shBin, shPath, "--version", "../evil")
 		if out, err := badCmd.CombinedOutput(); err == nil {
 			t.Errorf("install.sh --version ../evil unexpectedly succeeded: %s", string(out))
+		}
+
+		// Test install.sh --uninstall removes binary cleanly without network calls.
+		unDir := t.TempDir()
+		dummySHBin := filepath.Join(unDir, "slophound")
+		if err := os.WriteFile(dummySHBin, []byte("dummy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		unCmd := exec.Command(shBin, shPath, "--uninstall", "--dir", filepath.ToSlash(unDir))
+		if out, err := unCmd.CombinedOutput(); err != nil {
+			t.Errorf("install.sh --uninstall failed: %v\n%s", err, string(out))
+		}
+		if _, err := os.Stat(dummySHBin); !os.IsNotExist(err) {
+			t.Errorf("install.sh --uninstall did not remove %s", dummySHBin)
+		}
+		// Running --uninstall when binary is already absent also exits 0.
+		if out, err := exec.Command(shBin, shPath, "--uninstall", "--dir", filepath.ToSlash(unDir)).CombinedOutput(); err != nil {
+			t.Errorf("install.sh --uninstall on missing binary failed: %v\n%s", err, string(out))
 		}
 
 		// Verify POSIX checksums.txt parsing handles two-space and '*' binary markers cleanly.
@@ -306,6 +325,8 @@ parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *sl
 		"$Version",
 		"$InstallDir",
 		"$NoPath",
+		"$Uninstall",
+		"Remove-FromUserPath",
 		"checksums.txt",
 		"Get-FileHash",
 		"SHA256",
@@ -324,6 +345,20 @@ parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *sl
 			psCmd.Env = append(os.Environ(), "SLOPHOUND_PS1_PATH="+psPath)
 			if out, err := psCmd.CombinedOutput(); err != nil {
 				t.Errorf("PowerShell syntax check failed for install.ps1: %v\n%s", err, string(out))
+			}
+
+			// Test install.ps1 -Uninstall -NoPath removes dummy binary cleanly.
+			psUnDir := t.TempDir()
+			dummyPSExe := filepath.Join(psUnDir, "slophound.exe")
+			if err := os.WriteFile(dummyPSExe, []byte("exe"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			psUnCmd := exec.Command(psBin, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", psPath, "-Uninstall", "-NoPath", "-InstallDir", psUnDir)
+			if out, err := psUnCmd.CombinedOutput(); err != nil {
+				t.Errorf("install.ps1 -Uninstall failed: %v\n%s", err, string(out))
+			}
+			if _, err := os.Stat(dummyPSExe); !os.IsNotExist(err) {
+				t.Errorf("install.ps1 -Uninstall did not remove %s", dummyPSExe)
 			}
 		}
 	}

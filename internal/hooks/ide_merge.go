@@ -247,38 +247,54 @@ func hasClaudeManagedHooks(path string) (bool, error) {
 }
 
 func prepareMCPServerMerge(path string) (map[string]any, error) {
+	return prepareMCPServerMergeKey(path, "mcpServers", false)
+}
+
+func prepareMCPServerMergeKey(path, serversKey string, includeType bool) (map[string]any, error) {
 	root, err := readJSONObject(path)
 	if err != nil {
 		return nil, err
 	}
-	return mergeMCPServerObject(root, path)
+	return mergeMCPServerObjectKey(root, path, serversKey, includeType)
 }
 
 func mergeMCPServerObject(root map[string]any, path string) (map[string]any, error) {
+	return mergeMCPServerObjectKey(root, path, "mcpServers", false)
+}
+
+func mergeMCPServerObjectKey(root map[string]any, path, serversKey string, includeType bool) (map[string]any, error) {
 	var servers map[string]any
-	if raw, ok := root["mcpServers"]; ok && raw != nil {
+	if raw, ok := root[serversKey]; ok && raw != nil {
 		m, isMap := raw.(map[string]any)
 		if !isMap {
-			return nil, fmt.Errorf("%s: expected 'mcpServers' to be a JSON object", path)
+			return nil, fmt.Errorf("%s: expected '%s' to be a JSON object", path, serversKey)
 		}
 		servers = m
 	} else {
 		servers = make(map[string]any)
 	}
-	servers["slophound"] = map[string]any{
+	entry := map[string]any{
 		"command": "slophound",
 		"args":    []string{"mcp"},
 	}
-	root["mcpServers"] = servers
+	if includeType {
+		entry["type"] = "stdio"
+	}
+	servers["slophound"] = entry
+	root[serversKey] = servers
 	return root, nil
 }
 
 func prepareMCPServerRemoval(path string) (map[string]any, bool, error) {
+	return prepareMCPServerRemovalKey(path, "mcpServers")
+}
+
+func prepareMCPServerRemovalKey(path, serversKey string) (map[string]any, bool, error) {
 	root, err := readJSONObject(path)
 	if err != nil {
 		return nil, false, err
 	}
-	servers, ok := root["mcpServers"].(map[string]any)
+	servers, ok := root[serversKey].(map[string]any)
 	if !ok {
 		return root, false, nil
 	}
@@ -287,17 +303,21 @@ func prepareMCPServerRemoval(path string) (map[string]any, bool, error) {
 	}
 	delete(servers, "slophound")
 	if len(servers) == 0 {
-		delete(root, "mcpServers")
+		delete(root, serversKey)
 	}
 	return root, true, nil
 }
 
 func hasMCPServerEntry(path string) (bool, error) {
+	return hasMCPServerEntryKey(path, "mcpServers")
+}
+
+func hasMCPServerEntryKey(path, serversKey string) (bool, error) {
 	root, err := readJSONObject(path)
 	if err != nil {
 		return false, err
 	}
-	servers, ok := root["mcpServers"].(map[string]any)
+	servers, ok := root[serversKey].(map[string]any)
 	if !ok {
 		return false, nil
 	}

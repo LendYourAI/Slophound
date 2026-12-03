@@ -3,7 +3,8 @@
 param(
     [string]$Version = $(if ($env:SLOPHOUND_VERSION) { $env:SLOPHOUND_VERSION } else { "latest" }),
     [string]$InstallDir = $(if ($env:SLOPHOUND_INSTALL_DIR) { $env:SLOPHOUND_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\Slophound\bin" }),
-    [switch]$NoPath
+    [switch]$NoPath,
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,6 +46,24 @@ function Add-ToUserPath([string]$dir) {
     }
 }
 
+function Remove-FromUserPath([string]$dir) {
+    $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir).TrimEnd('\')
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($userPath) {
+        $parts = $userPath -split ';' | Where-Object { $_ -ne '' }
+        $kept = @($parts | Where-Object { -not $_.TrimEnd('\').Equals($resolved, [System.StringComparison]::OrdinalIgnoreCase) })
+        if ($kept.Count -ne $parts.Count) {
+            [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
+            Write-Host "Removed $resolved from your User PATH."
+        }
+    }
+    if ($env:PATH) {
+        $sessionParts = $env:PATH -split ';' | Where-Object { $_ -ne '' }
+        $keptSession = @($sessionParts | Where-Object { -not $_.TrimEnd('\').Equals($resolved, [System.StringComparison]::OrdinalIgnoreCase) })
+        $env:PATH = $keptSession -join ';'
+    }
+}
+
 function Invoke-GoInstallFallback([string]$ver, [string]$destDir) {
     $goCmd = Get-Command go -ErrorAction SilentlyContinue
     if (-not $goCmd) {
@@ -79,6 +98,24 @@ function Get-WindowsArch {
         return "arm64"
     }
     return "amd64"
+}
+
+if ($Uninstall) {
+    $exeTarget = Join-Path $InstallDir "slophound.exe"
+    $oldTarget = "$exeTarget.old"
+    if (Test-Path -LiteralPath $exeTarget) {
+        Remove-Item -LiteralPath $exeTarget -Force
+        Write-Host "Removed $exeTarget"
+    } else {
+        Write-Host "No slophound binary found at $exeTarget"
+    }
+    if (Test-Path -LiteralPath $oldTarget) {
+        Remove-Item -LiteralPath $oldTarget -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $NoPath) {
+        Remove-FromUserPath -dir $InstallDir
+    }
+    return
 }
 
 Ensure-Tls12

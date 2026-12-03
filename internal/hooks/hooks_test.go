@@ -330,3 +330,61 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
 		}
 	}
 }
+
+func TestHookInstallVSCodeGeminiAndAll(t *testing.T) {
+	repo := initHookRepo(t)
+	_ = os.MkdirAll(filepath.Join(repo, ".vscode"), 0o755)
+	_ = os.MkdirAll(filepath.Join(repo, ".gemini"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, ".vscode", "mcp.json"), []byte(`{"inputs":[],"servers":{"other":{"type":"stdio","command":"other"}}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, ".gemini", "settings.json"), []byte(`{"theme":"dark","mcpServers":{"other":{"command":"gem"}}}`), 0o644)
+
+	var out, errBuf bytes.Buffer
+	if rc := RunCLI([]string{"install", "--copilot", "--gemini", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("install --copilot --gemini rc=%d err=%s", rc, errBuf.String())
+	}
+
+	vsRaw, _ := os.ReadFile(filepath.Join(repo, ".vscode", "mcp.json"))
+	if !strings.Contains(string(vsRaw), `"other"`) || !strings.Contains(string(vsRaw), `"slophound"`) || !strings.Contains(string(vsRaw), `"inputs"`) {
+		t.Fatalf("unexpected .vscode/mcp.json:\n%s", string(vsRaw))
+	}
+	gemRaw, _ := os.ReadFile(filepath.Join(repo, ".gemini", "settings.json"))
+	if !strings.Contains(string(gemRaw), `"dark"`) || !strings.Contains(string(gemRaw), `"other"`) || !strings.Contains(string(gemRaw), `"slophound"`) {
+		t.Fatalf("unexpected .gemini/settings.json:\n%s", string(gemRaw))
+	}
+
+	st, err := InspectAllIDEHooks(repo)
+	if err != nil || !st.VSCodeMCP || !st.GeminiMCP {
+		t.Fatalf("InspectAllIDEHooks = %+v, err=%v", st, err)
+	}
+
+	// Uninstall --vscode --gemini removes only slophound entries.
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunCLI([]string{"uninstall", "--vscode", "--gemini", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("uninstall --vscode --gemini rc=%d err=%s", rc, errBuf.String())
+	}
+	vsAfter, _ := os.ReadFile(filepath.Join(repo, ".vscode", "mcp.json"))
+	if !strings.Contains(string(vsAfter), `"other"`) || strings.Contains(string(vsAfter), `"slophound"`) {
+		t.Fatalf("unexpected .vscode/mcp.json after uninstall:\n%s", string(vsAfter))
+	}
+	gemAfter, _ := os.ReadFile(filepath.Join(repo, ".gemini", "settings.json"))
+	if !strings.Contains(string(gemAfter), `"other"`) || strings.Contains(string(gemAfter), `"slophound"`) {
+		t.Fatalf("unexpected .gemini/settings.json after uninstall:\n%s", string(gemAfter))
+	}
+
+	// --all installs git + claude + cursor + vscode + gemini.
+	if rc := RunCLI([]string{"install", "--all", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("install --all rc=%d err=%s", rc, errBuf.String())
+	}
+	out.Reset()
+	if rc := RunCLI([]string{"status", "--repo-dir", repo, "--format", "json"}, &out, &errBuf); rc != 0 {
+		t.Fatalf("status --format json rc=%d err=%s", rc, errBuf.String())
+	}
+	var rep StatusReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("status JSON invalid: %v", err)
+	}
+	if !rep.AllActive || !rep.ClaudeHooks || !rep.MCPJSON || !rep.CursorMCP || !rep.VSCodeMCP || !rep.GeminiMCP {
+		t.Fatalf("expected all hook statuses true after --all, got %+v", rep)
+	}
+}
