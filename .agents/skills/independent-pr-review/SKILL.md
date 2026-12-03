@@ -22,7 +22,7 @@ Audit PRs labeled `status:needs-review` from a fresh, independent context.
 - **Round 3 (Final Gate or Circuit Breaker):** If `0 [DEFECT]`s remain -> `APPROVE`. If any `[DEFECT]` remains after 3 rounds -> apply `status:blocked-human`, tag `@CODEOWNERS`, and STOP.
 
 ## 4. Audit & Submission Procedure
-1. Build fenced dossier: `slophound review-pack <PR> --repo <owner/repo> --round <1|2|3>` (add `--allow-same-user` for owner-launched isolated subagents).
+1. Build fenced dossier: `slophound review-pack <PR> --repo <owner/repo>` (add `--allow-same-user` for owner-launched isolated subagents).
 2. Check security (`exec.Command` + `--`, NUL diffs, symlink/rename confinement, secret patterns, XML fencing) and craft (`go.mod` stdlib-only, zero Node/PHP/downstream namespaces, LF endings, passing `go vet ./...`, `go test -count=1 ./...`, `./tests/run.sh`).
 3. Format review starting with exact gate tokens:
    - Heading: `## Independent AI PR Review (Round <1|2|3>)`

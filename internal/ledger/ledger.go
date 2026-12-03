@@ -41,8 +41,6 @@ type Ledger struct {
 // DefaultLedgerFile is the default ledger path in a repository.
 const DefaultLedgerFile = ".slophound-ledger.json"
 
-// RunCLI dispatches `slophound verify <init|record|check>` and returns exit code 0, 1, or 2.
-
 func runCheck(workDir string, args []string, stdout, stderr io.Writer) int {
 	ledgerPath := DefaultLedgerFile
 	var contractPath, titleOv string

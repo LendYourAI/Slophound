@@ -65,8 +65,8 @@ func assertHasLines(t *testing.T, findings []packs.Finding, path string, wantLin
 func TestAll21ChecksPassAndFail(t *testing.T) {
 	t.Run("1_strict_types", func(t *testing.T) {
 		ok := runCheckCase(t, "strict-types", map[string]string{
-			"src/Good.php":     "<?php\ndeclare(strict_types=1);\n// comment\nfinal class Good {}\n",
-			"bin/cli":          "#!/usr/bin/env php\n<?php\ndeclare(strict_types=1);\n",
+			"src/Good.php":      "<?php\ndeclare(strict_types=1);\n// comment\nfinal class Good {}\n",
+			"bin/cli":           "#!/usr/bin/env php\n<?php\ndeclare(strict_types=1);\n",
 			"ui/pages/home.php": "<?php declare(strict_types=1); ?>\n<p>Hello</p>\n",
 		}, RunOptions{})
 		if len(ok) != 0 {
@@ -124,7 +124,7 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 
 	t.Run("5_superglobals", func(t *testing.T) {
 		ok := runCheckCase(t, "superglobals", map[string]string{
-			"src/Kernel/Http/Request.php":    "<?php\ndeclare(strict_types=1);\nfinal class Request { public function query(): array { return $_GET; } }\n",
+			"src/Kernel/Http/Request.php":      "<?php\ndeclare(strict_types=1);\nfinal class Request { public function query(): array { return $_GET; } }\n",
 			"src/Modules/Auth/Domain/Note.php": "<?php\ndeclare(strict_types=1);\n// $_POST and $_SESSION\nfinal class Note { public string $s = '$_GET'; }\n",
 		}, RunOptions{})
 		if len(ok) != 0 {
@@ -132,8 +132,8 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 		}
 
 		bad := runCheckCase(t, "superglobals", map[string]string{
-			"src/Modules/Auth/Domain/Bad.php":      "<?php\ndeclare(strict_types=1);\nfinal class Bad { public function f(): mixed { return $_GET['x']; } }\n",
-			"src/Kernel/Http/SessionBad.php":       "<?php\ndeclare(strict_types=1);\nfinal class SessionBad { public function f(): void { session_start(); $_SESSION['a'] = 1; } }\n",
+			"src/Modules/Auth/Domain/Bad.php": "<?php\ndeclare(strict_types=1);\nfinal class Bad { public function f(): mixed { return $_GET['x']; } }\n",
+			"src/Kernel/Http/SessionBad.php":  "<?php\ndeclare(strict_types=1);\nfinal class SessionBad { public function f(): void { session_start(); $_SESSION['a'] = 1; } }\n",
 		}, RunOptions{})
 		assertHasLines(t, bad, "src/Modules/Auth/Domain/Bad.php", 3)
 		assertHasLines(t, bad, "src/Kernel/Http/SessionBad.php", 3)
@@ -141,7 +141,7 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 
 	t.Run("6_env_access", func(t *testing.T) {
 		ok := runCheckCase(t, "env-access", map[string]string{
-			"src/Kernel/Config/Env.php":     "<?php\ndeclare(strict_types=1);\nfinal class Env { public static function get(string $k): string { return (string) (getenv($k) ?: ($_ENV[$k] ?? '')); } }\n",
+			"src/Kernel/Config/Env.php":       "<?php\ndeclare(strict_types=1);\nfinal class Env { public static function get(string $k): string { return (string) (getenv($k) ?: ($_ENV[$k] ?? '')); } }\n",
 			"src/Modules/Auth/Domain/Doc.php": "<?php\ndeclare(strict_types=1);\n// getenv('SECRET')\nfinal class Doc { public string $x = '$_ENV'; }\n",
 		}, RunOptions{})
 		if len(ok) != 0 {
@@ -194,9 +194,9 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 		}
 
 		bad := runCheckCase(t, "cross-module", map[string]string{
-			"guardrails.config.php":                     cfgPHP,
-			"src/Modules/Auth/Domain/BadUseCase.php":    "<?php\ndeclare(strict_types=1);\nnamespace App\\Modules\\Auth\\Domain;\nuse App\\Modules\\Billing\\Domain\\Contracts\\LedgerPort;\nfinal class BadUseCase {}\n",
-			"src/Modules/Billing/Domain/BadLayer.php":   "<?php\ndeclare(strict_types=1);\nnamespace App\\Modules\\Billing\\Domain;\nuse App\\Modules\\Auth\\Data\\PgUserRepository;\nfinal class BadLayer {}\n",
+			"guardrails.config.php":                   cfgPHP,
+			"src/Modules/Auth/Domain/BadUseCase.php":  "<?php\ndeclare(strict_types=1);\nnamespace App\\Modules\\Auth\\Domain;\nuse App\\Modules\\Billing\\Domain\\Contracts\\LedgerPort;\nfinal class BadUseCase {}\n",
+			"src/Modules/Billing/Domain/BadLayer.php": "<?php\ndeclare(strict_types=1);\nnamespace App\\Modules\\Billing\\Domain;\nuse App\\Modules\\Auth\\Data\\PgUserRepository;\nfinal class BadLayer {}\n",
 		}, RunOptions{})
 		assertHasLines(t, bad, "src/Modules/Auth/Domain/BadUseCase.php", 4)
 		assertHasLines(t, bad, "src/Modules/Billing/Domain/BadLayer.php", 4)
@@ -219,7 +219,7 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 	t.Run("11_policy_first", func(t *testing.T) {
 		ok := runCheckCase(t, "policy-first", map[string]string{
 			"src/Modules/Auth/Domain/CreateTokenUseCase.php": "<?php\ndeclare(strict_types=1);\nfinal class CreateTokenUseCase {\n    public function __construct(private TokenPolicy $policy) {}\n    public function handle(Actor $actor, string $name): void {\n        $this->policy->authorizeCreate($actor, $name);\n    }\n}\n",
-			"src/Modules/Auth/Domain/SafeInterpUseCase.php": readFixtureText(t, "policy_safe_interp.txt"),
+			"src/Modules/Auth/Domain/SafeInterpUseCase.php":  readFixtureText(t, "policy_safe_interp.txt"),
 		}, RunOptions{})
 		if len(ok) != 0 {
 			t.Fatalf("expected 0 findings, got %+v", ok)
@@ -237,8 +237,8 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 
 	t.Run("12_sql_outside_data", func(t *testing.T) {
 		ok := runCheckCase(t, "sql-outside-data", map[string]string{
-			"src/Modules/Auth/Data/PgUserRepository.php":     "<?php\ndeclare(strict_types=1);\nfinal class PgUserRepository { public string $q = 'SELECT id FROM users WHERE id = :id'; }\n",
-			"src/Modules/Auth/Http/Api/UserController.php":   "<?php\ndeclare(strict_types=1);\n// Never run SELECT id FROM users here\nfinal class UserController { public string $msg = 'Please select an option from the menu.'; }\n",
+			"src/Modules/Auth/Data/PgUserRepository.php":   "<?php\ndeclare(strict_types=1);\nfinal class PgUserRepository { public string $q = 'SELECT id FROM users WHERE id = :id'; }\n",
+			"src/Modules/Auth/Http/Api/UserController.php": "<?php\ndeclare(strict_types=1);\n// Never run SELECT id FROM users here\nfinal class UserController { public string $msg = 'Please select an option from the menu.'; }\n",
 		}, RunOptions{})
 		if len(ok) != 0 {
 			t.Fatalf("expected 0 findings, got %+v", ok)
@@ -336,7 +336,7 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 
 	t.Run("16_migration_safety", func(t *testing.T) {
 		ok := runCheckCase(t, "migration-safety", map[string]string{
-			"database/migrations/20260101120000_create_users.sql":      "SET lock_timeout = '3s';\nSET statement_timeout = '15min';\nCREATE TABLE users (id uuid PRIMARY KEY, email text NOT NULL);\n",
+			"database/migrations/20260101120000_create_users.sql":        "SET lock_timeout = '3s';\nSET statement_timeout = '15min';\nCREATE TABLE users (id uuid PRIMARY KEY, email text NOT NULL);\n",
 			"database/migrations/20260101120500_add_users_email_idx.sql": "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY users_email_idx ON users (email);\n",
 		}, RunOptions{})
 		if len(ok) != 0 {
@@ -367,7 +367,7 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 
 	t.Run("18_inline_script_style", func(t *testing.T) {
 		ok := runCheckCase(t, "inline-script-style", map[string]string{
-			"ui/layouts/app.php":    "<?php declare(strict_types=1); ?>\n<script type=\"module\" src=\"<?= asset('js/app.js') ?>\"></script>\n<button type=\"button\" data-action=\"save\">Save</button>\n",
+			"ui/layouts/app.php":      "<?php declare(strict_types=1); ?>\n<script type=\"module\" src=\"<?= asset('js/app.js') ?>\"></script>\n<button type=\"button\" data-action=\"save\">Save</button>\n",
 			"public/assets/js/app.js": "export function mount(root) { root.hidden = false; }\n",
 		}, RunOptions{})
 		if len(ok) != 0 {
@@ -405,9 +405,9 @@ func TestAll21ChecksPassAndFail(t *testing.T) {
 		}
 
 		bad := runCheckCase(t, "no-node", map[string]string{
-			"package.json":            "{\"name\":\"slop\"}\n",
+			"package.json":              "{\"name\":\"slop\"}\n",
 			"node_modules/pkg/index.js": "module.exports = {};\n",
-			"vite.config.js":          "export default {};\n",
+			"vite.config.js":            "export default {};\n",
 		}, RunOptions{})
 		assertHasLines(t, bad, "package.json", 1)
 		assertHasLines(t, bad, "node_modules", 1)
@@ -478,8 +478,8 @@ func TestPathBoundaryNormalizationRegression(t *testing.T) {
 	// End-to-end Run() verification: src/DataExtra/Foo.php must not be treated as src/Data for sql-interpolation.
 	badSQL := "<?php\ndeclare(strict_types=1);\nfinal class Repo { public function q(PDO $db, string $id): void { $db->query(\"SELECT id FROM users WHERE id = $id\"); } }\n"
 	findings := runCheckCase(t, "sql-interpolation", map[string]string{
-		"src/Data/Repo.php":      badSQL,
-		"src/DataExtra/Foo.php":  badSQL,
+		"src/Data/Repo.php":     badSQL,
+		"src/DataExtra/Foo.php": badSQL,
 	}, RunOptions{})
 	if len(findings) != 1 || findings[0].Path != "src/Data/Repo.php" {
 		t.Fatalf("expected finding only in src/Data/Repo.php, got %+v", findings)

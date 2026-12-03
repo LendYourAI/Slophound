@@ -265,8 +265,6 @@ func confineRepoFile(repoDir, relPath string) (string, error) {
 	return resolved, nil
 }
 
-// ParsePHPConfigArray parses a PHP `return [ ... ];` or `return array( ... );` config file without executing PHP.
-
 func getMap(m map[string]any, keys ...string) map[string]any {
 	for _, k := range keys {
 		if v, exists := m[k]; exists {

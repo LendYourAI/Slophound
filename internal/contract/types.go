@@ -82,8 +82,6 @@ var requiredContractFields = []string{
 	"work_category",
 }
 
-// RunCLI dispatches `slophound contract <subcommand>` and returns exit code 0, 1, or 2.
-
 // InvKey extracts the canonical invariant ID prefix (e.g. "I1") or full string.
 func InvKey(item any) string {
 	if m, ok := item.(map[string]any); ok {

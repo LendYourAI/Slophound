@@ -77,8 +77,6 @@ var githubLabels = []struct {
 	{"status:done", "5319E7", "Completed and merged to main"},
 }
 
-// RunInit parses `slophound init` arguments and installs Slophound governance + multi-IDE rules.
-
 func seedGitHubLabels(runner board.Runner, targetDir string) {
 	if _, isExec := runner.(board.ExecRunner); isExec {
 		if _, err := exec.LookPath("gh"); err != nil {

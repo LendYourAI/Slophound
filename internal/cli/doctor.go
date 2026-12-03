@@ -16,10 +16,10 @@ import (
 
 // DoctorCheck represents one diagnostic check performed by `slophound doctor`.
 type DoctorCheck struct {
-	Name    string `json:"name"`
-	Status  string `json:"status"` // ok, warn, fail
-	Detail  string `json:"detail"`
-	Hint    string `json:"hint,omitempty"`
+	Name   string `json:"name"`
+	Status string `json:"status"` // ok, warn, fail
+	Detail string `json:"detail"`
+	Hint   string `json:"hint,omitempty"`
 }
 
 // DoctorReport is the structured diagnostic output of `slophound doctor`.

@@ -306,8 +306,6 @@ func runValidate(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// ParseText parses either JSON or GitHub Issue Form Markdown into a normalized contract map.
-
 func printUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound contract <subcommand> [options]
 

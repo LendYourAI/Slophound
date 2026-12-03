@@ -115,8 +115,6 @@ func ValidateContract(c map[string]any, extraProtected []string) []string {
 	return errs
 }
 
-// DAGNode links a parsed contract to its source label for validation errors.
-
 func isValidIDOrDep(v any) bool {
 	if s, ok := v.(string); ok {
 		ln := utf8.RuneCountInString(s)

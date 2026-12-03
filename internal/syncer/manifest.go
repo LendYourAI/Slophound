@@ -38,8 +38,6 @@ type syncState struct {
 	preservedSet   map[string]bool
 }
 
-// RunSync parses `slophound sync` arguments and syncs canonical assets into target-repo safely.
-
 func (st *syncState) applyFile(srcData []byte, relDst string, preserveUnlessForce bool) error {
 	if err := assertNoSymlinkAncestors(st.targetDir, st.rootReal, relDst); err != nil {
 		return err

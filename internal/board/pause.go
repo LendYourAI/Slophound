@@ -276,8 +276,6 @@ func IsValidBranchName(branch string) bool {
 	return len(branch) > 0 && len(branch) <= 60 && branchNameRe.MatchString(branch)
 }
 
-// ResolveRepo determines the target GitHub owner/repo from explicit input, git origin remote, or `gh repo view`.
-
 func printPingUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound ping <N> [--repo <owner/repo>] [--] [note...]
 

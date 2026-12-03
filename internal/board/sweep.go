@@ -154,8 +154,6 @@ func execSweep(deps Deps, explicitRepo, nowArg string, dryRun bool) int {
 	return 0
 }
 
-// RunClaim parses `slophound claim` arguments and claims a status:ready issue.
-
 type sweepRecord struct {
 	Expired     bool
 	Number      int

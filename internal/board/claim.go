@@ -281,8 +281,6 @@ func RunClaim(args []string, deps Deps) int {
 	return 0
 }
 
-// RunPing parses `slophound ping` arguments and posts a /ping heartbeat comment.
-
 func canClaimIssue(iss Issue) (bool, string) {
 	var assignees []string
 	for _, a := range iss.Assignees {

@@ -120,8 +120,6 @@ func Inspect(opts Options) (*DiffResult, error) {
 	}, nil
 }
 
-// Evaluate checks diff entries, tracked paths, and change volume against cfg.
-
 // ParseRawDiff parses NUL-delimited output from `git diff --raw -M -C -z`.
 func ParseRawDiff(raw []byte) []Entry {
 	tokens := bytes.Split(raw, []byte{0})
@@ -317,9 +315,6 @@ func resolveHeaderPath(cand string, knownPaths map[string]bool) (string, bool) {
 	}
 	return "", false
 }
-
-// MatchGlob matches a repo-relative path against a Slophound glob pattern without regex compilation.
-// Supported wildcards: **/, **, *, ?, and trailing /.
 
 func resolveDiffSpec(repoDir string, opts Options) (diffArgs []string, treeRef string, specLabel string, err error) {
 	if _, err := runGit(repoDir, "rev-parse", "--is-inside-work-tree"); err != nil {

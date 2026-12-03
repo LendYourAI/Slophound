@@ -20,14 +20,14 @@ import (
 )
 
 type reviewPR struct {
-	Number      int          `json:"number"`
-	Title       string       `json:"title"`
-	Body        string       `json:"body"`
-	Author      board.User   `json:"author"`
-	BaseRefName string       `json:"baseRefName"`
-	HeadRefName string       `json:"headRefName"`
-	HeadRefOid  string       `json:"headRefOid"`
-	URL         string       `json:"url"`
+	Number      int           `json:"number"`
+	Title       string        `json:"title"`
+	Body        string        `json:"body"`
+	Author      board.User    `json:"author"`
+	BaseRefName string        `json:"baseRefName"`
+	HeadRefName string        `json:"headRefName"`
+	HeadRefOid  string        `json:"headRefOid"`
+	URL         string        `json:"url"`
 	Labels      []board.Label `json:"labels"`
 	Files       []struct {
 		Path      string `json:"path"`
