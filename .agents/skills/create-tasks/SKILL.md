@@ -1,6 +1,6 @@
 ---
 name: create-tasks
-description: Slice an approved PLAN.md into a validated, collision-free Goldilocks task DAG (slices.json) and publish self-advancing waves to GitHub Issues.
+description: Use when splitting an approved PLAN.md into parallel task waves, validating a slices.json DAG, or publishing ready and blocked GitHub Issues.
 ---
 
 # Create Parallel Task Waves from an Approved `PLAN.md`

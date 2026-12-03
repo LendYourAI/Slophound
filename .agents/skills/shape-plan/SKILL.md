@@ -1,6 +1,6 @@
 ---
 name: shape-plan
-description: Turn a rough feature or project idea into a concise, complete PLAN.md through silent repo recon and a brief (Recommended) interview. NEVER creates GitHub Issues.
+description: Use when planning a big or vague feature, designing schema, auth, or API changes, or shaping a concise PLAN.md before coding or creating tasks.
 ---
 
 # Shape a Clean `PLAN.md` (Planning Only)

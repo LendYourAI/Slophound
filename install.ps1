@@ -1,4 +1,4 @@
-# Slophound v0.4.0 Windows installer
+# Slophound v0.4.1 Windows installer
 [CmdletBinding()]
 param(
     [string]$Version = $(if ($env:SLOPHOUND_VERSION) { $env:SLOPHOUND_VERSION } else { "latest" }),

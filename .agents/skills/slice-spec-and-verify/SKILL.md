@@ -1,6 +1,6 @@
 ---
 name: slice-spec-and-verify
-description: Decompose a slice into small verified blocks with explicit invariants, run test-first verification, and enforce the Reality Checker pre-PR gate.
+description: Use when building a claimed slice, decomposing work into verified invariants, adding regression tests, or running the pre-PR verification gate.
 ---
 
 # Slice Spec, Verification & Pre-PR Gate

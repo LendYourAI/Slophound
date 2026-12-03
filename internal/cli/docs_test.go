@@ -74,24 +74,41 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	readme := readRepoFileForDistTests(t, root, "README.md")
 
 	requiredSnippets := []string{
+		"## Why Slophound",
 		"Without Slophound",
 		"With Slophound",
-		"## How It Works",
-		"## What `slophound check` Catches in `<50ms`",
-		"## Adopt in 60 Seconds",
-		"Option A: GitHub Action Only",
-		"Option B: Local CLI + Git Hooks",
-		"Option C: Paste One Prompt Into Your Coding Agent",
-		"## Built-In Language Packs",
-		"## Multi-Agent Task Board & Self-Healing Leases",
+		"## Install, Update & Uninstall in Seconds",
+		"## Zero Commands Required",
+		"Supported Agents, IDEs & Models",
+		"## How Work Flows",
+		"## Built-In Language & Surface Packs",
 		"## CLI and Configuration Reference",
 		"<details>",
+		"Full CLI Reference",
 		"LendYourAI",
 		"MIT License",
 	}
 	for _, snippet := range requiredSnippets {
 		if !strings.Contains(readme, snippet) {
 			t.Fatalf("README.md missing required section/element %q", snippet)
+		}
+	}
+
+	readmeWithoutActionRef := strings.ReplaceAll(readme, "LendYourAI/slophound@v0", "")
+	if m := regexp.MustCompile(`v0\.[0-9]+`).FindString(readmeWithoutActionRef); m != "" {
+		t.Fatalf("README.md must remain timeless (found version tag %q outside LendYourAI/slophound@v0)", m)
+	}
+	if m := regexp.MustCompile(`\b0\.[0-9]+\.[0-9]+\b`).FindString(readme); m != "" {
+		t.Fatalf("README.md must not hardcode release version %q", m)
+	}
+	for _, changelogPhrase := range []string{
+		"Single-line regexes miss",
+		"Dropped [MINOR]",
+		"With Slophound v0.",
+		"Slophound v0.",
+	} {
+		if strings.Contains(readme, changelogPhrase) {
+			t.Fatalf("README.md must not contain changelog narration %q", changelogPhrase)
 		}
 	}
 
@@ -110,19 +127,17 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	}
 
 	mermaidBlocks := extractMermaidBlocks(readme)
-	if len(mermaidBlocks) < 3 {
-		t.Fatalf("expected at least 3 mermaid blocks in README.md, got %d", len(mermaidBlocks))
+	if len(mermaidBlocks) < 2 {
+		t.Fatalf("expected at least 2 mermaid blocks in README.md, got %d", len(mermaidBlocks))
 	}
 
-	var sawFlowchart, sawFlowchartTD, sawStateDiagram bool
+	var sawFlowchart, sawStateDiagram bool
 	unquotedBracketRe := regexp.MustCompile(`\[[^"\]]*[()<>][^"\]]*\]`)
 	for _, block := range mermaidBlocks {
 		trimmed := strings.TrimSpace(block)
 		if strings.HasPrefix(trimmed, "flowchart LR") || strings.HasPrefix(trimmed, "flowchart TD") {
 			if strings.HasPrefix(trimmed, "flowchart LR") {
 				sawFlowchart = true
-			} else {
-				sawFlowchartTD = true
 			}
 			if m := unquotedBracketRe.FindString(trimmed); m != "" {
 				t.Fatalf("flowchart node label with special characters must be double-quoted: %s", m)
@@ -144,23 +159,23 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	if !sawFlowchart {
 		t.Fatalf("README.md missing mermaid flowchart LR block")
 	}
-	if !sawFlowchartTD {
-		t.Fatalf("README.md missing mermaid flowchart TD block")
-	}
 	if !sawStateDiagram {
 		t.Fatalf("README.md missing mermaid stateDiagram-v2 block")
 	}
 
 	// Regression: ensure README sample CLI output uses authentic rule IDs and summary footer.
-	checkSectionStart := strings.Index(readme, "## What `slophound check` Catches")
+	checkSectionStart := strings.Index(readme, "## Why Slophound")
 	if checkSectionStart < 0 {
-		t.Fatalf("missing What slophound check Catches section in README.md")
+		t.Fatalf("missing Why Slophound section in README.md")
 	}
-	checkSectionEnd := strings.Index(readme[checkSectionStart:], "## Adopt in 60 Seconds")
+	checkSectionEnd := strings.Index(readme[checkSectionStart:], "## Install, Update & Uninstall in Seconds")
 	if checkSectionEnd < 0 {
-		t.Fatalf("missing Adopt in 60 Seconds section after sample output")
+		t.Fatalf("missing Install section after sample output")
 	}
 	sample := readme[checkSectionStart : checkSectionStart+checkSectionEnd]
+	if !strings.Contains(sample, "slophound check --dirty") {
+		t.Fatalf("README sample output must demonstrate slophound check --dirty")
+	}
 	ruleIDRe := regexp.MustCompile(`(?m)^\[([A-Za-z0-9-]+)\]`)
 	matches := ruleIDRe.FindAllStringSubmatch(sample, -1)
 	if len(matches) == 0 {
@@ -221,7 +236,7 @@ func TestV04DocsConsistency(t *testing.T) {
 	arch := readRepoFileForDistTests(t, root, "docs/architecture.md")
 	for _, want := range []string{"plan", "PLAN-WAVE-COLLISION", "ConfineFile", "review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml", "internal/upgrade/", "min_version", "context", "review submit", "slophound.rb", "slophound.json"} {
 		if !strings.Contains(arch, want) {
-			t.Fatalf("docs/architecture.md missing v0.4.0 component %q", want)
+			t.Fatalf("docs/architecture.md missing v0.4.1 component %q", want)
 		}
 	}
 	archRuleRe := regexp.MustCompile("`((?:SLOP|TS|PY|GO|RS|SQL|GHA|PLAN)-[A-Z0-9-]+)`")
@@ -232,18 +247,15 @@ func TestV04DocsConsistency(t *testing.T) {
 	}
 
 	readme := readRepoFileForDistTests(t, root, "README.md")
-	for _, want := range []string{"slophound mcp", "slophound plan", "shape-plan", "create-tasks", "PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview", "review-gate", "review submit", "plan init", "slophound context", "board export-github", "min_version", "slophound upgrade", "slophound.rb", "slophound.json", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
+	for _, want := range []string{"slophound mcp", "slophound plan", "shape-plan", "create-tasks", "PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview", "review-gate", "slophound review submit", "slophound context", "slophound board export-github", "min_version", "slophound update", "slophound deinit", "slophound uninstall", "slophound quick", "slophound check --dirty", "slophound.rb", "slophound.json", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", "LendYourAI/slophound@v0"} {
 		if !strings.Contains(readme, want) {
-			t.Fatalf("README.md missing v0.4.0 reference %q", want)
+			t.Fatalf("README.md missing timeless feature reference %q", want)
 		}
 	}
-	if !strings.Contains(readme, "flowchart TD") {
-		t.Fatalf("README.md missing architecture flowchart TD Mermaid diagram")
+	if Version != "0.4.1" {
+		t.Fatalf("cli.Version = %q, want 0.4.1", Version)
 	}
-	if Version != "0.4.0" {
-		t.Fatalf("cli.Version = %q, want 0.4.0", Version)
-	}
-	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh", "install.ps1", "AGENTS.md"} {
+	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh", "install.ps1", "AGENTS.md", "docs/architecture.md", "docs/testing.md"} {
 		body := readRepoFileForDistTests(t, root, verFile)
 		if !strings.Contains(body, Version) {
 			t.Fatalf("%s missing version %s", verFile, Version)

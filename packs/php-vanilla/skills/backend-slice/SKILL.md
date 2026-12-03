@@ -1,6 +1,6 @@
 ---
 name: backend-slice
-description: Build zero-framework PHP 8.5 modules, PostgreSQL 18 migrations/queries behind PgBouncer, balanced domain policies, and /v1 or web endpoints.
+description: Use when adding, fixing, debugging, or refactoring zero-framework PHP 8.5 modules, PostgreSQL migrations, domain policies, or API endpoints.
 ---
 
 # Backend Slice Playbook (PHP 8.5 + PostgreSQL 18)

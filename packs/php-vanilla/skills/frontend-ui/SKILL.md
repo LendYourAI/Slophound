@@ -1,6 +1,6 @@
 ---
 name: frontend-ui
-description: Craft dark-first Classical Fine-Art and Modern Architectural PHP HTML views, layered CSS tokens, ES modules, and direct copy.
+description: Use when building, styling, fixing, or reviewing server-rendered HTML views, layered CSS tokens, progressive ES modules, or UI copy.
 ---
 
 # Frontend & UI Craft Playbook (HTML + Layered CSS + ES Modules)

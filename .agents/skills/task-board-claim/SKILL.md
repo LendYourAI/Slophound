@@ -1,6 +1,6 @@
 ---
 name: task-board-claim
-description: Claim tasks from the GitHub Task Board via Slophound CLI, renew leases, handle 5h quota pauses, and submit PRs for review.
+description: Use when claiming or resuming GitHub or local board issues, renewing task leases, pausing on 5h quota limits, or opening a PR for review.
 ---
 
 # Task Board Claim & Handoff
