@@ -102,6 +102,14 @@ func Check(m Manifest, cfg config.Config, allowCollisions bool) CheckReport {
 				Message:  fmt.Sprintf("slice %s: estimated_files (%d) and estimated_loc (%d) must be >= 0", s.ID, s.EstimatedFiles, s.EstimatedLOC),
 			})
 		}
+		if s.Wave != nil && *s.Wave < 0 {
+			rep.Errors = append(rep.Errors, Finding{
+				Severity: "error",
+				Code:     "PLAN-WAVE-NEGATIVE",
+				SliceID:  s.ID,
+				Message:  fmt.Sprintf("slice %s: wave (%d) must be >= 0", s.ID, *s.Wave),
+			})
+		}
 
 		appendGoldilocksFindings(&rep, s, cfg)
 	}
@@ -215,6 +223,20 @@ func Check(m Manifest, cfg config.Config, allowCollisions bool) CheckReport {
 	}
 
 	if !hasGraphErr && len(order) == len(m.Slices) {
+		for _, s := range m.Slices {
+			if s.Wave != nil && *s.Wave >= 0 {
+				computed := rep.WaveBySlice[s.ID]
+				if *s.Wave != computed {
+					rep.Warnings = append(rep.Warnings, Finding{
+						Severity: "warning",
+						Code:     "PLAN-WAVE-MISMATCH",
+						SliceID:  s.ID,
+						Message:  fmt.Sprintf("slice %s declares wave %d, but topological dependencies place it in wave %d", s.ID, *s.Wave, computed),
+						Hint:     fmt.Sprintf("Update wave to %d or adjust slice dependencies.", computed),
+					})
+				}
+			}
+		}
 		checkParallelCollisions(&rep, m.Slices, dependents, allowCollisions)
 	}
 

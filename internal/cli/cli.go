@@ -81,6 +81,7 @@ func (a *App) boardDeps() board.Deps {
 	}
 	return board.Deps{
 		Runner:  runner,
+		Stdin:   a.Stdin,
 		Stdout:  a.Stdout,
 		Stderr:  a.Stderr,
 		WorkDir: wd,
@@ -154,6 +155,8 @@ func (a *App) Run(args []string) int {
 		return a.runCheck(rest)
 	case "pr-meta":
 		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
+	case "review":
+		return prmeta.RunReviewCLI(rest, a.boardDeps())
 	case "review-pack":
 		return prmeta.RunReviewPack(rest, a.boardDeps())
 	case "review-gate":
@@ -195,6 +198,7 @@ Commands:
   status       Display open task-board issues, remaining TTLs, and PRs awaiting review
   check        Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
+  review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate
   review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)
   review-gate  Enforce bounded 3-round AI review convergence and head SHA approval gate
   mcp          Start zero-dependency stdio JSON-RPC 2.0 MCP server for AI tools

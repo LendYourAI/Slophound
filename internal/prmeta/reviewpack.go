@@ -104,10 +104,9 @@ func RunReviewPack(args []string, deps board.Deps) int {
 		}
 	}
 
-	prArg = strings.TrimPrefix(strings.TrimSpace(prArg), "#")
-	prNum, err := strconv.Atoi(prArg)
-	if err != nil || prNum <= 0 {
-		fmt.Fprintln(deps.Stderr, "slophound review-pack: <pr-number> must be a positive integer")
+	prNum, resolvedRepo, err := board.ParseRef(prArg, explicitRepo)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound review-pack: %v\n", err)
 		return 2
 	}
 
@@ -118,7 +117,7 @@ func RunReviewPack(args []string, deps board.Deps) int {
 		}
 	}
 
-	repo, err := board.ResolveRepo(deps, explicitRepo)
+	repo, err := board.ResolveRepo(deps, resolvedRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound review-pack: %v\n", err)
 		return 2

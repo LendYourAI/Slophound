@@ -58,6 +58,10 @@
             "type": "string",
             "enum": ["general", "backend", "frontend", "cli", "security", "docs", "ci"]
           },
+          "wave": {
+            "type": "integer",
+            "minimum": 0
+          },
           "objective": {
             "type": "string",
             "minLength": 1

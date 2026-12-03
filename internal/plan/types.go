@@ -26,6 +26,7 @@ type Slice struct {
 	Title              string   `json:"title"`
 	Type               string   `json:"type"`
 	WorkCategory       string   `json:"work_category,omitempty"`
+	Wave               *int     `json:"wave,omitempty"`
 	Objective          string   `json:"objective"`
 	ExpectedOutcome    string   `json:"expected_outcome"`
 	AcceptanceCriteria []string `json:"acceptance_criteria"`
