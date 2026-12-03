@@ -61,7 +61,7 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 		}
 	}
 
-	exeDir := filepath.Dir(exePath)
+	exeDir := dirForOS(exePath, opts.GOOS)
 	if opts.GOOS == "windows" {
 		userPath, pErr := opts.GetUserPath()
 		if pErr != nil {
@@ -133,6 +133,24 @@ func CleanWindowsUserPath(userPath, removeDir string) (string, bool) {
 		return userPath, false
 	}
 	return strings.Join(kept, ";"), true
+}
+
+func dirForOS(p, goos string) string {
+	if goos == "windows" {
+		norm := strings.ReplaceAll(strings.TrimSpace(p), "/", `\`)
+		idx := strings.LastIndexByte(norm, '\\')
+		if idx < 0 {
+			return "."
+		}
+		if idx == 2 && len(norm) >= 3 && norm[1] == ':' {
+			return norm[:3]
+		}
+		if idx == 0 {
+			return norm[:1]
+		}
+		return norm[:idx]
+	}
+	return filepath.Dir(p)
 }
 
 func normalizeWinDir(dir string) string {
