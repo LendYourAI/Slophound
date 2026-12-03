@@ -81,7 +81,7 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 	}
 	allCmds := []string{
 		"init", "sweep", "claim", "ping", "pause", "status",
-		"check", "pr-meta", "review-pack", "review-gate", "contract", "verify",
+		"check", "pr-meta", "review-pack", "review-gate", "mcp", "contract", "verify",
 		"sync", "hook", "doctor",
 	}
 	for _, cmd := range allCmds {
@@ -432,5 +432,71 @@ func TestCheckSurfacePacksConfigTamperAndCustomRules(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %s in check output:\n%s", want, got)
 		}
+	}
+}
+
+func TestCLIMCPServerAndDoctorChecks(t *testing.T) {
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, "go.mod", "module example.com/mcptest\n\ngo 1.21\n")
+	writeFileCLI(t, dir, "src/ok.go", "package src\nfunc OK() int { return 1 }\n")
+	runGitCLI(t, dir, "add", "-A")
+	runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+	// Before hook install: doctor shows warn for claude_hooks and mcp_config.
+	var docOut, docErr bytes.Buffer
+	docApp := &App{Stdout: &docOut, Stderr: &docErr}
+	_ = docApp.Run([]string{"doctor", "--repo-dir", dir, "--format", "json"})
+	if !strings.Contains(docOut.String(), `"claude_hooks"`) || !strings.Contains(docOut.String(), `"mcp_config"`) {
+		t.Fatalf("doctor missing claude_hooks/mcp_config checks:\n%s", docOut.String())
+	}
+
+	// Install --claude --cursor via CLI hook subcommand.
+	var hkOut, hkErr bytes.Buffer
+	hkApp := &App{Stdout: &hkOut, Stderr: &hkErr}
+	if code := hkApp.Run([]string{"hook", "install", "--claude", "--cursor", "--repo-dir", dir}); code != 0 {
+		t.Fatalf("hook install --claude --cursor code=%d err=%s", code, hkErr.String())
+	}
+
+	docOut.Reset()
+	_ = docApp.Run([]string{"doctor", "--repo-dir", dir, "--format", "json"})
+	var rep DoctorReport
+	if err := json.Unmarshal(docOut.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid doctor JSON: %v", err)
+	}
+	seenOK := map[string]bool{}
+	for _, c := range rep.Checks {
+		if c.Status == "ok" {
+			seenOK[c.Name] = true
+		}
+	}
+	if !seenOK["claude_hooks"] || !seenOK["mcp_config"] {
+		t.Fatalf("expected claude_hooks and mcp_config ok after install, got %+v", rep.Checks)
+	}
+
+	// Stage a violating Go change and query via `slophound mcp` stdio loop.
+	writeFileCLI(t, dir, "src/bad.go", "package src\nfunc Bad() { panic(\"boom\") }\n")
+	runGitCLI(t, dir, "add", "src/bad.go")
+
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slophound_check","arguments":{"staged":true,"skip_paths":true,"format":"text"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slophound_doctor","arguments":{"format":"json"}}}`,
+	}, "\n") + "\n"
+
+	var mcpOut, mcpErr bytes.Buffer
+	mcpApp := &App{Stdin: strings.NewReader(reqs), Stdout: &mcpOut, Stderr: &mcpErr}
+	if code := mcpApp.Run([]string{"mcp", "--repo-dir", dir}); code != 0 {
+		t.Fatalf("mcp code=%d err=%s", code, mcpErr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(mcpOut.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 JSON-RPC responses, got %d:\n%s", len(lines), mcpOut.String())
+	}
+	if !strings.Contains(lines[1], `"isError":true`) || !strings.Contains(lines[1], "GO-PROD-PANIC") {
+		t.Fatalf("expected slophound_check MCP tool to surface GO-PROD-PANIC: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `"isError":false`) || !strings.Contains(lines[2], "mcp_config") {
+		t.Fatalf("expected slophound_doctor MCP tool output, got: %s", lines[2])
 	}
 }

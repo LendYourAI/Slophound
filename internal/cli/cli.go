@@ -144,6 +144,8 @@ func (a *App) Run(args []string) int {
 		return prmeta.RunReviewPack(rest, a.boardDeps())
 	case "review-gate":
 		return prmeta.RunReviewGate(rest, a.boardDeps())
+	case "mcp":
+		return a.runMCP(rest)
 	case "contract":
 		return contract.RunCLI(rest, a.Stdin, a.Stdout, a.Stderr)
 	case "verify":
@@ -179,11 +181,12 @@ Commands:
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)
   review-gate  Enforce bounded 3-round AI review convergence and head SHA approval gate
+  mcp          Start zero-dependency stdio JSON-RPC 2.0 MCP server for AI tools
   contract     Parse and validate JSON or Issue Form task contracts, path overlaps, and DAG cycles
   verify       Initialize, record, and verify block specification invariants in a ledger
   sync         Sync canonical skills, personas, templates, and stack packs into a target repo
-  hook         Install, uninstall, or inspect managed pre-commit and pre-push git hooks
-  doctor       Verify git, gh auth, .slophound.json, stack packs, git hooks, and IDE rules
+  hook         Install, uninstall, or inspect managed git, Claude, and Cursor hooks
+  doctor       Verify git, gh auth, .slophound.json, stack packs, hooks, and MCP config
   version      Show slophound version
   help         Show this help message
 

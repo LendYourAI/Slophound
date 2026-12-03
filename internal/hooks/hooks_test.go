@@ -135,3 +135,112 @@ func TestHookRejectsSymlinkHooksDir(t *testing.T) {
 		t.Fatalf("hook write escaped through symlink")
 	}
 }
+
+func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *testing.T) {
+	repo := initHookRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existingSettings := `{
+  "permissions": {
+    "allow": ["Read"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [{"type": "command", "command": "echo user-pre"}]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [{"type": "command", "command": "echo notify"}]
+      }
+    ]
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(repo, ".claude", "settings.json"), []byte(existingSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".mcp.json"), []byte(`{"mcpServers":{"other":{"command":"other-mcp"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if rc := RunCLI([]string{"install", "--claude", "--cursor", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("install --claude --cursor rc=%d err=%s", rc, errBuf.String())
+	}
+	// Re-run idempotently.
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunCLI([]string{"install", "--claude", "--cursor", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("second install rc=%d err=%s", rc, errBuf.String())
+	}
+
+	settingsBytes, err := os.ReadFile(filepath.Join(repo, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsStr := string(settingsBytes)
+	if !strings.Contains(settingsStr, "echo user-pre") || !strings.Contains(settingsStr, "echo notify") {
+		t.Fatalf("existing user settings/hooks lost:\n%s", settingsStr)
+	}
+	if strings.Count(settingsStr, claudePreToolCmd) != 1 || strings.Count(settingsStr, claudeStopCmd) != 1 {
+		t.Fatalf("expected exactly one managed PreToolUse & Stop command:\n%s", settingsStr)
+	}
+
+	mcpBytes, err := os.ReadFile(filepath.Join(repo, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mcpBytes), "other-mcp") || !strings.Contains(string(mcpBytes), `"slophound"`) {
+		t.Fatalf(".mcp.json missing preserved or slophound server:\n%s", string(mcpBytes))
+	}
+
+	cursorBytes, err := os.ReadFile(filepath.Join(repo, ".cursor", "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cursorBytes), `"slophound"`) {
+		t.Fatalf(".cursor/mcp.json missing slophound server:\n%s", string(cursorBytes))
+	}
+
+	claudeOK, mcpOK, cursorOK, err := InspectIDEHooks(repo)
+	if err != nil || !claudeOK || !mcpOK || !cursorOK {
+		t.Fatalf("InspectIDEHooks = (%v,%v,%v,%v), want all true", claudeOK, mcpOK, cursorOK, err)
+	}
+
+	// Uninstall --claude --cursor preserves user hooks & servers.
+	if rc := RunCLI([]string{"uninstall", "--claude", "--cursor", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("uninstall rc=%d err=%s", rc, errBuf.String())
+	}
+	afterSettings, _ := os.ReadFile(filepath.Join(repo, ".claude", "settings.json"))
+	if !strings.Contains(string(afterSettings), "echo user-pre") || strings.Contains(string(afterSettings), claudeStopCmd) {
+		t.Fatalf("uninstall --claude did not cleanly preserve user & strip slophound:\n%s", string(afterSettings))
+	}
+	afterMCP, _ := os.ReadFile(filepath.Join(repo, ".mcp.json"))
+	if !strings.Contains(string(afterMCP), "other-mcp") || strings.Contains(string(afterMCP), `"slophound"`) {
+		t.Fatalf("uninstall --claude failed on .mcp.json:\n%s", string(afterMCP))
+	}
+
+	// Malformed JSON refuses to overwrite and returns exit 2.
+	if err := os.WriteFile(filepath.Join(repo, ".mcp.json"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := RunCLI([]string{"install", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 2 {
+		t.Fatalf("expected exit 2 on malformed .mcp.json, got %d", rc)
+	}
+
+	// Symlink .cursor dir refuses to write outside repo.
+	outside := t.TempDir()
+	_ = os.RemoveAll(filepath.Join(repo, ".cursor"))
+	if err := os.Symlink(outside, filepath.Join(repo, ".cursor")); err == nil {
+		if rc := RunCLI([]string{"install", "--cursor", "--repo-dir", repo}, &out, &errBuf); rc != 2 {
+			t.Fatalf("expected exit 2 on symlink .cursor, got %d", rc)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "mcp.json")); !os.IsNotExist(err) {
+			t.Fatalf("cursor mcp.json escaped through symlink")
+		}
+	}
+}
