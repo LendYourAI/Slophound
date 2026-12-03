@@ -222,9 +222,15 @@ func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return 2
 			}
 			var changed []string
+			seenChanged := make(map[string]bool)
 			for _, e := range diffRes.Entries {
-				if e.Path != "" {
+				if e.Path != "" && !seenChanged[e.Path] {
+					seenChanged[e.Path] = true
 					changed = append(changed, e.Path)
+				}
+				if e.PreviousPath != "" && !seenChanged[e.PreviousPath] {
+					seenChanged[e.PreviousPath] = true
+					changed = append(changed, e.PreviousPath)
 				}
 			}
 			if uiErrs := ValidateUIEvidence(body, changed, cfg); len(uiErrs) > 0 {
@@ -347,17 +353,14 @@ func ValidateUIEvidence(body string, changedPaths []string, cfg config.Config) [
 
 	cleaned := htmlCommentRe.ReplaceAllString(body, "")
 	for _, m := range uiEvidenceLineRe.FindAllStringSubmatch(cleaned, -1) {
-		val := strings.TrimSpace(m[1])
-		low := strings.ToLower(val)
-		if val != "" && !placeholderRe.MatchString(val) &&
-			low != "none" && low != "n/a" && low != "na" && low != "skipped" && low != "todo" {
+		if hasConcreteProofValue(m[1]) {
 			return nil
 		}
 	}
-	if sec, ok := extractH2Section(cleaned, "Visual Proof"); ok && strings.TrimSpace(sec) != "" && !placeholderRe.MatchString(sec) {
+	if sec, ok := extractH2Section(cleaned, "Visual Proof"); ok && hasConcreteProofValue(sec) {
 		return nil
 	}
-	if sec, ok := extractH2Section(cleaned, "Screenshots"); ok && strings.TrimSpace(sec) != "" && !placeholderRe.MatchString(sec) {
+	if sec, ok := extractH2Section(cleaned, "Screenshots"); ok && hasConcreteProofValue(sec) {
 		return nil
 	}
 	if uiImageRefRe.MatchString(cleaned) {
@@ -365,6 +368,24 @@ func ValidateUIEvidence(body string, changedPaths []string, cfg config.Config) [
 	}
 
 	return []string{fmt.Sprintf("UI file(s) changed (%s) require non-empty visual verification proof (Screenshots:/Visual Proof: or image artifact) when require_ui_evidence=true", strings.Join(matched, ", "))}
+}
+
+func hasConcreteProofValue(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		val := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*"))
+		if val == "" {
+			continue
+		}
+		if placeholderRe.MatchString(val) {
+			continue
+		}
+		low := strings.ToLower(val)
+		if low == "none" || low == "n/a" || low == "na" || low == "skipped" || low == "todo" {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // FindCodeownersHits checks changed paths in opts against CODEOWNERS rules (informational).

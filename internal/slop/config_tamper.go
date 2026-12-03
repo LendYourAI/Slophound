@@ -53,14 +53,14 @@ func scanConfigTamper(lines []gitdiff.AddedLine, repoDir string) []Finding {
 
 func matchConfigTamperLine(normPath, text string) string {
 	lowBase := strings.ToLower(path.Base(normPath))
-	trimmed := strings.TrimSpace(text)
+	cleanJSONC := stripJSONCComments(text)
 
 	switch {
 	case lowBase == "tsconfig.json" || (strings.HasPrefix(lowBase, "tsconfig.") && strings.HasSuffix(lowBase, ".json")):
-		if isSlashCommentLine(trimmed) {
+		if strings.TrimSpace(cleanJSONC) == "" {
 			return ""
 		}
-		if m := tsconfigWeakenRe.FindStringSubmatch(text); m != nil {
+		if m := tsconfigWeakenRe.FindStringSubmatch(cleanJSONC); m != nil {
 			return fmt.Sprintf("weakening TypeScript compiler check (%q: false) in %s", m[1], path.Base(normPath))
 		}
 
@@ -72,18 +72,18 @@ func matchConfigTamperLine(normPath, text string) string {
 		}
 
 	case lowBase == "biome.json" || lowBase == "biome.jsonc":
-		if isSlashCommentLine(trimmed) {
+		if strings.TrimSpace(cleanJSONC) == "" {
 			return ""
 		}
-		if biomeWeakenRe.MatchString(text) {
+		if biomeWeakenRe.MatchString(cleanJSONC) {
 			return fmt.Sprintf("weakening linter/recommended rules in %s", path.Base(normPath))
 		}
 
 	case strings.HasPrefix(lowBase, ".eslintrc") || strings.HasPrefix(lowBase, "eslint.config."):
-		if isSlashCommentLine(trimmed) {
+		if strings.TrimSpace(cleanJSONC) == "" {
 			return ""
 		}
-		if eslintCriticalOffRe.MatchString(text) {
+		if eslintCriticalOffRe.MatchString(cleanJSONC) {
 			return fmt.Sprintf("disabling lint/type/security rule or ignoring all files in %s", path.Base(normPath))
 		}
 
@@ -107,8 +107,65 @@ func matchConfigTamperLine(normPath, text string) string {
 	return ""
 }
 
-func isSlashCommentLine(trimmed string) bool {
-	return strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*")
+// stripJSONCComments removes inline C-style block comments and trailing // line
+// comments outside string literals while keeping quoted keys and string values intact.
+func stripJSONCComments(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inDouble := false
+	inSingle := false
+	escaped := false
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inDouble || inSingle {
+			b.WriteByte(ch)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if inDouble && ch == '"' {
+				inDouble = false
+			} else if inSingle && ch == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+
+		if ch == '"' {
+			inDouble = true
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == '\'' {
+			inSingle = true
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == '/' && i+1 < len(s) && s[i+1] == '/' {
+			break
+		}
+		if ch == '/' && i+1 < len(s) && s[i+1] == '*' {
+			end := strings.Index(s[i+2:], "*/")
+			if end < 0 {
+				break
+			}
+			b.WriteByte(' ')
+			i += 2 + end + 1
+			continue
+		}
+		b.WriteByte(ch)
+	}
+
+	trimmed := strings.TrimSpace(b.String())
+	if strings.HasPrefix(trimmed, "*") {
+		return ""
+	}
+	return b.String()
 }
 
 func scanCustomRules(lines []gitdiff.AddedLine, opts Options) []Finding {

@@ -254,9 +254,15 @@ func TestValidateUIEvidence(t *testing.T) {
 		t.Fatalf("expected error for modified UI path without visual proof")
 	}
 
-	// Placeholder / "none" fails.
-	if errs := ValidateUIEvidence("Screenshots: none", []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
-		t.Fatalf("expected error for Screenshots: none")
+	// Placeholder / "none" fails both inline and inside H2 sections.
+	for _, emptyBody := range []string{
+		"Screenshots: none",
+		"## Screenshots\nnone\n",
+		"## Visual Proof\nN/A\n",
+	} {
+		if errs := ValidateUIEvidence(emptyBody, []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
+			t.Fatalf("expected error for empty proof %q", emptyBody)
+		}
 	}
 
 	// Concrete visual proof or image link passes.
@@ -268,5 +274,41 @@ func TestValidateUIEvidence(t *testing.T) {
 		if errs := ValidateUIEvidence(body, []string{"src/components/Card.tsx"}, cfg); len(errs) != 0 {
 			t.Fatalf("expected valid visual proof %q to pass, got %v", body, errs)
 		}
+	}
+
+	// End-to-end RunPRMeta enforces require_ui_evidence on git diffs (including renames out of ui_paths).
+	repoDir := initPRRepo(t)
+	if err := os.WriteFile(filepath.Join(repoDir, ".slophound.json"), []byte(`{"ui_paths":["public/**"],"require_ui_evidence":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoDir, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "public", "style.css"), []byte("body{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitPR(t, repoDir, "add", "-A")
+	runGitPR(t, repoDir, "commit", "-q", "-m", "chore: base")
+
+	// Rename public/style.css -> docs/style.css in new commit.
+	if err := os.MkdirAll(filepath.Join(repoDir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitPR(t, repoDir, "mv", "public/style.css", "docs/style.css")
+	runGitPR(t, repoDir, "commit", "-q", "-m", "ui: move style")
+
+	baseBody := "## Summary\nCloses #28\nMoved CSS file.\n\n## Verification\nRAN: go test ./...\nRESULT: pass\nTESTS: pass\nSEEDS: n/a\nNOT RUN: none\n"
+	var out, errBuf bytes.Buffer
+	rc := RunPRMeta([]string{"--title", "feat(ui): move css", "--branch", "feat/28-ui-proof", "--base", "HEAD~1", "--head", "HEAD", "--repo-dir", repoDir, "--body", baseBody}, nil, &out, &errBuf)
+	if rc != 1 || !strings.Contains(errBuf.String(), "require non-empty visual verification proof") {
+		t.Fatalf("expected rc=1 for ui_paths rename without proof, got rc=%d err=%s", rc, errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	proofBody := baseBody + "Screenshots: docs/after.png\n"
+	rc = RunPRMeta([]string{"--title", "feat(ui): move css", "--branch", "feat/28-ui-proof", "--base", "HEAD~1", "--head", "HEAD", "--repo-dir", repoDir, "--body", proofBody}, nil, &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("expected rc=0 with Screenshots proof, got rc=%d err=%s", rc, errBuf.String())
 	}
 }

@@ -33,6 +33,8 @@ func TestSQLMigrationsRulesAndIgnores(t *testing.T) {
 		Entries: []gitdiff.Entry{
 			{Path: "migrations/0001_init.sql", Status: "M"},
 			{Path: "archive/0000_base.sql", PreviousPath: "migrations/0000_base.sql", Status: "R"},
+			{Path: "testdata/moved.sql", PreviousPath: "migrations/0000_secret.sql", Status: "R100"},
+			{Path: "migrations/0003_copy.sql", PreviousPath: "queries/template.sql", Status: "C100"},
 			{Path: "migrations/0002_next.sql", Status: "A"},
 		},
 		AddedLines: []gitdiff.AddedLine{
@@ -42,6 +44,9 @@ func TestSQLMigrationsRulesAndIgnores(t *testing.T) {
 			{Path: "migrations/0002_next.sql", Line: 4, Text: `ALTER TABLE accounts`},
 			{Path: "migrations/0002_next.sql", Line: 5, Text: `  DROP COLUMN deprecated_flag;`},
 			{Path: "migrations/0002_next.sql", Line: 6, Text: `DROP COLUMN temp_col; -- slophound-ignore: SQL-DESTRUCTIVE-DDL backfill completed`},
+			{Path: "migrations/0002_next.sql", Line: 7, Text: `CREATE INDEX idx_items_name ON items (id);`},
+			{Path: "migrations/0002_next.sql", Line: 8, Text: `TRUNCATE TABLE users;`},
+			{Path: "migrations/0002_next.sql", Line: 9, Text: `TRUNCATE "audit_log";`},
 			{Path: "queries/list_users.sql", Line: 1, Text: `SELECT COUNT(*) FROM users;`},
 			{Path: "queries/list_users.sql", Line: 2, Text: `SELECT * FROM users WHERE id > $1 OFFSET 20;`},
 			{Path: "queries/list_users.sql", Line: 3, Text: `SELECT *`},
@@ -57,8 +62,11 @@ func TestSQLMigrationsRulesAndIgnores(t *testing.T) {
 	}{
 		{"SQL-MIGRATION-IMMUTABLE", "migrations/0001_init.sql", 1},
 		{"SQL-MIGRATION-IMMUTABLE", "archive/0000_base.sql", 1},
+		{"SQL-MIGRATION-IMMUTABLE", "testdata/moved.sql", 1},
 		{"SQL-DESTRUCTIVE-DDL", "migrations/0002_next.sql", 3},
 		{"SQL-DESTRUCTIVE-DDL", "migrations/0002_next.sql", 5},
+		{"SQL-DESTRUCTIVE-DDL", "migrations/0002_next.sql", 8},
+		{"SQL-DESTRUCTIVE-DDL", "migrations/0002_next.sql", 9},
 		{"SQL-SELECT-STAR", "queries/list_users.sql", 2},
 		{"SQL-OFFSET-PAGINATION", "queries/list_users.sql", 2},
 		{"SQL-SELECT-STAR", "queries/list_users.sql", 3},

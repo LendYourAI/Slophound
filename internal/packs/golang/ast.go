@@ -4,17 +4,19 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
+	"github.com/LendYourAI/slophound/internal/gitdiff"
 	"github.com/LendYourAI/slophound/internal/packs"
+	"github.com/LendYourAI/slophound/internal/slop"
 )
 
 // inspectFilesAST parses modified .go files on disk using go/parser + go/ast.
-// Only files that exist on disk and parse without syntax errors are marked handled;
-// unparseable or synthetic in-memory diffs cleanly fall back to line-based scanning.
+// Every added diff line is verified against the file read through symlink-confined
+// slop.ReadRepoLines; if the working tree differs from the diff (e.g. --staged or
+// historical --head ref) or syntax parsing fails, that path falls back cleanly to
+// the diff-line scanner so no finding is ever masked by working-tree desync.
 func inspectFilesAST(ctx packs.CheckInput) ([]packs.Finding, map[string]bool) {
 	if ctx.Diff == nil || strings.TrimSpace(ctx.RepoDir) == "" {
 		return nil, nil
@@ -22,6 +24,7 @@ func inspectFilesAST(ctx packs.CheckInput) ([]packs.Finding, map[string]bool) {
 
 	type fileAdded struct {
 		path    string
+		added   []gitdiff.AddedLine
 		lineIdx map[int]int
 	}
 	var order []string
@@ -38,6 +41,7 @@ func inspectFilesAST(ctx packs.CheckInput) ([]packs.Finding, map[string]bool) {
 			byFile[al.Path] = fa
 			order = append(order, al.Path)
 		}
+		fa.added = append(fa.added, al)
 		fa.lineIdx[al.Line] = i
 	}
 
@@ -50,13 +54,14 @@ func inspectFilesAST(ctx packs.CheckInput) ([]packs.Finding, map[string]bool) {
 
 	for _, relPath := range order {
 		fa := byFile[relPath]
-		absPath := filepath.Join(ctx.RepoDir, filepath.FromSlash(packs.NormalizePath(relPath)))
-		src, err := os.ReadFile(absPath)
-		if err != nil {
+		norm := packs.NormalizePath(relPath)
+		diskLines, ok := slop.ReadRepoLines(ctx.RepoDir, norm)
+		if !ok || !diskLinesMatchAdded(diskLines, fa.added) {
 			continue
 		}
+		src := strings.Join(diskLines, "\n")
 		fset := token.NewFileSet()
-		fileAST, err := parser.ParseFile(fset, absPath, src, 0)
+		fileAST, err := parser.ParseFile(fset, norm, src, 0)
 		if err != nil {
 			continue
 		}
@@ -65,6 +70,18 @@ func inspectFilesAST(ctx packs.CheckInput) ([]packs.Finding, map[string]bool) {
 	}
 
 	return findings, handled
+}
+
+func diskLinesMatchAdded(diskLines []string, added []gitdiff.AddedLine) bool {
+	for _, al := range added {
+		if al.Line < 1 || al.Line > len(diskLines) {
+			return false
+		}
+		if strings.TrimRight(diskLines[al.Line-1], "\r") != strings.TrimRight(al.Text, "\r") {
+			return false
+		}
+	}
+	return true
 }
 
 func analyzeParsedGoFile(
@@ -85,8 +102,8 @@ func analyzeParsedGoFile(
 			for _, spec := range gen.Specs {
 				if vs, ok := spec.(*ast.ValueSpec); ok {
 					for idx, name := range vs.Names {
-						if idx < len(vs.Values) && isDynamicSQLExpr(vs.Values[idx], nil) {
-							pkgDynamicSQLVars[name.Name] = true
+						if idx < len(vs.Values) {
+							pkgDynamicSQLVars[name.Name] = isDynamicSQLExpr(vs.Values[idx], pkgDynamicSQLVars)
 						}
 					}
 				}
@@ -96,9 +113,47 @@ func analyzeParsedGoFile(
 
 	var findings []packs.Finding
 
-	inspectSubtree := func(root ast.Node, dynamicSQLVars map[string]bool) {
+	var walkWithScope func(root ast.Node, scopeVars map[string]bool)
+	walkWithScope = func(root ast.Node, scopeVars map[string]bool) {
 		ast.Inspect(root, func(n ast.Node) bool {
+			if n == nil {
+				return false
+			}
 			switch node := n.(type) {
+			case *ast.AssignStmt:
+				for _, rhs := range node.Rhs {
+					walkWithScope(rhs, scopeVars)
+				}
+				for _, lhs := range node.Lhs {
+					if _, isIdent := lhs.(*ast.Ident); !isIdent {
+						walkWithScope(lhs, scopeVars)
+					}
+				}
+				for idx, lhs := range node.Lhs {
+					ident, ok := lhs.(*ast.Ident)
+					if !ok || idx >= len(node.Rhs) {
+						continue
+					}
+					dyn := isDynamicSQLExpr(node.Rhs[idx], scopeVars)
+					if node.Tok == token.ADD_ASSIGN {
+						scopeVars[ident.Name] = scopeVars[ident.Name] || dyn
+					} else {
+						scopeVars[ident.Name] = dyn
+					}
+				}
+				return false
+
+			case *ast.ValueSpec:
+				for _, val := range node.Values {
+					walkWithScope(val, scopeVars)
+				}
+				for idx, name := range node.Names {
+					if idx < len(node.Values) {
+						scopeVars[name.Name] = isDynamicSQLExpr(node.Values[idx], scopeVars)
+					}
+				}
+				return false
+
 			case *ast.SelectorExpr:
 				if selIdent, ok := node.X.(*ast.Ident); ok && selIdent.Name == "http" && node.Sel.Name == "DefaultClient" {
 					if !isTestFile {
@@ -114,21 +169,18 @@ func analyzeParsedGoFile(
 						}
 					}
 				}
-			case *ast.CallExpr:
-				ln := fset.Position(node.Pos()).Line
-				idx, isAdded := addedIdx[ln]
-				if !isAdded {
-					return true
-				}
 
-				// Direct ident calls: panic(...)
+			case *ast.CallExpr:
+				callLn := fset.Position(node.Pos()).Line
+				callIdx, callAdded := addedIdx[callLn]
+
 				if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "panic" {
-					if !isTestFile && !isCLIEntry && !packs.IsSuppressed(ctx, idx, "GO-PROD-PANIC") {
+					if callAdded && !isTestFile && !isCLIEntry && !packs.IsSuppressed(ctx, callIdx, "GO-PROD-PANIC") {
 						findings = append(findings, packs.Finding{
 							RuleID:   "GO-PROD-PANIC",
 							Severity: "error",
 							Path:     relPath,
-							Line:     ln,
+							Line:     callLn,
 							Message:  "panic() in production library code; return an explicit error instead",
 						})
 					}
@@ -140,53 +192,54 @@ func analyzeParsedGoFile(
 					return true
 				}
 
-				// Package-qualified calls (context.*, http.*)
-				if pkgIdent, ok := sel.X.(*ast.Ident); ok {
-					switch pkgIdent.Name {
-					case "context":
-						if !isTestFile && sel.Sel.Name == "TODO" {
-							if !packs.IsSuppressed(ctx, idx, "GO-TODO-CONTEXT") {
-								findings = append(findings, packs.Finding{
-									RuleID:   "GO-TODO-CONTEXT",
-									Severity: "error",
-									Path:     relPath,
-									Line:     ln,
-									Message:  "propagate caller context instead of context.TODO()",
-								})
-							}
-						}
-					case "http":
-						if !isTestFile {
-							switch sel.Sel.Name {
-							case "Get", "Post", "PostForm", "Head", "ListenAndServe", "ListenAndServeTLS":
-								if !packs.IsSuppressed(ctx, idx, "GO-DEFAULT-HTTP") {
+				if callAdded {
+					if pkgIdent, ok := sel.X.(*ast.Ident); ok {
+						switch pkgIdent.Name {
+						case "context":
+							if !isTestFile && sel.Sel.Name == "TODO" {
+								if !packs.IsSuppressed(ctx, callIdx, "GO-TODO-CONTEXT") {
 									findings = append(findings, packs.Finding{
-										RuleID:   "GO-DEFAULT-HTTP",
+										RuleID:   "GO-TODO-CONTEXT",
 										Severity: "error",
 										Path:     relPath,
-										Line:     ln,
-										Message:  "default HTTP client/helper lacks explicit timeouts; use explicit http.Client/http.Server",
+										Line:     callLn,
+										Message:  "propagate caller context instead of context.TODO()",
 									})
+								}
+							}
+						case "http":
+							if !isTestFile {
+								switch sel.Sel.Name {
+								case "Get", "Post", "PostForm", "Head", "ListenAndServe", "ListenAndServeTLS":
+									if !packs.IsSuppressed(ctx, callIdx, "GO-DEFAULT-HTTP") {
+										findings = append(findings, packs.Finding{
+											RuleID:   "GO-DEFAULT-HTTP",
+											Severity: "error",
+											Path:     relPath,
+											Line:     callLn,
+											Message:  "default HTTP client/helper lacks explicit timeouts; use explicit http.Client/http.Server",
+										})
+									}
 								}
 							}
 						}
 					}
 				}
 
-				// Method calls: db.Query / QueryRow / Exec / *Context
 				switch sel.Sel.Name {
 				case "Query", "QueryRow", "Exec", "QueryContext", "QueryRowContext", "ExecContext":
 					argIdx := 0
 					if strings.HasSuffix(sel.Sel.Name, "Context") {
 						argIdx = 1
 					}
-					if argIdx < len(node.Args) && isDynamicSQLExpr(node.Args[argIdx], dynamicSQLVars) {
-						if !packs.IsSuppressed(ctx, idx, "GO-SQL-SPRINTF") {
+					if argIdx < len(node.Args) && isDynamicSQLExpr(node.Args[argIdx], scopeVars) {
+						reportLn, reportIdx, found := matchCallOrArgLine(fset, callLn, node.Args[argIdx], addedIdx)
+						if found && !packs.IsSuppressed(ctx, reportIdx, "GO-SQL-SPRINTF") {
 							findings = append(findings, packs.Finding{
 								RuleID:   "GO-SQL-SPRINTF",
 								Severity: "error",
 								Path:     relPath,
-								Line:     ln,
+								Line:     reportLn,
 								Message:  "dynamic SQL constructed with fmt.Sprintf/concatenation; use bound parameters ($1)",
 							})
 						}
@@ -200,39 +253,33 @@ func analyzeParsedGoFile(
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok {
-			// Inspect package-level GenDecls (e.g., package var httpClient = http.DefaultClient).
-			inspectSubtree(decl, pkgDynamicSQLVars)
+			walkWithScope(decl, pkgDynamicSQLVars)
 			continue
 		}
 		fnVars := make(map[string]bool, len(pkgDynamicSQLVars))
 		for k, v := range pkgDynamicSQLVars {
 			fnVars[k] = v
 		}
-		ast.Inspect(fn, func(n ast.Node) bool {
-			switch stmt := n.(type) {
-			case *ast.AssignStmt:
-				for idx, lhs := range stmt.Lhs {
-					if idx >= len(stmt.Rhs) {
-						continue
-					}
-					if ident, ok := lhs.(*ast.Ident); ok && isDynamicSQLExpr(stmt.Rhs[idx], nil) {
-						fnVars[ident.Name] = true
-					}
-				}
-			case *ast.ValueSpec:
-				for idx, name := range stmt.Names {
-					if idx < len(stmt.Values) && isDynamicSQLExpr(stmt.Values[idx], nil) {
-						fnVars[name.Name] = true
-					}
-				}
-			}
-			return true
-		})
-		inspectSubtree(fn, fnVars)
+		if fn.Body != nil {
+			walkWithScope(fn.Body, fnVars)
+		}
 	}
 
-	// Suppress duplicate GO-DEFAULT-HTTP when both http.DefaultClient and http.DefaultClient.Get occur on same line.
 	return dedupLineFindings(findings)
+}
+
+func matchCallOrArgLine(fset *token.FileSet, callLn int, arg ast.Expr, addedIdx map[int]int) (int, int, bool) {
+	if idx, ok := addedIdx[callLn]; ok {
+		return callLn, idx, true
+	}
+	start := fset.Position(arg.Pos()).Line
+	end := fset.Position(arg.End()).Line
+	for ln := start; ln <= end; ln++ {
+		if idx, ok := addedIdx[ln]; ok {
+			return ln, idx, true
+		}
+	}
+	return 0, 0, false
 }
 
 func isDynamicSQLExpr(expr ast.Expr, dynamicVars map[string]bool) bool {
@@ -248,7 +295,7 @@ func isDynamicSQLExpr(expr ast.Expr, dynamicVars map[string]bool) bool {
 		}
 	case *ast.BinaryExpr:
 		if e.Op == token.ADD {
-			return containsNonLiteralExpr(e.X) || containsNonLiteralExpr(e.Y)
+			return isDynamicConcat(e.X, dynamicVars) || isDynamicConcat(e.Y, dynamicVars)
 		}
 	case *ast.Ident:
 		if dynamicVars != nil && dynamicVars[e.Name] {
@@ -260,7 +307,7 @@ func isDynamicSQLExpr(expr ast.Expr, dynamicVars map[string]bool) bool {
 	return false
 }
 
-func containsNonLiteralExpr(expr ast.Expr) bool {
+func isDynamicConcat(expr ast.Expr, dynamicVars map[string]bool) bool {
 	if expr == nil {
 		return false
 	}
@@ -268,9 +315,12 @@ func containsNonLiteralExpr(expr ast.Expr) bool {
 	case *ast.BasicLit:
 		return false
 	case *ast.BinaryExpr:
-		return containsNonLiteralExpr(e.X) || containsNonLiteralExpr(e.Y)
+		return isDynamicConcat(e.X, dynamicVars) || isDynamicConcat(e.Y, dynamicVars)
 	case *ast.ParenExpr:
-		return containsNonLiteralExpr(e.X)
+		return isDynamicConcat(e.X, dynamicVars)
+	case *ast.Ident:
+		_ = dynamicVars
+		return true
 	default:
 		return true
 	}

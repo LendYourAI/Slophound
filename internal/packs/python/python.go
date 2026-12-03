@@ -85,7 +85,7 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 
 		// 1. PY-SHELL-INJECT.
 		if pySubprocessCallRe.MatchString(noComment) {
-			if hasArgInCall(ctx.RepoDir, lines, i, pyShellTrueRe, 20) {
+			if hasArgInCall(ctx.RepoDir, lines, i, pySubprocessCallRe, pyShellTrueRe, 20) {
 				if !packs.IsSuppressed(ctx, i, "PY-SHELL-INJECT") {
 					findings = append(findings, packs.Finding{
 						RuleID:   "PY-SHELL-INJECT",
@@ -179,67 +179,79 @@ func matchUnsafeEval(repoDir string, lines []gitdiff.AddedLine, idx int, noStr s
 	case pyPickleLoadsRe.MatchString(noStr):
 		return "unsafe pickle deserialization can execute arbitrary code"
 	case pyYamlLoadRe.MatchString(noStr):
-		if !hasArgInCall(repoDir, lines, idx, pySafeLoaderRe, 12) {
+		if !hasArgInCall(repoDir, lines, idx, pyYamlLoadRe, pySafeLoaderRe, 12) {
 			return "yaml.load() without Loader=SafeLoader allows arbitrary code execution"
 		}
 	}
 	return ""
 }
 
-func hasArgInCall(repoDir string, lines []gitdiff.AddedLine, startIdx int, re *regexp.Regexp, maxLookahead int) bool {
+func hasArgInCall(repoDir string, lines []gitdiff.AddedLine, startIdx int, callRe, argRe *regexp.Regexp, maxLookahead int) bool {
 	cur := lines[startIdx]
-	depth := 0
-	started := false
-	for j := startIdx; j < len(lines) && j < startIdx+maxLookahead; j++ {
-		if lines[j].Path != cur.Path {
-			break
-		}
-		if j > startIdx && lines[j].Line != lines[j-1].Line+1 {
-			break
-		}
-		txt := slop.StripHashComments(lines[j].Text)
-		if re.MatchString(txt) {
-			return true
-		}
-		noStr := slop.StripQuotedLiterals(txt)
-		for k := 0; k < len(noStr); k++ {
-			if noStr[k] == '(' {
-				depth++
-				started = true
-			} else if noStr[k] == ')' && started {
-				depth--
-				if depth <= 0 {
-					return false
-				}
-			}
-		}
+	line0NoStr := slop.StripQuotedLiterals(slop.StripHashComments(cur.Text))
+	loc := callRe.FindStringIndex(line0NoStr)
+	startOffset := 0
+	if loc != nil && loc[1] > 0 {
+		startOffset = loc[1] - 1
 	}
-	// Fallback to disk file context if call spans unchanged context lines on disk.
-	if fileLines, ok := slop.ReadRepoLines(repoDir, cur.Path); ok && cur.Line >= 1 && cur.Line <= len(fileLines) {
-		depth = 0
-		started = false
-		limit := cur.Line - 1 + maxLookahead
-		if limit > len(fileLines) {
-			limit = len(fileLines)
-		}
-		for ln := cur.Line - 1; ln < limit; ln++ {
-			txt := slop.StripHashComments(fileLines[ln])
-			if re.MatchString(txt) {
-				return true
+
+	scanCallWindow := func(fetchLine func(idx int) (string, bool), firstIdx, limitIdx int) (matched bool, sawEnd bool) {
+		depth := 0
+		started := false
+		for idx := firstIdx; idx < limitIdx; idx++ {
+			raw, ok := fetchLine(idx)
+			if !ok {
+				break
 			}
-			noStr := slop.StripQuotedLiterals(txt)
-			for k := 0; k < len(noStr); k++ {
-				if noStr[k] == '(' {
+			noStr := slop.StripQuotedLiterals(slop.StripHashComments(raw))
+			scanFrom := 0
+			if idx == firstIdx && startOffset < len(noStr) {
+				scanFrom = startOffset
+			}
+			slice := noStr[scanFrom:]
+			if argRe.MatchString(slice) {
+				return true, true
+			}
+			for k := 0; k < len(slice); k++ {
+				if slice[k] == '(' {
 					depth++
 					started = true
-				} else if noStr[k] == ')' && started {
+				} else if slice[k] == ')' && started {
 					depth--
 					if depth <= 0 {
-						return false
+						return false, true
 					}
 				}
 			}
 		}
+		return false, false
+	}
+
+	limit := startIdx + maxLookahead
+	if limit > len(lines) {
+		limit = len(lines)
+	}
+	if matched, sawEnd := scanCallWindow(func(idx int) (string, bool) {
+		if lines[idx].Path != cur.Path {
+			return "", false
+		}
+		if idx > startIdx && lines[idx].Line != lines[idx-1].Line+1 {
+			return "", false
+		}
+		return lines[idx].Text, true
+	}, startIdx, limit); matched || sawEnd {
+		return matched
+	}
+
+	if fileLines, ok := slop.ReadRepoLines(repoDir, cur.Path); ok && cur.Line >= 1 && cur.Line <= len(fileLines) {
+		dLimit := cur.Line - 1 + maxLookahead
+		if dLimit > len(fileLines) {
+			dLimit = len(fileLines)
+		}
+		matched, _ := scanCallWindow(func(idx int) (string, bool) {
+			return fileLines[idx], true
+		}, cur.Line-1, dLimit)
+		return matched
 	}
 	return false
 }

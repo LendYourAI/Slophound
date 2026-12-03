@@ -3,6 +3,7 @@ package golang
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/LendYourAI/slophound/internal/gitdiff"
@@ -134,8 +135,8 @@ func SafeHelper(db *sql.DB) {
 	}
 
 	var added []gitdiff.AddedLine
-	for i := 1; i <= 32; i++ {
-		added = append(added, gitdiff.AddedLine{Path: srcRel, Line: i, Text: "synthetic"})
+	for i, txt := range strings.Split(src, "\n") {
+		added = append(added, gitdiff.AddedLine{Path: srcRel, Line: i + 1, Text: txt})
 	}
 
 	findings := New().Check(packs.CheckInput{
@@ -159,5 +160,53 @@ func SafeHelper(db *sql.DB) {
 		if findings[i].RuleID != w.rule || findings[i].Line != w.line {
 			t.Fatalf("finding[%d] = %+v, want %+v", i, findings[i], w)
 		}
+	}
+
+	// Query-arg-only edit on an existing multi-line call, transitive taint, safe overwrite, and desynced disk fallback.
+	transRel := "internal/svc/taint.go"
+	transPath := filepath.Join(dir, filepath.FromSlash(transRel))
+	transSrc := `package svc
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+func TaintCases(db *sql.DB, id string) {
+	q := fmt.Sprintf("SELECT id FROM t WHERE id = %s", id)
+	q2 := q
+	_, _ = db.QueryContext(
+		context.Background(),
+		q2,
+	)
+	q = "SELECT 1"
+	_, _ = db.QueryContext(context.Background(), q)
+}
+`
+	if err := os.WriteFile(transPath, []byte(transSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Mark ONLY line 14 (the query argument q2 line) and line 17 (safe overwrite q line) as added.
+	transFindings := New().Check(packs.CheckInput{
+		RepoDir: dir,
+		Diff: &gitdiff.DiffResult{AddedLines: []gitdiff.AddedLine{
+			{Path: transRel, Line: 14, Text: "\t\tq2,"},
+			{Path: transRel, Line: 17, Text: "\t_, _ = db.QueryContext(context.Background(), q)"},
+		}},
+	})
+	if len(transFindings) != 1 || transFindings[0].RuleID != "GO-SQL-SPRINTF" || transFindings[0].Line != 14 {
+		t.Fatalf("expected only line 14 GO-SQL-SPRINTF (not safe overwrite line 17), got %+v", transFindings)
+	}
+
+	// If working tree differs from diff (e.g. --staged vs clean working tree), AST must fall back to line scanner.
+	desyncFindings := New().Check(packs.CheckInput{
+		RepoDir: dir,
+		Diff: &gitdiff.DiffResult{AddedLines: []gitdiff.AddedLine{
+			{Path: transRel, Line: 10, Text: `panic("staged_only_panic")`},
+		}},
+	})
+	if len(desyncFindings) != 1 || desyncFindings[0].RuleID != "GO-PROD-PANIC" || desyncFindings[0].Line != 10 {
+		t.Fatalf("expected fallback GO-PROD-PANIC on desynced working tree, got %+v", desyncFindings)
 	}
 }

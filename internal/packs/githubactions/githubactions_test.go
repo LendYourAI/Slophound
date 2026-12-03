@@ -78,4 +78,36 @@ func TestGitHubActionsRulesAndSHAPins(t *testing.T) {
 	if len(noPin) != 0 {
 		t.Fatalf("expected 0 findings with RequireSHAPins=false, got %+v", noPin)
 	}
+
+	// Bracketed pull_request_target, plain indented run:, and # in bash lines must all be caught.
+	edgeLines := []gitdiff.AddedLine{
+		{Path: ".github/workflows/edge.yml", Line: 1, Text: `on: [push, pull_request_target]`},
+		{Path: ".github/workflows/edge.yml", Line: 2, Text: `jobs:`},
+		{Path: ".github/workflows/edge.yml", Line: 3, Text: `  check:`},
+		{Path: ".github/workflows/edge.yml", Line: 4, Text: `    steps:`},
+		{Path: ".github/workflows/edge.yml", Line: 5, Text: `      - uses: actions/checkout@35df5f5b3a3a0f7e5b4e2b9930e8f1c7a6e09a12`},
+		{Path: ".github/workflows/edge.yml", Line: 6, Text: `        with:`},
+		{Path: ".github/workflows/edge.yml", Line: 7, Text: `          ref: ${{ github.head_ref }}`},
+		{Path: ".github/workflows/edge.yml", Line: 8, Text: `      - run:`},
+		{Path: ".github/workflows/edge.yml", Line: 9, Text: `          echo "${#VAR} ${{ github.event.pull_request.title }}"`},
+		{Path: ".github/workflows/edge.yml", Line: 10, Text: `      - run: |`},
+		{Path: ".github/workflows/edge.yml", Line: 11, Text: `          # ${{ github.event.issue.title }}`},
+	}
+	edgeFindings := p.Check(packs.CheckInput{Diff: &gitdiff.DiffResult{AddedLines: edgeLines}})
+	edgeWant := []struct {
+		rule string
+		line int
+	}{
+		{"GHA-PR-TARGET", 7},
+		{"GHA-SCRIPT-INJECT", 9},
+		{"GHA-SCRIPT-INJECT", 11},
+	}
+	if len(edgeFindings) != len(edgeWant) {
+		t.Fatalf("got %d edge findings, want %d:\n%+v", len(edgeFindings), len(edgeWant), edgeFindings)
+	}
+	for i, w := range edgeWant {
+		if edgeFindings[i].RuleID != w.rule || edgeFindings[i].Line != w.line {
+			t.Fatalf("edge finding[%d] = %+v, want %+v", i, edgeFindings[i], w)
+		}
+	}
 }

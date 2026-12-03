@@ -443,12 +443,12 @@ func matchSwallow(lines []gitdiff.AddedLine, idx int) string {
 			if next.Path != cur.Path || next.Line != lines[j-1].Line+1 {
 				break
 			}
-			nextNoComment := StripSlashSlashComments(StripQuotedLiterals(next.Text))
+			nextClean := stripJSONCComments(next.Text)
+			nextNoComment := StripSlashSlashComments(StripQuotedLiterals(nextClean))
 			if swallowCloseBraceRe.MatchString(nextNoComment) {
 				return "empty catch block swallows errors"
 			}
-			trimmed := strings.TrimSpace(nextNoComment)
-			if trimmed != "" && !isSlashCommentLine(trimmed) {
+			if strings.TrimSpace(nextClean) != "" {
 				break
 			}
 		}

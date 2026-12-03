@@ -383,3 +383,54 @@ func TestCheckPHPVanillaConfigExceptionsAndExit2(t *testing.T) {
 		t.Fatalf("expected exit 2 on malformed guardrails.exceptions, got code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 }
+
+func TestCheckSurfacePacksConfigTamperAndCustomRules(t *testing.T) {
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, ".slophound.json", `{
+  "version": 1,
+  "allowed_paths": ["**"],
+  "protected_paths": [],
+  "held_paths": [],
+  "require_sha_pins": true,
+  "custom_rules": [
+    {
+      "id": "CUSTOM-NO-PRINTLN",
+      "message": "use structured logger instead of fmt.Println",
+      "glob": "src/**/*.go",
+      "pattern": "\\bfmt\\.Println\\(",
+      "severity": "error"
+    }
+  ]
+}
+`)
+	writeFileCLI(t, dir, "migrations/0001_init.sql", "CREATE TABLE items (id BIGINT);\n")
+	writeFileCLI(t, dir, ".github/workflows/ci.yml", "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n")
+	runGitCLI(t, dir, "add", "-A")
+	runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+	writeFileCLI(t, dir, "tsconfig.json", "{\n  \"compilerOptions\": {\n    \"strict\": false\n  }\n}\n")
+	writeFileCLI(t, dir, "migrations/0001_init.sql", "CREATE TABLE items (id BIGINT);\nDROP TABLE items;\n")
+	writeFileCLI(t, dir, ".github/workflows/ci.yml", "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo \"${{ github.event.pull_request.title }}\"\n")
+	writeFileCLI(t, dir, "src/log.go", "package src\nimport \"fmt\"\nfunc hi() { fmt.Println(\"hi\") }\n")
+	runGitCLI(t, dir, "add", "-A")
+
+	var out, errBuf bytes.Buffer
+	app := &App{Stdout: &out, Stderr: &errBuf}
+	code := app.Run([]string{"check", "--repo-dir", dir, "--staged", "--format", "text"})
+	if code != 1 {
+		t.Fatalf("expected code 1, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+	got := out.String()
+	for _, want := range []string{
+		"[SLOP-CONFIG-WEAKEN]",
+		"[SQL-MIGRATION-IMMUTABLE]",
+		"[SQL-DESTRUCTIVE-DDL]",
+		"[GHA-UNPINNED-ACTION]",
+		"[GHA-SCRIPT-INJECT]",
+		"[CUSTOM-NO-PRINTLN]",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %s in check output:\n%s", want, got)
+		}
+	}
+}

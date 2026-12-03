@@ -68,7 +68,7 @@ func hasSQLFileDepth2(root string) bool {
 }
 
 var (
-	sqlDestructiveRe  = regexp.MustCompile(`(?i)\b(?:DROP\s+(?:TABLE|COLUMN|SCHEMA|DATABASE)|TRUNCATE\s+(?:TABLE\s+)?[A-Za-z_"])\b`)
+	sqlDestructiveRe  = regexp.MustCompile(`(?i)\b(?:DROP\s+(?:TABLE|COLUMN|SCHEMA|DATABASE)\b|TRUNCATE\s+(?:TABLE\s+)?(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*\b))`)
 	sqlSelectStarRe   = regexp.MustCompile(`(?i)\bSELECT\s+\*\s+FROM\b`)
 	sqlSelectStarOpen = regexp.MustCompile(`(?i)\bSELECT\s+\*\s*$`)
 	sqlFromLineRe     = regexp.MustCompile(`(?i)^\s*FROM\b`)
@@ -91,17 +91,17 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 		}
 	}
 
-	// 1. SQL-MIGRATION-IMMUTABLE: forward-only migrations may only be added, never modified/deleted/renamed.
+	// 1. SQL-MIGRATION-IMMUTABLE: forward-only migrations may only be added (or copied cleanly), never modified/deleted/renamed.
 	for _, entry := range ctx.Diff.Entries {
 		norm := packs.NormalizePath(entry.Path)
 		prevNorm := packs.NormalizePath(entry.PreviousPath)
-		if packs.IsTestdata(norm) {
+		inRealMig := isMigrationSQL(norm) && !packs.IsTestdata(norm)
+		fromRealMig := prevNorm != "" && isMigrationSQL(prevNorm) && !packs.IsTestdata(prevNorm)
+		if !inRealMig && !fromRealMig {
 			continue
 		}
-		if !isMigrationSQL(norm) && !isMigrationSQL(prevNorm) {
-			continue
-		}
-		if entry.Status != "" && entry.Status != "A" {
+		isAddedOrCopy := entry.Status == "" || entry.Status == "A" || (strings.HasPrefix(entry.Status, "C") && !fromRealMig)
+		if !isAddedOrCopy {
 			if idx, ok := line1Idx[norm]; ok && packs.IsSuppressed(ctx, idx, "SQL-MIGRATION-IMMUTABLE") {
 				continue
 			}

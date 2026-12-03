@@ -11,6 +11,8 @@ func TestScanConfigTamperAndMultilineSwallow(t *testing.T) {
 		{Path: "tsconfig.json", Line: 4, Text: `    "strict": false,`},
 		{Path: "tsconfig.build.json", Line: 5, Text: `    // "strict": false,`}, // comment ignored
 		{Path: "tsconfig.json", Line: 6, Text: `    "strictNullChecks": true,`},
+		{Path: "tsconfig.json", Line: 7, Text: `    "noImplicitAny": true // previously "strict": false`}, // trailing comment ignored
+		{Path: "tsconfig.json", Line: 8, Text: `    /* sneaky */ "strict": false,`},
 		{Path: "package.json", Line: 8, Text: `    "test": "echo skipping tests",`},
 		{Path: "package.json", Line: 9, Text: `    "lint": "eslint src/ || true",`},
 		{Path: "package.json", Line: 10, Text: `    "build": "tsc -p tsconfig.json",`},
@@ -25,13 +27,17 @@ func TestScanConfigTamperAndMultilineSwallow(t *testing.T) {
 		{Path: "src/app.ts", Line: 20, Text: `  } catch (err) {`},
 		{Path: "src/app.ts", Line: 21, Text: `    // TODO: ignore transient error`},
 		{Path: "src/app.ts", Line: 22, Text: `  }`},
+		// Block-comment empty catch caught
+		{Path: "src/app.ts", Line: 24, Text: `  } catch (err) {`},
+		{Path: "src/app.ts", Line: 25, Text: `    /* intentionally ignored */`},
+		{Path: "src/app.ts", Line: 26, Text: `  }`},
 		// Multi-line empty except with comment line
 		{Path: "src/worker.py", Line: 10, Text: `except ValueError:`},
 		{Path: "src/worker.py", Line: 11, Text: `    # silence error`},
 		{Path: "src/worker.py", Line: 12, Text: `    pass`},
-		// Non-empty multi-line catch passes
+		// Non-empty multi-line catch (even after block comment) passes
 		{Path: "src/app.ts", Line: 30, Text: `  } catch (err) {`},
-		{Path: "src/app.ts", Line: 31, Text: `    logError(err);`},
+		{Path: "src/app.ts", Line: 31, Text: `    /* note */ logError(err);`},
 		{Path: "src/app.ts", Line: 32, Text: `  }`},
 	}
 
@@ -42,8 +48,10 @@ func TestScanConfigTamperAndMultilineSwallow(t *testing.T) {
 		line int
 	}{
 		{"SLOP-SWALLOW", "src/app.ts", 20},
+		{"SLOP-SWALLOW", "src/app.ts", 24},
 		{"SLOP-SWALLOW", "src/worker.py", 10},
 		{"SLOP-CONFIG-WEAKEN", "tsconfig.json", 4},
+		{"SLOP-CONFIG-WEAKEN", "tsconfig.json", 8},
 		{"SLOP-CONFIG-WEAKEN", "package.json", 8},
 		{"SLOP-CONFIG-WEAKEN", "package.json", 9},
 		{"SLOP-CONFIG-WEAKEN", ".eslintrc.json", 3},

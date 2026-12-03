@@ -103,10 +103,15 @@ func TestPythonMultilineBalancedCallWindow(t *testing.T) {
 		{Path: "app/cmd.py", Line: 16, Text: `    raw_payload,`},
 		{Path: "app/cmd.py", Line: 17, Text: `    Loader=yaml.SafeLoader,`},
 		{Path: "app/cmd.py", Line: 18, Text: `)`},
+		// Quoted strings must not mask PY-UNSAFE-EVAL or false-positive PY-SHELL-INJECT.
+		{Path: "app/cmd.py", Line: 19, Text: `yaml.load(data, msg="Loader=SafeLoader")`},
+		{Path: "app/cmd.py", Line: 20, Text: `subprocess.run(["echo", "shell=True"], check=True)`},
 	}
 
 	findings := New().Check(packs.CheckInput{Diff: &gitdiff.DiffResult{AddedLines: lines}})
-	if len(findings) != 2 || findings[0].RuleID != "PY-SHELL-INJECT" || findings[0].Line != 1 || findings[1].RuleID != "PY-UNSAFE-EVAL" || findings[1].Line != 12 {
+	if len(findings) != 3 || findings[0].RuleID != "PY-SHELL-INJECT" || findings[0].Line != 1 ||
+		findings[1].RuleID != "PY-UNSAFE-EVAL" || findings[1].Line != 12 ||
+		findings[2].RuleID != "PY-UNSAFE-EVAL" || findings[2].Line != 19 {
 		t.Fatalf("unexpected multiline python findings: %+v", findings)
 	}
 }

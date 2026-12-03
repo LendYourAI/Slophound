@@ -9,6 +9,7 @@ import (
 
 	"github.com/LendYourAI/slophound/internal/gitdiff"
 	"github.com/LendYourAI/slophound/internal/packs"
+	"github.com/LendYourAI/slophound/internal/slop"
 )
 
 // Pack enforces security guardrails on GitHub Actions workflow files.
@@ -49,7 +50,7 @@ func (p *Pack) Detect(repoDir string) bool {
 var (
 	ghaRunKeyRe          = regexp.MustCompile(`^(\s*)(?:-\s*)?run\s*:\s*(.*)$`)
 	ghaUntrustedExpRe    = regexp.MustCompile(`\$\{\{\s*(?:github\.event\.(?:issue\.(?:title|body)|pull_request\.(?:title|body|head\.(?:ref|label|repo\.full_name))|comment\.body|review\.body|review_comment\.body|discussion\.(?:title|body)|head_commit\.message|commits\[[^\]]*\]\.(?:message|author\.(?:name|email))|pages\[[^\]]*\]\.page_name|inputs\.[A-Za-z0-9_-]+)|github\.head_ref|inputs\.[A-Za-z0-9_-]+)\s*\}\}`)
-	ghaPRTargetRe        = regexp.MustCompile(`(?:^|\s|,)pull_request_target(?:\s*:|\s*$|\s*,|\s*\])`)
+	ghaPRTargetRe        = regexp.MustCompile(`(?:^|[\s,\[:])pull_request_target(?:\s*:|\s*$|\s*,|\s*\])`)
 	ghaCheckoutRefHeadRe = regexp.MustCompile(`(?i)^\s*(?:-\s*)?ref\s*:.*\b(?:github\.event\.pull_request\.head(?:\.[A-Za-z0-9_]+)?|github\.head_ref)\b`)
 	ghaCheckoutUsesRe    = regexp.MustCompile(`uses:\s*["']?actions/checkout@`)
 	ghaUsesRe            = regexp.MustCompile(`^\s*(?:-\s*)?uses\s*:\s*["']?([^"'\s#]+)["']?`)
@@ -89,7 +90,8 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 		}
 
 		noComment := stripYAMLComment(al.Text)
-		if strings.TrimSpace(noComment) == "" {
+		wasInRun := inRun
+		if strings.TrimSpace(al.Text) == "" {
 			if inRun && al.Path == runPath && al.Line == runPrevLine+1 {
 				runPrevLine = al.Line
 			}
@@ -98,25 +100,31 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 
 		if al.Path != runPath || al.Line != runPrevLine+1 {
 			inRun = false
+			wasInRun = false
 		}
 		if inRun {
-			curIndent := leadingSpaces(noComment)
+			curIndent := leadingSpaces(al.Text)
 			if curIndent <= runIndent {
 				inRun = false
+				wasInRun = false
 			}
 		}
 
-		// Check if this line starts a run: scalar or block.
+		// Inside an active run: scalar/block, evaluate raw shell line (GitHub evaluates ${{ }} even inside # bash comments or ${#VAR}).
 		if m := ghaRunKeyRe.FindStringSubmatch(noComment); m != nil {
 			runIndent = len(m[1])
 			rhs := strings.TrimSpace(m[2])
-			if rhs == "|" || rhs == "|-" || rhs == "|+" || rhs == ">" || rhs == ">-" || rhs == ">+" {
+			rhsRaw := rhs
+			if idx := strings.Index(al.Text, "run:"); idx >= 0 {
+				rhsRaw = strings.TrimSpace(al.Text[idx+4:])
+			}
+			if rhs == "" || rhs == "|" || rhs == "|-" || rhs == "|+" || rhs == ">" || rhs == ">-" || rhs == ">+" {
 				inRun = true
 				runPath = al.Path
 				runPrevLine = al.Line
 			} else {
 				inRun = false
-				if ghaUntrustedExpRe.MatchString(rhs) {
+				if ghaUntrustedExpRe.MatchString(rhsRaw) {
 					if !packs.IsSuppressed(ctx, i, "GHA-SCRIPT-INJECT") {
 						findings = append(findings, packs.Finding{
 							RuleID:   "GHA-SCRIPT-INJECT",
@@ -128,9 +136,9 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 					}
 				}
 			}
-		} else if inRun {
+		} else if wasInRun {
 			runPrevLine = al.Line
-			if ghaUntrustedExpRe.MatchString(noComment) {
+			if ghaUntrustedExpRe.MatchString(al.Text) {
 				if !packs.IsSuppressed(ctx, i, "GHA-SCRIPT-INJECT") {
 					findings = append(findings, packs.Finding{
 						RuleID:   "GHA-SCRIPT-INJECT",
@@ -186,9 +194,8 @@ func workflowHasDangerousPRTarget(ctx packs.CheckInput, norm string, lines []git
 	wfLines, ok := cache[norm]
 	if !ok {
 		if strings.TrimSpace(ctx.RepoDir) != "" {
-			full := filepath.Join(ctx.RepoDir, filepath.FromSlash(norm))
-			if data, err := os.ReadFile(full); err == nil {
-				wfLines = strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+			if linesOnDisk, okDisk := slop.ReadRepoLines(ctx.RepoDir, norm); okDisk {
+				wfLines = linesOnDisk
 			}
 		}
 		if len(wfLines) == 0 {
