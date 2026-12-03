@@ -10,7 +10,7 @@ import (
 func TestDefaultRegistryLookupAndDetect(t *testing.T) {
 	reg := DefaultRegistry()
 
-	wantNames := []string{"go", "php-vanilla", "python", "rust", "typescript"}
+	wantNames := []string{"github-actions", "go", "php-vanilla", "python", "rust", "sql-migrations", "typescript"}
 	if got := reg.Names(); !reflect.DeepEqual(got, wantNames) {
 		t.Fatalf("Names() = %v, want %v", got, wantNames)
 	}
@@ -21,13 +21,23 @@ func TestDefaultRegistryLookupAndDetect(t *testing.T) {
 	if p, ok := reg.Lookup("phpvanilla"); !ok || p.Name() != "php-vanilla" {
 		t.Fatalf("Lookup(phpvanilla) = (%v, %v), want php-vanilla pack", p, ok)
 	}
+	if p, ok := reg.Lookup("sql"); !ok || p.Name() != "sql-migrations" {
+		t.Fatalf("Lookup(sql) = (%v, %v), want sql-migrations pack", p, ok)
+	}
+	if p, ok := reg.Lookup("gha"); !ok || p.Name() != "github-actions" {
+		t.Fatalf("Lookup(gha) = (%v, %v), want github-actions pack", p, ok)
+	}
 	if _, ok := reg.Lookup("unknown"); ok {
 		t.Fatalf("expected Lookup(unknown) to return false")
 	}
 
 	dir := t.TempDir()
-	for _, marker := range []string{"go.mod", "Cargo.toml", "tsconfig.json", "requirements.txt", "composer.json", "guardrails.config.php"} {
-		if err := os.WriteFile(filepath.Join(dir, marker), []byte(""), 0o644); err != nil {
+	for _, marker := range []string{"go.mod", "Cargo.toml", "tsconfig.json", "requirements.txt", "composer.json", "guardrails.config.php", "migrations/0001_init.sql", ".github/workflows/ci.yml"} {
+		full := filepath.Join(dir, filepath.FromSlash(marker))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(""), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

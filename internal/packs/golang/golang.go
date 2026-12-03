@@ -44,11 +44,15 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 	if ctx.Diff == nil {
 		return nil
 	}
-	var findings []packs.Finding
+	astFindings, astHandled := inspectFilesAST(ctx)
+	findings := append([]packs.Finding(nil), astFindings...)
 	lines := ctx.Diff.AddedLines
 	sprintfVars := make(map[string]map[string]bool)
 
 	for i, al := range lines {
+		if astHandled[al.Path] {
+			continue
+		}
 		norm := packs.NormalizePath(al.Path)
 		if packs.IsTestdata(norm) {
 			continue

@@ -32,6 +32,8 @@ var (
 	rsUnwrapRe      = regexp.MustCompile(`\.unwrap\s*\(\s*\)`)
 	rsPlaceholderRe = regexp.MustCompile(`\b(?:todo|unimplemented|dbg)!\s*\(`)
 	rsUnsafeBlockRe = regexp.MustCompile(`\bunsafe\s*\{`)
+	rsUnsafeTailRe  = regexp.MustCompile(`\bunsafe\s*$`)
+	rsOpenBraceHead = regexp.MustCompile(`^\s*\{`)
 	rsSafetyCommRe  = regexp.MustCompile(`(?i)//\s*SAFETY\s*:`)
 	rsCfgTestRe     = regexp.MustCompile(`#\[\s*cfg\s*\(\s*test\s*\)\s*\]`)
 	rsTestAttrRe    = regexp.MustCompile(`#\[\s*(?:\w+::)*test\s*\]`)
@@ -96,8 +98,8 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 			}
 		}
 
-		// 3. RS-UNSAFE-SAFETY (applies wherever unsafe { is added).
-		if rsUnsafeBlockRe.MatchString(noStr) {
+		// 3. RS-UNSAFE-SAFETY (applies wherever single-line or multi-line `unsafe {` is added).
+		if rsUnsafeBlockRe.MatchString(noStr) || isMultilineUnsafeBlock(ctx, lines, i, noStr, diskLinesCache) {
 			if !hasSafetyComment(ctx, lines, i, diskLinesCache) {
 				if !packs.IsSuppressed(ctx, i, "RS-UNSAFE-SAFETY") {
 					findings = append(findings, packs.Finding{
@@ -113,6 +115,39 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 	}
 
 	return findings
+}
+
+func isMultilineUnsafeBlock(ctx packs.CheckInput, lines []gitdiff.AddedLine, idx int, noStr string, diskCache map[string][]string) bool {
+	if !rsUnsafeTailRe.MatchString(noStr) {
+		return false
+	}
+	cur := lines[idx]
+	// Ignore `unsafe fn` / `unsafe trait` / `unsafe impl` on the next line; only `{` opens an unsafe block.
+	for j := idx + 1; j < len(lines) && j <= idx+4; j++ {
+		next := lines[j]
+		if next.Path != cur.Path || next.Line != lines[j-1].Line+1 {
+			break
+		}
+		nextClean := strings.TrimSpace(slop.StripRustLiterals(slop.StripRustSlashComments(next.Text)))
+		if nextClean == "" {
+			continue
+		}
+		return rsOpenBraceHead.MatchString(nextClean)
+	}
+	if fileLines, ok := getDiskLines(ctx.RepoDir, cur.Path, diskCache); ok {
+		limit := cur.Line + 3
+		if limit > len(fileLines) {
+			limit = len(fileLines)
+		}
+		for ln := cur.Line; ln < limit; ln++ {
+			nextClean := strings.TrimSpace(slop.StripRustLiterals(slop.StripRustSlashComments(fileLines[ln])))
+			if nextClean == "" {
+				continue
+			}
+			return rsOpenBraceHead.MatchString(nextClean)
+		}
+	}
+	return false
 }
 
 func hasSafetyComment(ctx packs.CheckInput, lines []gitdiff.AddedLine, idx int, diskCache map[string][]string) bool {

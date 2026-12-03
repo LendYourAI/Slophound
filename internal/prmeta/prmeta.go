@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/config"
 	"github.com/LendYourAI/slophound/internal/gitdiff"
 )
 
@@ -203,12 +204,37 @@ func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	if baseRef != "" || headRef != "" || rangeSpec != "" || repoDirSet {
-		hits := FindCodeownersHits(gitdiff.Options{
+		diffOpts := gitdiff.Options{
 			RepoDir:   repoDir,
 			BaseRef:   baseRef,
 			HeadRef:   headRef,
 			RangeSpec: rangeSpec,
-		})
+		}
+		cfg, cfgErr := config.Load(repoDir)
+		if cfgErr != nil {
+			fmt.Fprintf(stderr, "slophound pr-meta: load config: %v\n", cfgErr)
+			return 2
+		}
+		if cfg.RequireUIEvidence && len(cfg.UIPaths) > 0 {
+			diffRes, err := gitdiff.Inspect(diffOpts)
+			if err != nil {
+				fmt.Fprintf(stderr, "slophound pr-meta: inspect diff for ui_paths: %v\n", err)
+				return 2
+			}
+			var changed []string
+			for _, e := range diffRes.Entries {
+				if e.Path != "" {
+					changed = append(changed, e.Path)
+				}
+			}
+			if uiErrs := ValidateUIEvidence(body, changed, cfg); len(uiErrs) > 0 {
+				for _, e := range uiErrs {
+					fmt.Fprintf(stderr, "slophound pr-meta: %s\n", e)
+				}
+				return 1
+			}
+		}
+		hits := FindCodeownersHits(diffOpts)
 		for _, hit := range hits {
 			fmt.Fprintf(stdout, "slophound pr-meta: NOTE: CODEOWNERS review required for %s (rule: %s, owners: %s)\n", hit.Path, hit.Rule, hit.Owners)
 		}
@@ -292,6 +318,53 @@ func ValidateMetadata(title, branch, body string) []string {
 	}
 
 	return errs
+}
+
+var (
+	uiEvidenceLineRe = regexp.MustCompile(`(?im)^\s*(?:[-*]\s*)?(?:screenshots?|visual[\s_-]*proof|visual|ui[\s_-]*evidence)\s*:\s*(.+)$`)
+	uiImageRefRe     = regexp.MustCompile(`(?i)!\[[^\]]*\]\([^)]+\)|https?://\S+\.(?:png|jpe?g|webp|gif)\b|[A-Za-z0-9_./-]+\.(?:png|jpe?g|webp|gif)\b`)
+)
+
+// ValidateUIEvidence enforces screenshot/visual verification evidence in PR bodies
+// when require_ui_evidence is enabled and changed files match configured ui_paths globs.
+func ValidateUIEvidence(body string, changedPaths []string, cfg config.Config) []string {
+	if !cfg.RequireUIEvidence || len(cfg.UIPaths) == 0 || len(changedPaths) == 0 {
+		return nil
+	}
+	var matched []string
+	for _, p := range changedPaths {
+		norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"), "./")
+		for _, pat := range cfg.UIPaths {
+			if gitdiff.MatchGlob(pat, norm) {
+				matched = append(matched, norm)
+				break
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+
+	cleaned := htmlCommentRe.ReplaceAllString(body, "")
+	for _, m := range uiEvidenceLineRe.FindAllStringSubmatch(cleaned, -1) {
+		val := strings.TrimSpace(m[1])
+		low := strings.ToLower(val)
+		if val != "" && !placeholderRe.MatchString(val) &&
+			low != "none" && low != "n/a" && low != "na" && low != "skipped" && low != "todo" {
+			return nil
+		}
+	}
+	if sec, ok := extractH2Section(cleaned, "Visual Proof"); ok && strings.TrimSpace(sec) != "" && !placeholderRe.MatchString(sec) {
+		return nil
+	}
+	if sec, ok := extractH2Section(cleaned, "Screenshots"); ok && strings.TrimSpace(sec) != "" && !placeholderRe.MatchString(sec) {
+		return nil
+	}
+	if uiImageRefRe.MatchString(cleaned) {
+		return nil
+	}
+
+	return []string{fmt.Sprintf("UI file(s) changed (%s) require non-empty visual verification proof (Screenshots:/Visual Proof: or image artifact) when require_ui_evidence=true", strings.Join(matched, ", "))}
 }
 
 // FindCodeownersHits checks changed paths in opts against CODEOWNERS rules (informational).

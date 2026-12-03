@@ -85,7 +85,7 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 
 		// 1. PY-SHELL-INJECT.
 		if pySubprocessCallRe.MatchString(noComment) {
-			if hasArgInCall(lines, i, pyShellTrueRe, 8) {
+			if hasArgInCall(ctx.RepoDir, lines, i, pyShellTrueRe, 20) {
 				if !packs.IsSuppressed(ctx, i, "PY-SHELL-INJECT") {
 					findings = append(findings, packs.Finding{
 						RuleID:   "PY-SHELL-INJECT",
@@ -99,7 +99,7 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 		}
 
 		// 2. PY-UNSAFE-EVAL.
-		if msg := matchUnsafeEval(lines, i, noStr); msg != "" {
+		if msg := matchUnsafeEval(ctx.RepoDir, lines, i, noStr); msg != "" {
 			if !packs.IsSuppressed(ctx, i, "PY-UNSAFE-EVAL") {
 				findings = append(findings, packs.Finding{
 					RuleID:   "PY-UNSAFE-EVAL",
@@ -170,7 +170,7 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 	return findings
 }
 
-func matchUnsafeEval(lines []gitdiff.AddedLine, idx int, noStr string) string {
+func matchUnsafeEval(repoDir string, lines []gitdiff.AddedLine, idx int, noStr string) string {
 	switch {
 	case pyEvalRe.MatchString(noStr):
 		return "unsafe eval() call on dynamic input"
@@ -179,14 +179,14 @@ func matchUnsafeEval(lines []gitdiff.AddedLine, idx int, noStr string) string {
 	case pyPickleLoadsRe.MatchString(noStr):
 		return "unsafe pickle deserialization can execute arbitrary code"
 	case pyYamlLoadRe.MatchString(noStr):
-		if !hasArgInCall(lines, idx, pySafeLoaderRe, 5) {
+		if !hasArgInCall(repoDir, lines, idx, pySafeLoaderRe, 12) {
 			return "yaml.load() without Loader=SafeLoader allows arbitrary code execution"
 		}
 	}
 	return ""
 }
 
-func hasArgInCall(lines []gitdiff.AddedLine, startIdx int, re *regexp.Regexp, maxLookahead int) bool {
+func hasArgInCall(repoDir string, lines []gitdiff.AddedLine, startIdx int, re *regexp.Regexp, maxLookahead int) bool {
 	cur := lines[startIdx]
 	depth := 0
 	started := false
@@ -210,6 +210,33 @@ func hasArgInCall(lines []gitdiff.AddedLine, startIdx int, re *regexp.Regexp, ma
 				depth--
 				if depth <= 0 {
 					return false
+				}
+			}
+		}
+	}
+	// Fallback to disk file context if call spans unchanged context lines on disk.
+	if fileLines, ok := slop.ReadRepoLines(repoDir, cur.Path); ok && cur.Line >= 1 && cur.Line <= len(fileLines) {
+		depth = 0
+		started = false
+		limit := cur.Line - 1 + maxLookahead
+		if limit > len(fileLines) {
+			limit = len(fileLines)
+		}
+		for ln := cur.Line - 1; ln < limit; ln++ {
+			txt := slop.StripHashComments(fileLines[ln])
+			if re.MatchString(txt) {
+				return true
+			}
+			noStr := slop.StripQuotedLiterals(txt)
+			for k := 0; k < len(noStr); k++ {
+				if noStr[k] == '(' {
+					depth++
+					started = true
+				} else if noStr[k] == ')' && started {
+					depth--
+					if depth <= 0 {
+						return false
+					}
 				}
 			}
 		}

@@ -82,3 +82,31 @@ func TestPythonRulesPassFailAndIgnore(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonMultilineBalancedCallWindow(t *testing.T) {
+	lines := []gitdiff.AddedLine{
+		{Path: "app/cmd.py", Line: 1, Text: `subprocess.run(`},
+		{Path: "app/cmd.py", Line: 2, Text: `    cmd,`},
+		{Path: "app/cmd.py", Line: 3, Text: `    cwd="/tmp",`},
+		{Path: "app/cmd.py", Line: 4, Text: `    check=True,`},
+		{Path: "app/cmd.py", Line: 5, Text: `    capture_output=True,`},
+		{Path: "app/cmd.py", Line: 6, Text: `    text=True,`},
+		{Path: "app/cmd.py", Line: 7, Text: `    env=None,`},
+		{Path: "app/cmd.py", Line: 8, Text: `    timeout=30,`},
+		{Path: "app/cmd.py", Line: 9, Text: `    encoding="utf-8",`},
+		{Path: "app/cmd.py", Line: 10, Text: `    shell=True,`},
+		{Path: "app/cmd.py", Line: 11, Text: `)`},
+		{Path: "app/cmd.py", Line: 12, Text: `yaml.load(`},
+		{Path: "app/cmd.py", Line: 13, Text: `    raw_payload,`},
+		{Path: "app/cmd.py", Line: 14, Text: `)`},
+		{Path: "app/cmd.py", Line: 15, Text: `yaml.load(`},
+		{Path: "app/cmd.py", Line: 16, Text: `    raw_payload,`},
+		{Path: "app/cmd.py", Line: 17, Text: `    Loader=yaml.SafeLoader,`},
+		{Path: "app/cmd.py", Line: 18, Text: `)`},
+	}
+
+	findings := New().Check(packs.CheckInput{Diff: &gitdiff.DiffResult{AddedLines: lines}})
+	if len(findings) != 2 || findings[0].RuleID != "PY-SHELL-INJECT" || findings[0].Line != 1 || findings[1].RuleID != "PY-UNSAFE-EVAL" || findings[1].Line != 12 {
+		t.Fatalf("unexpected multiline python findings: %+v", findings)
+	}
+}

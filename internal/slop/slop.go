@@ -21,7 +21,9 @@ type Finding struct {
 
 // Options configures ScanWithOptions behavior.
 type Options struct {
-	RepoDir string
+	RepoDir     string
+	CustomRules []CustomRuleSpec
+	GlobMatcher func(glob, path string) bool
 }
 
 var (
@@ -92,7 +94,10 @@ func ScanWithOptions(res *gitdiff.DiffResult, opts Options) []Finding {
 	if res == nil {
 		return nil
 	}
-	return ScanLinesWithRepo(res.AddedLines, opts.RepoDir)
+	findings := ScanLinesWithRepo(res.AddedLines, opts.RepoDir)
+	findings = append(findings, scanConfigTamper(res.AddedLines, opts.RepoDir)...)
+	findings = append(findings, scanCustomRules(res.AddedLines, opts)...)
+	return findings
 }
 
 // ScanLines inspects a slice of AddedLine records without disk context.
@@ -432,16 +437,35 @@ func matchSwallow(lines []gitdiff.AddedLine, idx int) string {
 		return "empty except block swallows errors"
 	}
 
-	if idx+1 < len(lines) {
-		next := lines[idx+1]
-		if next.Path == cur.Path && next.Line == cur.Line+1 {
-			nextNoStr := StripQuotedLiterals(next.Text)
-			nextNoComment := StripSlashSlashComments(nextNoStr)
-			if swallowCatchOpenRe.MatchString(noComment) && swallowCloseBraceRe.MatchString(nextNoComment) {
+	if swallowCatchOpenRe.MatchString(noComment) {
+		for j := idx + 1; j < len(lines) && j <= idx+6; j++ {
+			next := lines[j]
+			if next.Path != cur.Path || next.Line != lines[j-1].Line+1 {
+				break
+			}
+			nextNoComment := StripSlashSlashComments(StripQuotedLiterals(next.Text))
+			if swallowCloseBraceRe.MatchString(nextNoComment) {
 				return "empty catch block swallows errors"
 			}
-			if swallowExceptOpenRe.MatchString(noStr) && swallowPassOnlyRe.MatchString(nextNoStr) {
+			trimmed := strings.TrimSpace(nextNoComment)
+			if trimmed != "" && !isSlashCommentLine(trimmed) {
+				break
+			}
+		}
+	}
+
+	if swallowExceptOpenRe.MatchString(noStr) {
+		for j := idx + 1; j < len(lines) && j <= idx+6; j++ {
+			next := lines[j]
+			if next.Path != cur.Path || next.Line != lines[j-1].Line+1 {
+				break
+			}
+			nextNoHash := StripHashComments(StripQuotedLiterals(next.Text))
+			if swallowPassOnlyRe.MatchString(nextNoHash) {
 				return "empty except block swallows errors"
+			}
+			if strings.TrimSpace(nextNoHash) != "" {
+				break
 			}
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/config"
 )
 
 func initPRRepo(t *testing.T) string {
@@ -234,5 +235,38 @@ func TestReviewPackSelfReviewBlockedAndFencedOutput(t *testing.T) {
 	})
 	if rc != 0 || !strings.Contains(out.String(), "`reviewer != author` verified") {
 		t.Fatalf("independent reviewer rc=%d err=%s out=%s", rc, errBuf.String(), out.String())
+	}
+}
+
+func TestValidateUIEvidence(t *testing.T) {
+	cfg := config.Config{
+		UIPaths:           []string{"public/**", "src/components/**"},
+		RequireUIEvidence: true,
+	}
+
+	// Non-UI path requires no visual proof.
+	if errs := ValidateUIEvidence("## Verification\nRAN: go test\n", []string{"internal/cli/cli.go"}, cfg); len(errs) != 0 {
+		t.Fatalf("expected no errors for non-UI path, got %v", errs)
+	}
+
+	// UI path without visual proof fails.
+	if errs := ValidateUIEvidence("## Verification\nRAN: go test\nRESULT: pass\n", []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
+		t.Fatalf("expected error for modified UI path without visual proof")
+	}
+
+	// Placeholder / "none" fails.
+	if errs := ValidateUIEvidence("Screenshots: none", []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
+		t.Fatalf("expected error for Screenshots: none")
+	}
+
+	// Concrete visual proof or image link passes.
+	for _, body := range []string{
+		"Screenshots: desktop & mobile verified in Playwright (see docs/shot.png)",
+		"## Visual Proof\nCaptured before/after renders cleanly.",
+		"Verified render: ![after](https://example.com/after.webp)",
+	} {
+		if errs := ValidateUIEvidence(body, []string{"src/components/Card.tsx"}, cfg); len(errs) != 0 {
+			t.Fatalf("expected valid visual proof %q to pass, got %v", body, errs)
+		}
 	}
 }

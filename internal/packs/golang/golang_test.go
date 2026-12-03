@@ -89,3 +89,75 @@ func TestGolangSQLSprintfChecksOnlyQueryArgument(t *testing.T) {
 		t.Fatalf("expected only line 4 to trigger GO-SQL-SPRINTF, got %+v", findings)
 	}
 }
+
+func TestGolangASTDiskInspectionAndComments(t *testing.T) {
+	dir := t.TempDir()
+	srcRel := "internal/svc/repo.go"
+	fullPath := filepath.Join(dir, filepath.FromSlash(srcRel))
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package svc
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+)
+
+// Documenting examples in comments must never fail:
+// panic("example"), context.TODO(), http.Get("https://example.com")
+func LoadUser(db *sql.DB, id string) {
+	msg := "db.Query(fmt.Sprintf(...)) http.DefaultClient panic(1) context.TODO()"
+	_ = msg
+	q := fmt.Sprintf("SELECT id FROM users WHERE id = %s", id)
+	_, _ = db.QueryContext(
+		context.Background(),
+		q,
+	)
+	_ = http.ListenAndServe(
+		":8080",
+		nil,
+	)
+	_ = context.TODO()
+	panic("unexpected")
+}
+
+func SafeHelper(db *sql.DB) {
+	q := "SELECT COUNT(*) FROM users"
+	_, _ = db.ExecContext(context.Background(), q)
+}
+`
+	if err := os.WriteFile(fullPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var added []gitdiff.AddedLine
+	for i := 1; i <= 32; i++ {
+		added = append(added, gitdiff.AddedLine{Path: srcRel, Line: i, Text: "synthetic"})
+	}
+
+	findings := New().Check(packs.CheckInput{
+		RepoDir: dir,
+		Diff:    &gitdiff.DiffResult{AddedLines: added},
+	})
+
+	want := []struct {
+		rule string
+		line int
+	}{
+		{"GO-SQL-SPRINTF", 16},
+		{"GO-DEFAULT-HTTP", 20},
+		{"GO-TODO-CONTEXT", 24},
+		{"GO-PROD-PANIC", 25},
+	}
+	if len(findings) != len(want) {
+		t.Fatalf("got %d findings, want %d:\n%+v", len(findings), len(want), findings)
+	}
+	for i, w := range want {
+		if findings[i].RuleID != w.rule || findings[i].Line != w.line {
+			t.Fatalf("finding[%d] = %+v, want %+v", i, findings[i], w)
+		}
+	}
+}
