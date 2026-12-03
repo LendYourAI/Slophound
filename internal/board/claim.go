@@ -246,7 +246,7 @@ func RunClaim(args []string, deps Deps) int {
 
 	if resume {
 		if _, _, err := runGit(deps, "show-ref", "--verify", "--quiet", "refs/heads/"+branchName); err == nil {
-			if _, errOut, err := runGit(deps, "checkout", "--", branchName); err != nil {
+			if _, errOut, err := runGit(deps, "checkout", branchName, "--"); err != nil {
 				fmt.Fprintf(deps.Stderr, "slophound claim: git checkout %s: %s\n", branchName, errMsg(err, errOut))
 				return 1
 			}

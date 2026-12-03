@@ -226,6 +226,7 @@ func TestOfflineLocalClaimCreatesGitBranchAndContext(t *testing.T) {
 	runGit("commit", "-q", "-m", "chore: init")
 
 	manifestPath := writeTestPlanManifest(t, repoDir)
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	runApp := func(args ...string) (int, string, string) {
 		var out, errBuf bytes.Buffer
 		app := &App{
@@ -234,6 +235,7 @@ func TestOfflineLocalClaimCreatesGitBranchAndContext(t *testing.T) {
 			Stderr:  &errBuf,
 			Runner:  gitOnlyRunner{},
 			WorkDir: repoDir,
+			Now:     func() time.Time { return now },
 		}
 		rc := app.Run(args)
 		return rc, out.String(), errBuf.String()
@@ -241,6 +243,9 @@ func TestOfflineLocalClaimCreatesGitBranchAndContext(t *testing.T) {
 
 	if rc, _, errOut := runApp("plan", "apply", "--local", manifestPath); rc != 0 {
 		t.Fatalf("plan apply --local failed: %s", errOut)
+	}
+	if rc, _, errOut := runApp("claim", "--base", "bad ref", "1"); rc != 2 {
+		t.Fatalf("expected invalid --base to exit 2, got %d (%s)", rc, errOut)
 	}
 	if rc, _, errOut := runApp("claim", "1"); rc != 0 {
 		t.Fatalf("claim 1 failed: %s", errOut)
@@ -259,5 +264,26 @@ func TestOfflineLocalClaimCreatesGitBranchAndContext(t *testing.T) {
 	}
 	if !strings.HasPrefix(ctxRep.Branch, "feat/1-") {
 		t.Fatalf("expected checked-out branch feat/1-..., got %q", ctxRep.Branch)
+	}
+
+	// Switch back to main, expire the claim, and verify `claim 1 --resume` checks out the existing branch.
+	runGit("checkout", "main", "-q")
+	now = now.Add(4 * time.Hour)
+	if rc, _, errOut := runApp("sweep"); rc != 0 {
+		t.Fatalf("sweep failed: %s", errOut)
+	}
+	if rc, _, errOut := runApp("claim", "1", "--resume"); rc != 0 {
+		t.Fatalf("claim 1 --resume failed: %s", errOut)
+	}
+	rc, out, errOut = runApp("context", "--format", "json")
+	if rc != 0 {
+		t.Fatalf("context after resume failed: %s", errOut)
+	}
+	var resumedCtx ContextReport
+	if err := json.Unmarshal([]byte(out), &resumedCtx); err != nil {
+		t.Fatalf("parse resumed context JSON: %v\n%s", err, out)
+	}
+	if resumedCtx.TaskStatus != "active" || resumedCtx.Branch != ctxRep.Branch {
+		t.Fatalf("expected resumed active task on %q, got %+v", ctxRep.Branch, resumedCtx)
 	}
 }

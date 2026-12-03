@@ -104,6 +104,15 @@ func runLocalClaim(
 		return 2
 	}
 
+	inGitRepo := false
+	if _, _, gitErr := runGit(deps, "rev-parse", "--is-inside-work-tree"); gitErr == nil {
+		inGitRepo = true
+		if _, _, err := runGit(deps, "check-ref-format", "--branch", baseBranch); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound claim: invalid --base branch: %s\n", baseBranch)
+			return 2
+		}
+	}
+
 	if !noSweep {
 		if rc := execLocalSweep(deps, cfg, nowTime, false); rc != 0 {
 			return rc
@@ -163,7 +172,7 @@ func runLocalClaim(
 		return 2
 	}
 
-	if _, _, gitErr := runGit(deps, "rev-parse", "--is-inside-work-tree"); gitErr == nil {
+	if inGitRepo {
 		if err := checkoutLocalClaimBranch(deps, branchName, baseBranch, resume); err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
 			return 1
@@ -231,7 +240,7 @@ func runLocalClaim(
 func checkoutLocalClaimBranch(deps Deps, branchName, baseBranch string, resume bool) error {
 	if resume {
 		if _, _, err := runGit(deps, "show-ref", "--verify", "--quiet", "refs/heads/"+branchName); err == nil {
-			if _, errOut, err := runGit(deps, "checkout", "--", branchName); err != nil {
+			if _, errOut, err := runGit(deps, "checkout", branchName, "--"); err != nil {
 				return fmt.Errorf("git checkout %s: %s", branchName, errMsg(err, errOut))
 			}
 			return nil
