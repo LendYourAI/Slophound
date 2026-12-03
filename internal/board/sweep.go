@@ -84,72 +84,73 @@ func execSweep(deps Deps, explicitRepo, nowArg string, dryRun bool) int {
 	}
 
 	activeNums := collectIssueNumbers(inProg, paused)
-	if len(activeNums) == 0 {
-		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
-		return 0
-	}
-
-	branchDates, err := fetchActiveBranchDates(deps, repo, activeNums)
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
-		return 1
-	}
-
-	records := evaluateSweepRecords(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused, branchDates)
 	expiredCount := 0
-	for _, rec := range records {
-		if !rec.Expired {
-			continue
-		}
-		expiredCount++
-		var auditMsg string
-		if len(rec.Branches) > 0 {
-			auditMsg = fmt.Sprintf(
-				"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch(es): %s.",
-				rec.TTLHours,
-				strings.Join(rec.Branches, ","),
-			)
-		} else {
-			auditMsg = fmt.Sprintf(
-				"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch/PR (if any) remains available for reference.",
-				rec.TTLHours,
-			)
-		}
-
-		if dryRun {
-			branchStr := "none"
-			if len(rec.Branches) > 0 {
-				branchStr = strings.Join(rec.Branches, ",")
-			}
-			fmt.Fprintf(deps.Stdout, "[dry-run] would expire #%d (%s, branches=%s)\n", rec.Number, rec.StatusLabel, branchStr)
-			continue
-		}
-
-		if err := postIssueComment(deps, repo, rec.Number, auditMsg); err != nil {
+	if len(activeNums) > 0 {
+		branchDates, err := fetchActiveBranchDates(deps, repo, activeNums)
+		if err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
 			return 1
 		}
 
-		editArgs := []string{
-			"issue", "edit", strconv.Itoa(rec.Number),
-			"--repo", repo,
-			"--remove-label", rec.StatusLabel,
-			"--add-label", "status:ready",
-		}
-		for _, login := range rec.Assignees {
-			if login != "" {
-				editArgs = append(editArgs, "--remove-assignee", login)
+		records := evaluateSweepRecords(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused, branchDates)
+		for _, rec := range records {
+			if !rec.Expired {
+				continue
 			}
+			expiredCount++
+			var auditMsg string
+			if len(rec.Branches) > 0 {
+				auditMsg = fmt.Sprintf(
+					"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch(es): %s.",
+					rec.TTLHours,
+					strings.Join(rec.Branches, ","),
+				)
+			} else {
+				auditMsg = fmt.Sprintf(
+					"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch/PR (if any) remains available for reference.",
+					rec.TTLHours,
+				)
+			}
+
+			if dryRun {
+				branchStr := "none"
+				if len(rec.Branches) > 0 {
+					branchStr = strings.Join(rec.Branches, ",")
+				}
+				fmt.Fprintf(deps.Stdout, "[dry-run] would expire #%d (%s, branches=%s)\n", rec.Number, rec.StatusLabel, branchStr)
+				continue
+			}
+
+			if err := postIssueComment(deps, repo, rec.Number, auditMsg); err != nil {
+				fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+				return 1
+			}
+
+			editArgs := []string{
+				"issue", "edit", strconv.Itoa(rec.Number),
+				"--repo", repo,
+				"--remove-label", rec.StatusLabel,
+				"--add-label", "status:ready",
+			}
+			for _, login := range rec.Assignees {
+				if login != "" {
+					editArgs = append(editArgs, "--remove-assignee", login)
+				}
+			}
+			if _, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", editArgs...); err != nil {
+				fmt.Fprintf(deps.Stderr, "slophound sweep: gh issue edit #%d: %s\n", rec.Number, errMsg(err, errOut))
+				return 1
+			}
+			fmt.Fprintf(deps.Stdout, "slophound sweep: expired #%d -> status:ready\n", rec.Number)
 		}
-		if _, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", editArgs...); err != nil {
-			fmt.Fprintf(deps.Stderr, "slophound sweep: gh issue edit #%d: %s\n", rec.Number, errMsg(err, errOut))
-			return 1
-		}
-		fmt.Fprintf(deps.Stdout, "slophound sweep: expired #%d -> status:ready\n", rec.Number)
 	}
 
 	if expiredCount == 0 {
 		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
+	}
+	if _, err := ExecUnblock(deps, repo, dryRun); err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound sweep: unblock check failed: %v\n", err)
+		return 1
 	}
 	return 0
 }

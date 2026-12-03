@@ -71,6 +71,7 @@ var githubLabels = []struct {
 	{"status:in-progress", "1D76DB", "Actively worked with 3h lease"},
 	{"status:needs-review", "D93F0B", "Ready for independent second-AI PR review"},
 	{"status:paused-quota", "FBCA04", "Paused on AI quota window with 6h hold"},
+	{"status:blocked", "6E7781", "Waiting on prerequisite dependency issues"},
 	{"status:changes-requested", "B60205", "Independent review requested fixes"},
 	{"status:approved", "2EA44F", "Approved by independent AI review"},
 	{"status:blocked-human", "D73A4A", "Escalated to human CODEOWNERS after 3 review rounds"},

@@ -43,6 +43,7 @@ type StatusReport struct {
 	Now          string        `json:"now"`
 	Issues       []StatusIssue `json:"issues"`
 	PullRequests []StatusPR    `json:"pull_requests"`
+	Next         string        `json:"next,omitempty"`
 }
 
 type ghPR struct {
@@ -63,6 +64,7 @@ var (
 		"status:changes-requested",
 		"status:approved",
 		"status:blocked-human",
+		"status:blocked",
 		"status:ready",
 	}
 	statusPRLabelSet = map[string]bool{
@@ -222,6 +224,9 @@ func RunStatus(args []string, deps Deps) int {
 		Issues:       statusIssues,
 		PullRequests: prs,
 	}
+	if deps.NextHint != nil {
+		report.Next = deps.NextHint(report)
+	}
 
 	if format == "json" {
 		enc := json.NewEncoder(deps.Stdout)
@@ -370,6 +375,9 @@ func renderStatusText(w io.Writer, rep StatusReport) {
 				pr.Number, pr.Status, author, pr.HeadRefName, truncateText(pr.Title, 60))
 		}
 		_ = tw.Flush()
+	}
+	if strings.TrimSpace(rep.Next) != "" {
+		fmt.Fprintf(w, "\nNext: %s\n", rep.Next)
 	}
 }
 

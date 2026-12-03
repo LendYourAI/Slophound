@@ -16,11 +16,13 @@ const defaultProtocolVersion = "2024-11-05"
 
 // ToolHandlers connects MCP tool invocations to Slophound commands without exiting the process.
 type ToolHandlers struct {
-	Check      func(args json.RawMessage, workDir string) (string, bool, error)
-	Status     func(args json.RawMessage, workDir string) (string, bool, error)
-	Doctor     func(args json.RawMessage, workDir string) (string, bool, error)
-	ReviewPack func(args json.RawMessage, workDir string) (string, bool, error)
-	ReviewGate func(args json.RawMessage, workDir string) (string, bool, error)
+	Check       func(args json.RawMessage, workDir string) (string, bool, error)
+	Status      func(args json.RawMessage, workDir string) (string, bool, error)
+	Doctor      func(args json.RawMessage, workDir string) (string, bool, error)
+	ReviewPack  func(args json.RawMessage, workDir string) (string, bool, error)
+	ReviewGate  func(args json.RawMessage, workDir string) (string, bool, error)
+	PlanCheck   func(args json.RawMessage, workDir string) (string, bool, error)
+	PlanPreview func(args json.RawMessage, workDir string) (string, bool, error)
 }
 
 // Config configures the stdio JSON-RPC 2.0 MCP server.
@@ -61,6 +63,15 @@ type toolCallParams struct {
 // ConfineDir verifies that candidate resolves inside rootDir without symlink escape.
 // An empty candidate resolves to rootDir.
 func ConfineDir(rootDir, candidate string) (string, error) {
+	return confineTarget(rootDir, candidate, true, true, "repo_dir")
+}
+
+// ConfineFile verifies that candidate is a non-empty file path resolving inside rootDir without symlink escape.
+func ConfineFile(rootDir, candidate string) (string, error) {
+	return confineTarget(rootDir, candidate, false, false, "file")
+}
+
+func confineTarget(rootDir, candidate string, allowEmpty, wantDir bool, fieldName string) (string, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		rootDir = "."
 	}
@@ -75,6 +86,9 @@ func ConfineDir(rootDir, candidate string) (string, error) {
 
 	target := strings.TrimSpace(candidate)
 	if target == "" || target == "." {
+		if !allowEmpty {
+			return "", fmt.Errorf("%s is required", fieldName)
+		}
 		return rootReal, nil
 	}
 	if !filepath.IsAbs(target) {
@@ -82,22 +96,28 @@ func ConfineDir(rootDir, candidate string) (string, error) {
 	}
 	cleaned := filepath.Clean(target)
 	if preRel, rErr := filepath.Rel(rootReal, cleaned); rErr != nil || preRel == ".." || strings.HasPrefix(preRel, ".."+string(filepath.Separator)) || filepath.IsAbs(preRel) {
-		return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root", candidate)
+		return "", fmt.Errorf("%s %q resolves outside MCP workspace root", fieldName, candidate)
 	}
 	targetReal, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
-		return "", fmt.Errorf("resolve repo_dir %q: %w", candidate, err)
+		return "", fmt.Errorf("resolve %s %q: %w", fieldName, candidate, err)
 	}
 	info, err := os.Stat(targetReal)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("repo_dir %q is not an accessible directory", candidate)
+	if err != nil {
+		return "", fmt.Errorf("%s %q is not accessible: %w", fieldName, candidate, err)
+	}
+	if wantDir && !info.IsDir() {
+		return "", fmt.Errorf("%s %q is not an accessible directory", fieldName, candidate)
+	}
+	if !wantDir && info.IsDir() {
+		return "", fmt.Errorf("%s %q is a directory, expected a file", fieldName, candidate)
 	}
 	rel, err := filepath.Rel(rootReal, targetReal)
 	if err != nil {
-		return "", fmt.Errorf("confine repo_dir %q: %w", candidate, err)
+		return "", fmt.Errorf("confine %s %q: %w", fieldName, candidate, err)
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root", candidate)
+		return "", fmt.Errorf("%s %q resolves outside MCP workspace root", fieldName, candidate)
 	}
 	return targetReal, nil
 }
@@ -299,6 +319,10 @@ func dispatchToolCall(name string, args json.RawMessage, cfg Config) (string, bo
 		handler = cfg.Handlers.ReviewPack
 	case "slophound_review_gate":
 		handler = cfg.Handlers.ReviewGate
+	case "slophound_plan_check":
+		handler = cfg.Handlers.PlanCheck
+	case "slophound_plan_preview":
+		handler = cfg.Handlers.PlanPreview
 	default:
 		return "", false, fmt.Errorf("unknown tool %q", name)
 	}
@@ -306,77 +330,4 @@ func dispatchToolCall(name string, args json.RawMessage, cfg Config) (string, bo
 		return "", false, fmt.Errorf("tool handler %q is not configured", name)
 	}
 	return handler(trimmedArgs, cfg.WorkDir)
-}
-
-func toolDefinitions() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        "slophound_check",
-			"description": "Inspect staged or git-diff changes for AI slop, secrets, path violations, config weakening, and stack-specific hazards.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"base":       map[string]any{"type": "string", "description": "Base git ref for diff comparison"},
-					"head":       map[string]any{"type": "string", "description": "Head git ref for diff comparison"},
-					"staged":     map[string]any{"type": "boolean", "description": "Inspect staged index diff (--staged)"},
-					"skip_paths": map[string]any{"type": "boolean", "description": "Skip allowed/protected/held path checks"},
-					"packs":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Explicit language/surface packs"},
-					"format":     map[string]any{"type": "string", "enum": []string{"text", "json", "github"}, "description": "Output format (default text)"},
-					"repo_dir":   map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
-				},
-			},
-		},
-		{
-			"name":        "slophound_status",
-			"description": "Report current repository task-board issue leases, paused-quota expiries, and PR review queues.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"repo":     map[string]any{"type": "string", "description": "GitHub repository owner/name"},
-					"format":   map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default json)"},
-					"repo_dir": map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
-				},
-			},
-		},
-		{
-			"name":        "slophound_doctor",
-			"description": "Audit local repository readiness: git, gh auth, .slophound.json, stack packs, git hooks, IDE rules, Claude hooks, and MCP config.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"repo_dir": map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
-					"format":   map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default json)"},
-				},
-			},
-		},
-		{
-			"name":        "slophound_review_pack",
-			"description": "Build a prompt-injection-fenced PR review dossier with metadata checks and local diff summary.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"pr"},
-				"properties": map[string]any{
-					"pr":              map[string]any{"type": "integer", "description": "Pull request number"},
-					"repo":            map[string]any{"type": "string", "description": "GitHub repository owner/name"},
-					"allow_same_user": map[string]any{"type": "boolean", "description": "Allow dossier generation when reviewer matches author"},
-					"repo_dir":        map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
-				},
-			},
-		},
-		{
-			"name":        "slophound_review_gate",
-			"description": "Evaluate bounded 3-round convergence, checked HEAD match, defect count, NIT tracking, and circuit breaker state on a PR.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"pr"},
-				"properties": map[string]any{
-					"pr":         map[string]any{"type": "integer", "description": "Pull request number"},
-					"repo":       map[string]any{"type": "string", "description": "GitHub repository owner/name"},
-					"max_rounds": map[string]any{"type": "integer", "description": "Maximum review rounds before CIRCUIT-BREAKER (default 3)"},
-					"format":     map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default json)"},
-					"repo_dir":   map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
-				},
-			},
-		},
-	}
 }

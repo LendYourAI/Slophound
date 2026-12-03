@@ -83,7 +83,7 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 	}
 	allCmds := []string{
 		"init", "sweep", "claim", "ping", "pause", "status",
-		"check", "pr-meta", "review-pack", "review-gate", "mcp", "contract", "verify",
+		"check", "pr-meta", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
 		"sync", "hook", "doctor",
 	}
 	for _, cmd := range allCmds {
@@ -577,5 +577,121 @@ func TestCLIMCPStatusReviewPackAndReviewGateBridge(t *testing.T) {
 	}
 	if !strings.Contains(lines[3], `-32602`) || !strings.Contains(lines[3], "max_rounds must be a positive integer") {
 		t.Fatalf("expected -32602 for max_rounds=0, got: %s", lines[3])
+	}
+}
+
+func TestComputeNextHintAndBareCLINext(t *testing.T) {
+	// 1. Uninitialized repo suggests slophound init.
+	empty := t.TempDir()
+	if got := ComputeNextHint(empty, doctorMockRunner{}, nil); !strings.Contains(got, "slophound init") {
+		t.Fatalf("expected init hint on empty dir, got %q", got)
+	}
+
+	// Bare CLI prints Next: hint on stderr alongside usage.
+	var bareOut, bareErr bytes.Buffer
+	bareApp := &App{Stdout: &bareOut, Stderr: &bareErr, Runner: doctorMockRunner{}, WorkDir: empty}
+	if code := bareApp.Run(nil); code != 2 {
+		t.Fatalf("bare Run code = %d, want 2", code)
+	}
+	if !strings.Contains(bareErr.String(), "Next: Run 'slophound init'") {
+		t.Fatalf("expected Next: hint in bare usage stderr, got:\n%s", bareErr.String())
+	}
+
+	// 2. Initialized repo with ready issue recommends slophound claim <N>.
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, ".slophound.json", `{"packs":["go"]}`+"\n")
+	runGitCLI(t, dir, "add", ".slophound.json")
+	runGitCLI(t, dir, "commit", "-q", "-m", "chore: init")
+	rep := &board.StatusReport{
+		Issues: []board.StatusIssue{{Number: 42, Status: "status:ready"}},
+	}
+	if got := ComputeNextHint(dir, board.ExecRunner{}, rep); !strings.Contains(got, "slophound claim 42") {
+		t.Fatalf("expected claim 42 hint, got %q", got)
+	}
+
+	// 3. Initialized clean main with 0 open tasks & PLAN.md recommends create-tasks; without PLAN.md recommends shape-plan.
+	noPlan := ComputeNextHint(dir, board.ExecRunner{}, &board.StatusReport{})
+	if !strings.Contains(noPlan, "shape-plan") {
+		t.Fatalf("expected shape-plan hint, got %q", noPlan)
+	}
+	writeFileCLI(t, dir, "PLAN.md", "# Plan\n")
+	withPlan := ComputeNextHint(dir, board.ExecRunner{}, &board.StatusReport{})
+	if !strings.Contains(withPlan, "create-tasks") {
+		t.Fatalf("expected create-tasks hint, got %q", withPlan)
+	}
+
+	// 4. Dirty feature branch recommends slophound check.
+	runGitCLI(t, dir, "checkout", "-b", "feat/42-demo", "-q")
+	writeFileCLI(t, dir, "work.go", "package work\n")
+	if got := ComputeNextHint(dir, board.ExecRunner{}, rep); !strings.Contains(got, "slophound check") {
+		t.Fatalf("expected slophound check hint on dirty feature branch, got %q", got)
+	}
+}
+
+func TestCLIMCPPlanCheckAndPreviewBridge(t *testing.T) {
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, ".slophound.json", `{"packs":["go"]}`+"\n")
+	manifest := `{
+  "plan_version": 1,
+  "plan_title": "MCP Plan Test",
+  "slices": [
+    {
+      "id": "S1",
+      "title": "Spine types",
+      "type": "feat",
+      "objective": "Add core types cleanly",
+      "expected_outcome": "Compiled types and unit tests",
+      "acceptance_criteria": ["Core types compile"],
+      "invariants": ["I1: Strict types"],
+      "allowed_paths": ["internal/core/*.go", "internal/core/core_test.go"],
+      "estimated_files": 2,
+      "estimated_loc": 120
+    },
+    {
+      "id": "S2",
+      "title": "Service slice",
+      "type": "feat",
+      "objective": "Add service handler",
+      "expected_outcome": "Working handler",
+      "acceptance_criteria": ["Handler tested"],
+      "invariants": ["I2: Validated inputs"],
+      "allowed_paths": ["internal/svc/*.go", "internal/svc/svc_test.go"],
+      "dependencies": ["S1"],
+      "estimated_files": 3,
+      "estimated_loc": 180
+    }
+  ]
+}`
+	writeFileCLI(t, dir, "slices.json", manifest+"\n")
+
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slophound_plan_check","arguments":{"file":"slices.json"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slophound_plan_preview","arguments":{"file":"slices.json","format":"markdown"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slophound_plan_check","arguments":{"file":"../outside.json"}}}`,
+	}, "\n") + "\n"
+
+	var out, errBuf bytes.Buffer
+	app := &App{
+		Stdin:   strings.NewReader(reqs),
+		Stdout:  &out,
+		Stderr:  &errBuf,
+		Runner:  &mockCLIBoardRunner{},
+		WorkDir: dir,
+	}
+	if code := app.Run([]string{"mcp"}); code != 0 {
+		t.Fatalf("mcp code=%d err=%s", code, errBuf.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("got %d responses, want 3:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"isError":false`) || !strings.Contains(lines[0], `\"ok\": true`) {
+		t.Fatalf("slophound_plan_check failed: %s", lines[0])
+	}
+	if !strings.Contains(lines[1], `"isError":false`) || !strings.Contains(lines[1], "flowchart LR") {
+		t.Fatalf("slophound_plan_preview failed: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `-32602`) || !strings.Contains(lines[2], "outside MCP workspace root") {
+		t.Fatalf("expected confinement error for ../outside.json, got: %s", lines[2])
 	}
 }

@@ -89,7 +89,7 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 	if parsed[7].Error != nil || string(parsed[7].ID) != "2" {
 		t.Fatalf("expected ping response id=2 (notification must be silent), got %s", rawResps[7])
 	}
-	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_review_gate") {
+	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_review_gate") || !strings.Contains(rawResps[8], "slophound_plan_check") || !strings.Contains(rawResps[8], "slophound_plan_preview") {
 		t.Fatalf("tools/list missing expected tools: %s", rawResps[8])
 	}
 	if !strings.Contains(rawResps[9], "slophound check: PASS") || !strings.Contains(rawResps[9], `"isError":false`) {
@@ -127,6 +127,33 @@ func TestConfineDirAcceptsSubdirAndRejectsOutside(t *testing.T) {
 	if err := os.Symlink(outside, linkPath); err == nil {
 		if _, err := ConfineDir(root, "escape-link"); err == nil {
 			t.Fatalf("expected error for symlink escaping root")
+		}
+	}
+}
+
+func TestConfineFileAcceptsRegularFileAndRejectsEscapesAndDirs(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	outFile := filepath.Join(outside, "secret.json")
+	if err := os.WriteFile(outFile, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "plans")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	planFile := filepath.Join(sub, "slices.json")
+	if err := os.WriteFile(planFile, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ConfineFile(root, "plans/slices.json")
+	if err != nil || !strings.HasSuffix(got, filepath.Join("plans", "slices.json")) {
+		t.Fatalf("ConfineFile(plans/slices.json) = (%q, %v)", got, err)
+	}
+	for _, bad := range []string{"", ".", "plans", "../secret.json", outFile} {
+		if _, err := ConfineFile(root, bad); err == nil {
+			t.Fatalf("ConfineFile(%q) expected error, got nil", bad)
 		}
 	}
 }
