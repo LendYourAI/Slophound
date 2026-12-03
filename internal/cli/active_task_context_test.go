@@ -261,3 +261,94 @@ func TestCLIMCPContextToolBridge(t *testing.T) {
 		t.Fatalf("expected confinement error on ../outside, got %s", lines[2])
 	}
 }
+
+func TestCheckAndContextRelativeRepoDir(t *testing.T) {
+	parentDir := t.TempDir()
+	repo := filepath.Join(parentDir, "myrepo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitCLI(t, repo, "init", "-q")
+	runGitCLI(t, repo, "config", "user.name", "Slophound Test")
+	runGitCLI(t, repo, "config", "user.email", "test@slophound.local")
+	writeFileCLI(t, repo, "README.md", "# Demo\n")
+	writeFileCLI(t, repo, ".gitignore", ".slophound/active-task.json\n")
+	writeFileCLI(t, repo, ".slophound.json", `{
+  "version": 1,
+  "allowed_paths": ["internal/**"],
+  "protected_paths": [".slophound.json"],
+  "held_paths": []
+}`)
+	runGitCLI(t, repo, "add", "README.md", ".gitignore", ".slophound.json")
+	runGitCLI(t, repo, "commit", "-q", "-m", "chore: init")
+	runGitCLI(t, repo, "checkout", "-q", "-b", "feat/43-relative")
+
+	if err := board.WriteActiveTask(repo, board.ActiveTask{
+		Issue:        43,
+		Title:        "feat: relative repo dir",
+		Branch:       "feat/43-relative",
+		AllowedPaths: []string{"internal/cli/**"},
+	}); err != nil {
+		t.Fatalf("WriteActiveTask: %v", err)
+	}
+
+	writeFileCLI(t, repo, "internal/other/bad.go", "package other\n")
+	runGitCLI(t, repo, "add", "internal/other/bad.go")
+
+	// Case 1: app.WorkDir = parentDir with relative --repo-dir myrepo.
+	var out, errBuf bytes.Buffer
+	appWithWD := NewApp(&out, &errBuf)
+	appWithWD.WorkDir = parentDir
+	if code := appWithWD.Run([]string{"check", "--repo-dir", "myrepo", "--staged", "--format", "json"}); code != 1 {
+		t.Fatalf("expected active-task check failure with WorkDir+relative --repo-dir, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+	var repWD Report
+	if err := json.Unmarshal(out.Bytes(), &repWD); err != nil {
+		t.Fatalf("unmarshal check json: %v\n%s", err, out.String())
+	}
+	if repWD.ActiveTask == nil || repWD.ActiveTask.Issue != 43 || len(repWD.Findings) == 0 || repWD.Findings[0].RuleID != "allowed-path" {
+		t.Fatalf("expected active-task allowed-path finding, got %+v", repWD)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := appWithWD.Run([]string{"context", "--repo-dir", "myrepo", "--format", "json"}); code != 0 {
+		t.Fatalf("context with WorkDir+relative --repo-dir rc=%d err=%s", code, errBuf.String())
+	}
+	var ctxWD ContextReport
+	if err := json.Unmarshal(out.Bytes(), &ctxWD); err != nil {
+		t.Fatalf("unmarshal context json: %v\n%s", err, out.String())
+	}
+	if ctxWD.Branch != "feat/43-relative" || ctxWD.TaskStatus != "active" || !ctxWD.Git.Available || ctxWD.Git.Staged != 1 {
+		t.Fatalf("unexpected context with WorkDir+relative --repo-dir: %+v", ctxWD)
+	}
+
+	// Case 2: real process cwd = parentDir with relative --repo-dir myrepo (tests relative cmd.Dir without double -C).
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(parentDir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	out.Reset()
+	errBuf.Reset()
+	appCWD := NewApp(&out, &errBuf)
+	if code := appCWD.Run([]string{"check", "--repo-dir", "myrepo", "--staged", "--format", "json"}); code != 1 {
+		t.Fatalf("expected active-task check failure from parent cwd, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := appCWD.Run([]string{"context", "--repo-dir", "myrepo", "--format", "json"}); code != 0 {
+		t.Fatalf("context from parent cwd rc=%d err=%s", code, errBuf.String())
+	}
+	var ctxCWD ContextReport
+	if err := json.Unmarshal(out.Bytes(), &ctxCWD); err != nil {
+		t.Fatalf("unmarshal cwd context json: %v\n%s", err, out.String())
+	}
+	if ctxCWD.Branch != "feat/43-relative" || ctxCWD.TaskStatus != "active" || !ctxCWD.Git.Available || ctxCWD.Git.Staged != 1 {
+		t.Fatalf("unexpected cwd context: %+v", ctxCWD)
+	}
+}

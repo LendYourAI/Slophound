@@ -196,6 +196,8 @@ func (a *App) runCheck(args []string) int {
 		return 2
 	}
 
+	repoDir = resolveCLIRepoDir(a.WorkDir, repoDir)
+
 	start := time.Now()
 	cfg, err := config.Load(repoDir)
 	if err != nil {

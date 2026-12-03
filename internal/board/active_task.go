@@ -38,7 +38,7 @@ type ActiveTask struct {
 var (
 	contractHeadingRe = regexp.MustCompile(`^#{1,6}\s+(.+?)\s*$`)
 	contractFenceRe   = regexp.MustCompile(`^(\x60{3,}|~{3,})(.*)$`)
-	contractKeyRe     = regexp.MustCompile(`^(?:\*\*([A-Za-z_ ]+)\*\*|([A-Za-z_ ]+))\s*:\s*(.*)$`)
+	contractKeyRe     = regexp.MustCompile(`^(?:\*\*([A-Za-z_ ]+?)(?::\*\*|\*\*\s*:)|([A-Za-z_ ]+)\s*:)\s*(.*)$`)
 	contractCheckRe   = regexp.MustCompile(`^[-*]\s+\[[xX ]\]\s*`)
 	contractBulletRe  = regexp.MustCompile(`^[-*]\s+`)
 	contractNumRe     = regexp.MustCompile(`^\d+\.\s+`)

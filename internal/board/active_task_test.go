@@ -79,6 +79,18 @@ protected_paths: go.mod, .github/workflows/**`
 		if !reflect.DeepEqual(p2, []string{"go.mod", ".github/workflows/**"}) {
 			t.Fatalf("inline protected = %v", p2)
 		}
+
+		boldColonBody := `- **allowed_paths:**
+  - internal/cli/**
+- **protected_paths:**
+  - go.mod`
+		a3, p3, _ := ParseIssueContract(boldColonBody)
+		if !reflect.DeepEqual(a3, []string{"internal/cli/**"}) {
+			t.Fatalf("bold-colon allowed = %v", a3)
+		}
+		if !reflect.DeepEqual(p3, []string{"go.mod"}) {
+			t.Fatalf("bold-colon protected = %v", p3)
+		}
 	})
 }
 

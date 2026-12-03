@@ -13,6 +13,17 @@ import (
 	"github.com/LendYourAI/slophound/internal/board"
 )
 
+func resolveCLIRepoDir(workDir, repoDir string) string {
+	dir := strings.TrimSpace(repoDir)
+	if dir == "" {
+		dir = "."
+	}
+	if wd := strings.TrimSpace(workDir); wd != "" && !filepath.IsAbs(dir) {
+		dir = filepath.Join(wd, dir)
+	}
+	return dir
+}
+
 // ContextActiveTask summarizes the active task bound to the workspace for session resume.
 type ContextActiveTask struct {
 	Issue        int      `json:"issue"`
@@ -44,10 +55,7 @@ type ContextReport struct {
 var contextBranchIssueRe = regexp.MustCompile(`^[^/]+/([0-9]+)-`)
 
 func (a *App) runContext(args []string) int {
-	repoDir := strings.TrimSpace(a.WorkDir)
-	if repoDir == "" {
-		repoDir = "."
-	}
+	repoDir := "."
 	format := "text"
 
 	for i := 0; i < len(args); i++ {
@@ -85,6 +93,8 @@ func (a *App) runContext(args []string) int {
 		return 2
 	}
 
+	repoDir = resolveCLIRepoDir(a.WorkDir, repoDir)
+
 	rep, err := a.buildContextReport(repoDir)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "slophound context: %v\n", err)
@@ -116,7 +126,7 @@ func (a *App) buildContextReport(repoDir string) (ContextReport, error) {
 
 	branch, branchOK := currentGitBranch(repoDir, runner)
 	if !branchOK {
-		if out, _, err := runner.Run(repoDir, nil, "git", "-C", repoDir, "rev-parse", "--is-inside-work-tree"); err == nil && strings.TrimSpace(string(out)) == "true" {
+		if out, _, err := runner.Run(repoDir, nil, "git", "rev-parse", "--is-inside-work-tree"); err == nil && strings.TrimSpace(string(out)) == "true" {
 			branch = "HEAD (detached)"
 		} else {
 			branch = "none"
@@ -171,7 +181,7 @@ func (a *App) buildContextReport(repoDir string) (ContextReport, error) {
 }
 
 func inspectGitCounts(repoDir string, runner board.Runner) ContextGitState {
-	out, _, err := runner.Run(repoDir, nil, "git", "-C", repoDir, "status", "--porcelain=v1", "-z")
+	out, _, err := runner.Run(repoDir, nil, "git", "status", "--porcelain=v1", "-z")
 	if err != nil {
 		return ContextGitState{Available: false}
 	}

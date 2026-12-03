@@ -53,7 +53,7 @@ func ComputeNextHint(repoDir string, runner board.Runner, status *board.StatusRe
 }
 
 func currentGitBranch(dir string, runner board.Runner) (string, bool) {
-	out, _, err := runner.Run(dir, nil, "git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
+	out, _, err := runner.Run(dir, nil, "git", "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return "", false
 	}
@@ -69,13 +69,13 @@ func isDefaultBranch(branch string) bool {
 }
 
 func hasWorkingChanges(dir string, runner board.Runner) bool {
-	out, _, err := runner.Run(dir, nil, "git", "-C", dir, "status", "--porcelain")
+	out, _, err := runner.Run(dir, nil, "git", "status", "--porcelain")
 	return err == nil && len(strings.TrimSpace(string(out))) > 0
 }
 
 func hasAheadCommits(dir string, runner board.Runner) bool {
 	for _, base := range []string{"main", "master"} {
-		out, _, err := runner.Run(dir, nil, "git", "-C", dir, "rev-list", "--count", base+"..HEAD")
+		out, _, err := runner.Run(dir, nil, "git", "rev-list", "--count", base+"..HEAD")
 		if err == nil {
 			n, convErr := strconv.Atoi(strings.TrimSpace(string(out)))
 			if convErr == nil && n > 0 {
