@@ -5,7 +5,9 @@ description: Claim tasks from the GitHub Task Board via Slophound CLI, renew lea
 
 # Task Board Claim & Handoff
 
-Use `slophound` CLI subcommands (Go-native sweep, lease math, and branch creation—never re-implement manually in bash).
+> Prerequisite: `slophound` CLI installed (`slophound doctor` checks readiness).
+
+Use `slophound` CLI subcommands (Go-native sweep, lease math, and branch creation—never re-implement manually in bash). Issue/PR refs accept `<N>`, `#N`, `owner/repo#N`, or a GitHub URL.
 
 ## 1. Status Labels & Leases
 - `status:ready` — Unclaimed slice ready for work.
@@ -17,12 +19,12 @@ Use `slophound` CLI subcommands (Go-native sweep, lease math, and branch creatio
 ## 2. Inspect, Claim & Renew
 ```sh
 slophound status
-slophound claim <N> --type <feat|fix|refactor|docs|test> --slug <short-slug>
+slophound claim <ref> --type <feat|fix|refactor|docs|test> --slug <short-slug>
 ```
 `claim` sweeps expired `in-progress`/`paused-quota` leases, promotes closed-dependency `status:blocked` issues, assigns `@me`, posts `Claimed-By:`, and creates `<type>/<N>-<slug>`. Never steal an active claim or claim a `status:blocked` issue.
 - **Keep lease alive (>2h work without a push):**
   ```sh
-  slophound ping <N> "active progress summary"
+  slophound ping <ref> "active progress summary"
   ```
 
 ## 3. 5-Hour Quota Pause (`status:paused-quota`)
@@ -30,9 +32,9 @@ Never leave local uncommitted WIP when hitting a usage limit:
 1. Commit dirty changes and push branch; open/update a Draft PR referencing `Refs #<N>`.
 2. Record handoff checkpoint via CLI:
    ```sh
-   slophound pause <N> --completed "<done>" --next "<next>" --verification "<last check>" --pr <PR> --branch "<branch>"
+   slophound pause <ref> --completed "<done>" --next "<next>" --verification "<last check>" --pr <PR> --branch "<branch>"
    ```
-3. Resume later with `slophound claim <N> --resume`.
+3. Resume later with `slophound claim <ref> --resume`.
 
 ## 4. Open PR for Independent Review (`status:needs-review`)
 1. Rebase/sync cleanly with `origin/main` and pass `slophound check --base origin/main --head HEAD --format text` plus the project test suite.

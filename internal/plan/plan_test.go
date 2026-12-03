@@ -352,3 +352,77 @@ func TestRunCLISubcommandsCheckPreviewApplyDryRunAndUnblock(t *testing.T) {
 		t.Fatalf("expected exit 2 on unknown subcommand, got %d", rc)
 	}
 }
+
+func TestPlanInitAndOptionalWaveDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	var out, errBuf bytes.Buffer
+	deps := Deps{Stdout: &out, Stderr: &errBuf, WorkDir: dir}
+
+	// `plan init` writes valid starter manifest slices.json that passes `plan check` with 0 errors and 0 warnings.
+	if rc := RunCLI([]string{"init"}, deps); rc != 0 {
+		t.Fatalf("plan init rc=%d err=%s out=%s", rc, errBuf.String(), out.String())
+	}
+	defaultManifest := filepath.Join(dir, "slices.json")
+	m, err := LoadManifest(defaultManifest, nil)
+	if err != nil {
+		t.Fatalf("LoadManifest starter failed: %v", err)
+	}
+	rep := Check(m, config.Default(), false)
+	if !rep.OK || len(rep.Errors) != 0 || len(rep.Warnings) != 0 {
+		t.Fatalf("starter manifest expected clean check, got errors=%+v warnings=%+v", rep.Errors, rep.Warnings)
+	}
+
+	// Re-running without --force must fail without overwriting.
+	if err := os.WriteFile(defaultManifest, []byte(`{"custom":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunCLI([]string{"init"}, deps); rc != 1 {
+		t.Fatalf("plan init without --force rc=%d, want 1", rc)
+	}
+	kept, _ := os.ReadFile(defaultManifest)
+	if string(kept) != `{"custom":true}` {
+		t.Fatalf("plan init without --force overwrote existing file: %s", string(kept))
+	}
+
+	// Re-running with --force and custom --out overwrites/creates cleanly.
+	customOut := filepath.Join(dir, "custom", "plan.json")
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunCLI([]string{"init", "--out", customOut, "--force"}, deps); rc != 0 {
+		t.Fatalf("plan init --out --force rc=%d err=%s", rc, errBuf.String())
+	}
+	if _, err := LoadManifest(customOut, nil); err != nil {
+		t.Fatalf("custom --out manifest invalid: %v", err)
+	}
+
+	// Optional wave: matching wave produces 0 warnings; mismatched wave emits non-blocking PLAN-WAVE-MISMATCH.
+	w0 := 0
+	w2 := 2
+	s1 := baseSlice("S1", "Root", []string{"internal/a.go", "internal/a_test.go"}, nil)
+	s1.Wave = &w0
+	s2 := baseSlice("S2", "Child", []string{"internal/b.go", "internal/b_test.go"}, []string{"S1"})
+	s2.Wave = &w2 // computed wave is 1
+	mismatchRep := Check(Manifest{PlanVersion: 1, PlanTitle: "Wave Mismatch", Slices: []Slice{s1, s2}}, config.Default(), false)
+	if !mismatchRep.OK {
+		t.Fatalf("PLAN-WAVE-MISMATCH must be non-blocking warning, got errors=%+v", mismatchRep.Errors)
+	}
+	var gotMismatch bool
+	for _, w := range mismatchRep.Warnings {
+		if w.Code == "PLAN-WAVE-MISMATCH" && w.SliceID == "S2" {
+			gotMismatch = true
+		}
+	}
+	if !gotMismatch {
+		t.Fatalf("expected PLAN-WAVE-MISMATCH warning for S2, got %+v", mismatchRep.Warnings)
+	}
+
+	// Negative wave fails with PLAN-WAVE-NEGATIVE error.
+	neg := -1
+	s1.Wave = &neg
+	negRep := Check(Manifest{PlanVersion: 1, PlanTitle: "Neg Wave", Slices: []Slice{s1}}, config.Default(), false)
+	if negRep.OK || len(negRep.Errors) == 0 || negRep.Errors[0].Code != "PLAN-WAVE-NEGATIVE" {
+		t.Fatalf("expected PLAN-WAVE-NEGATIVE error, got %+v", negRep.Errors)
+	}
+}

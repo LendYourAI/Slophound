@@ -36,6 +36,7 @@ func (ExecRunner) Run(dir string, stdin []byte, name string, args ...string) ([]
 // Deps holds injectable dependencies for deterministic testing.
 type Deps struct {
 	Runner   Runner
+	Stdin    io.Reader
 	Stdout   io.Writer
 	Stderr   io.Writer
 	WorkDir  string

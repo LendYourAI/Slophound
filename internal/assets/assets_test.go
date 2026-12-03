@@ -220,3 +220,67 @@ func TestCanonicalAssetPath(t *testing.T) {
 		}
 	}
 }
+
+func TestUniversalSkillsExamplesAndStackNeutrality(t *testing.T) {
+	createTasks, err := ReadFile(".agents/skills/create-tasks/SKILL.md")
+	if err != nil {
+		t.Fatalf("read create-tasks: %v", err)
+	}
+	ct := string(createTasks)
+	for _, want := range []string{
+		`"plan_version"`,
+		`"id"`,
+		`"title"`,
+		`"type"`,
+		`"wave"`,
+		`"objective"`,
+		`"expected_outcome"`,
+		`"allowed_paths"`,
+		`"acceptance_criteria"`,
+		`"invariants"`,
+		"STOP",
+	} {
+		if !bytes.Contains(createTasks, []byte(want)) {
+			t.Errorf("create-tasks/SKILL.md missing required example/instruction %q: %s", want, ct)
+		}
+	}
+
+	shapePlan, err := ReadFile(".agents/skills/shape-plan/SKILL.md")
+	if err != nil {
+		t.Fatalf("read shape-plan: %v", err)
+	}
+	if !bytes.Contains(bytes.ToLower(shapePlan), []byte("migration")) || !bytes.Contains(bytes.ToLower(shapePlan), []byte("backfill")) {
+		t.Errorf("shape-plan/SKILL.md must include database schema migration / backfill cue")
+	}
+
+	universalSkills := []string{
+		".agents/skills/shape-plan/SKILL.md",
+		".agents/skills/create-tasks/SKILL.md",
+		".agents/skills/independent-pr-review/SKILL.md",
+		".agents/skills/slice-spec-and-verify/SKILL.md",
+		".agents/skills/task-board-claim/SKILL.md",
+	}
+	forbidden := []string{
+		"go.mod stdlib-only",
+		"`go.mod` stdlib-only",
+		"go vet ./...",
+		"go test -count=1",
+		"zero Node/PHP",
+		"zero Node/downstream",
+		"./tests/run.sh",
+	}
+	for _, rel := range universalSkills {
+		raw, readErr := ReadFile(rel)
+		if readErr != nil {
+			t.Fatalf("ReadFile(%q): %v", rel, readErr)
+		}
+		if !bytes.Contains(bytes.ToLower(raw), []byte("prerequisite: `slophound`")) {
+			t.Errorf("%s missing 1-line slophound CLI prerequisite", rel)
+		}
+		for _, bad := range forbidden {
+			if bytes.Contains(raw, []byte(bad)) {
+				t.Errorf("universal skill %s contains repo-specific rule %q", rel, bad)
+			}
+		}
+	}
+}

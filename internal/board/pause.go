@@ -50,16 +50,16 @@ func RunPing(args []string, deps Deps) int {
 		}
 	}
 
-	issueNum, err := parsePosInt(issueArg)
+	issueNum, resolvedRepo, err := ParseRef(issueArg, explicitRepo)
 	if err != nil {
-		fmt.Fprintln(deps.Stderr, "slophound ping: issue number must be a positive integer")
+		fmt.Fprintf(deps.Stderr, "slophound ping: %v\n", err)
 		return 2
 	}
 	if err := requireGH(deps); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
 	}
-	repo, err := resolveRepo(deps, explicitRepo)
+	repo, err := resolveRepo(deps, resolvedRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
@@ -186,9 +186,9 @@ func RunPause(args []string, deps Deps) int {
 		}
 	}
 
-	issueNum, err := parsePosInt(issueArg)
+	issueNum, resolvedRepo, err := ParseRef(issueArg, explicitRepo)
 	if err != nil {
-		fmt.Fprintln(deps.Stderr, "slophound pause: issue number must be a positive integer")
+		fmt.Fprintf(deps.Stderr, "slophound pause: %v\n", err)
 		return 2
 	}
 	if completed == "" || nextStep == "" || verification == "" {
@@ -197,11 +197,14 @@ func RunPause(args []string, deps Deps) int {
 	}
 	var prNum int
 	if prArg != "" {
-		prArg = strings.TrimPrefix(prArg, "#")
-		prNum, err = parsePosInt(prArg)
+		var prRepo string
+		prNum, prRepo, err = ParseRef(prArg, resolvedRepo)
 		if err != nil {
-			fmt.Fprintln(deps.Stderr, "slophound pause: --pr must be a positive integer")
+			fmt.Fprintf(deps.Stderr, "slophound pause: --pr: %v\n", err)
 			return 2
+		}
+		if resolvedRepo == "" && prRepo != "" {
+			resolvedRepo = prRepo
 		}
 	}
 
@@ -209,7 +212,7 @@ func RunPause(args []string, deps Deps) int {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
 	}
-	repo, err := resolveRepo(deps, explicitRepo)
+	repo, err := resolveRepo(deps, resolvedRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2

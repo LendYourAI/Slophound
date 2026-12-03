@@ -20,14 +20,7 @@ func ResolveRepo(deps Deps, explicit string) (string, error) {
 
 func resolveRepo(deps Deps, explicit string) (string, error) {
 	if explicit != "" {
-		if strings.HasPrefix(explicit, "-") || strings.ContainsAny(explicit, " \t\r\n") || strings.Count(explicit, "/") != 1 {
-			return "", fmt.Errorf("invalid --repo value (expected owner/repo): %s", explicit)
-		}
-		parts := strings.SplitN(explicit, "/", 2)
-		if parts[0] == "" || parts[1] == "" {
-			return "", fmt.Errorf("invalid --repo value (expected owner/repo): %s", explicit)
-		}
-		return explicit, nil
+		return validateOwnerRepo(explicit)
 	}
 
 	if out, _, err := runGit(deps, "remote", "get-url", "origin"); err == nil {

@@ -117,9 +117,9 @@ func RunClaim(args []string, deps Deps) int {
 		}
 	}
 
-	issueNum, err := parsePosInt(issueArg)
+	issueNum, resolvedRepo, err := ParseRef(issueArg, explicitRepo)
 	if err != nil {
-		fmt.Fprintln(deps.Stderr, "slophound claim: issue number must be a positive integer")
+		fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
 		return 2
 	}
 	if !allowedBranchTypes[branchType] {
@@ -149,7 +149,7 @@ func RunClaim(args []string, deps Deps) int {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
 	}
-	repo, err := resolveRepo(deps, explicitRepo)
+	repo, err := resolveRepo(deps, resolvedRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2

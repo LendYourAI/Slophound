@@ -9,7 +9,7 @@ import (
 	"github.com/LendYourAI/slophound/internal/config"
 )
 
-// RunCLI dispatches `slophound plan <check|preview|apply|unblock>` commands.
+// RunCLI dispatches `slophound plan <init|check|preview|apply|unblock>` commands.
 func RunCLI(args []string, deps Deps) int {
 	if deps.Stdout == nil {
 		deps.Stdout = io.Discard
@@ -31,6 +31,8 @@ func RunCLI(args []string, deps Deps) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
+	case "init":
+		return runInit(rest, deps)
 	case "check":
 		return runCheck(rest, deps)
 	case "preview":
@@ -311,9 +313,10 @@ func toBoardDeps(deps Deps) board.Deps {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: slophound plan <check|preview|apply|unblock> [options]
+	fmt.Fprint(w, `Usage: slophound plan <init|check|preview|apply|unblock> [options]
 
 Subcommands:
+  init                   Write a starter slices.json manifest matching plan-manifest.v1.json
   check <slices.json>    Validate DAG contracts, Goldilocks bounds, and parallel path overlaps
   preview <slices.json>  Render wave schedule table and Mermaid flowchart LR diagram
   apply <slices.json>    Create topological GitHub issues (status:ready / status:blocked)
