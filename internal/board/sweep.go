@@ -1,0 +1,275 @@
+package board
+
+import (
+	"fmt"
+	"github.com/LendYourAI/slophound/internal/config"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// RunSweep parses `slophound sweep` arguments and executes a stale-lease sweep.
+func RunSweep(args []string, deps Deps) int {
+	deps = deps.withDefaults()
+	var nowArg, explicitRepo string
+	var dryRun bool
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-h" || arg == "--help":
+			printSweepUsage(deps.Stdout)
+			return 0
+		case arg == "--dry-run":
+			dryRun = true
+		case arg == "--now":
+			if i+1 >= len(args) {
+				fmt.Fprintln(deps.Stderr, "slophound sweep: --now requires a value")
+				return 2
+			}
+			nowArg = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--now="):
+			nowArg = strings.TrimPrefix(arg, "--now=")
+		case arg == "--repo" || arg == "-R":
+			if i+1 >= len(args) {
+				fmt.Fprintf(deps.Stderr, "slophound sweep: %s requires a value\n", arg)
+				return 2
+			}
+			explicitRepo = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--repo="):
+			explicitRepo = strings.TrimPrefix(arg, "--repo=")
+		default:
+			fmt.Fprintf(deps.Stderr, "slophound sweep: unknown argument: %s\n", arg)
+			return 2
+		}
+	}
+
+	return execSweep(deps, explicitRepo, nowArg, dryRun)
+}
+
+func execSweep(deps Deps, explicitRepo, nowArg string, dryRun bool) int {
+	if err := requireGH(deps); err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
+		return 2
+	}
+	repo, err := resolveRepo(deps, explicitRepo)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
+		return 2
+	}
+	cfg, err := config.Load(deps.WorkDir)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+		return 2
+	}
+	nowTime, err := resolveNow(deps.Now, nowArg)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound sweep: invalid --now timestamp: %s\n", nowArg)
+		return 2
+	}
+
+	inProg, err := fetchIssuesByLabel(deps, repo, "status:in-progress")
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+		return 1
+	}
+	paused, err := fetchIssuesByLabel(deps, repo, "status:paused-quota")
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+		return 1
+	}
+
+	activeNums := collectIssueNumbers(inProg, paused)
+	if len(activeNums) == 0 {
+		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
+		return 0
+	}
+
+	branchDates, err := fetchActiveBranchDates(deps, repo, activeNums)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+		return 1
+	}
+
+	records := evaluateSweepRecords(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused, branchDates)
+	expiredCount := 0
+	for _, rec := range records {
+		if !rec.Expired {
+			continue
+		}
+		expiredCount++
+		var auditMsg string
+		if len(rec.Branches) > 0 {
+			auditMsg = fmt.Sprintf(
+				"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch(es): %s.",
+				rec.TTLHours,
+				strings.Join(rec.Branches, ","),
+			)
+		} else {
+			auditMsg = fmt.Sprintf(
+				"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch/PR (if any) remains available for reference.",
+				rec.TTLHours,
+			)
+		}
+
+		if dryRun {
+			branchStr := "none"
+			if len(rec.Branches) > 0 {
+				branchStr = strings.Join(rec.Branches, ",")
+			}
+			fmt.Fprintf(deps.Stdout, "[dry-run] would expire #%d (%s, branches=%s)\n", rec.Number, rec.StatusLabel, branchStr)
+			continue
+		}
+
+		if err := postIssueComment(deps, repo, rec.Number, auditMsg); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+			return 1
+		}
+
+		editArgs := []string{
+			"issue", "edit", strconv.Itoa(rec.Number),
+			"--repo", repo,
+			"--remove-label", rec.StatusLabel,
+			"--add-label", "status:ready",
+		}
+		for _, login := range rec.Assignees {
+			if login != "" {
+				editArgs = append(editArgs, "--remove-assignee", login)
+			}
+		}
+		if _, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", editArgs...); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: gh issue edit #%d: %s\n", rec.Number, errMsg(err, errOut))
+			return 1
+		}
+		fmt.Fprintf(deps.Stdout, "slophound sweep: expired #%d -> status:ready\n", rec.Number)
+	}
+
+	if expiredCount == 0 {
+		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
+	}
+	return 0
+}
+
+type sweepRecord struct {
+	Expired     bool
+	Number      int
+	StatusLabel string
+	TTLHours    int
+	Assignees   []string
+	Branches    []string
+	Latest      *time.Time
+}
+
+func evaluateSweepRecords(
+	now time.Time,
+	inProgTTL, pausedTTL int,
+	inProg, paused []Issue,
+	branchDates map[int][]branchTimestamp,
+) []sweepRecord {
+	type issueEntry struct {
+		statusLabel string
+		ttlHours    int
+		issue       Issue
+	}
+	byNum := make(map[int]issueEntry)
+	for _, iss := range inProg {
+		if iss.Number > 0 {
+			byNum[iss.Number] = issueEntry{statusLabel: "status:in-progress", ttlHours: inProgTTL, issue: iss}
+		}
+	}
+	for _, iss := range paused {
+		if iss.Number > 0 {
+			if _, exists := byNum[iss.Number]; !exists {
+				byNum[iss.Number] = issueEntry{statusLabel: "status:paused-quota", ttlHours: pausedTTL, issue: iss}
+			}
+		}
+	}
+
+	nums := make([]int, 0, len(byNum))
+	for n := range byNum {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+
+	records := make([]sweepRecord, 0, len(nums))
+	for _, num := range nums {
+		entry := byNum[num]
+		var heartbeats []time.Time
+		for _, c := range entry.issue.Comments {
+			if !isHeartbeatComment(c.Body) {
+				continue
+			}
+			if dt, ok := parseISO8601(c.CreatedAt); ok {
+				heartbeats = append(heartbeats, dt)
+			}
+		}
+
+		var branches []string
+		for _, br := range branchDates[num] {
+			branches = append(branches, br.Name)
+			if br.Date != nil {
+				heartbeats = append(heartbeats, *br.Date)
+			}
+		}
+
+		expired := false
+		var latestPtr *time.Time
+		if len(heartbeats) == 0 {
+			expired = true
+		} else {
+			latest := heartbeats[0]
+			for _, dt := range heartbeats[1:] {
+				if dt.After(latest) {
+					latest = dt
+				}
+			}
+			latestCopy := latest
+			latestPtr = &latestCopy
+			if now.Sub(latest) > time.Duration(entry.ttlHours)*time.Hour {
+				expired = true
+			}
+		}
+
+		var assignees []string
+		for _, a := range entry.issue.Assignees {
+			if a.Login != "" {
+				assignees = append(assignees, a.Login)
+			}
+		}
+
+		records = append(records, sweepRecord{
+			Expired:     expired,
+			Number:      num,
+			StatusLabel: entry.statusLabel,
+			TTLHours:    entry.ttlHours,
+			Assignees:   assignees,
+			Branches:    branches,
+			Latest:      latestPtr,
+		})
+	}
+	return records
+}
+
+func isHeartbeatComment(body string) bool {
+	for _, m := range heartbeatMarkers {
+		if strings.Contains(body, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func printSweepUsage(w io.Writer) {
+	fmt.Fprint(w, `Usage: slophound sweep [--now <ISO8601>] [--dry-run] [--repo <owner/repo>]
+
+Options:
+  --now <ISO8601>      Override current UTC timestamp (for deterministic sweeps)
+  --dry-run            Report expired claims without modifying GitHub issues
+  --repo <owner/repo>  Target GitHub repository (defaults to origin remote)
+  -h, --help           Show sweep usage
+`)
+}

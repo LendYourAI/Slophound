@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 )
@@ -129,6 +131,89 @@ func TestReadFileRejectsInvalidPaths(t *testing.T) {
 	for _, bad := range []string{"", ".", "../go.mod", "skills/../go.mod", "nonexistent/file.txt"} {
 		if _, err := ReadFile(bad); err == nil {
 			t.Errorf("ReadFile(%q) expected error, got nil", bad)
+		}
+	}
+}
+
+func TestMarkdownContextBudgetsAndNoDuplicates(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatalf("expected go.mod at %s: %v", root, err)
+	}
+
+	// Ensure removed duplicate skill/persona/template paths stay deleted on disk.
+	for _, dup := range []string{
+		"skills",
+		"personas",
+		"templates/github/pull_request_template.md",
+		"templates/github/ISSUE_TEMPLATE",
+	} {
+		if _, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(dup))); !os.IsNotExist(statErr) {
+			t.Errorf("duplicate path %q must not exist on disk", dup)
+		}
+	}
+
+	assertBudget := func(rel string, maxLines, maxBytes int) {
+		t.Helper()
+		raw, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if readErr != nil {
+			t.Fatalf("read %s: %v", rel, readErr)
+		}
+		lines := bytes.Count(raw, []byte("\n"))
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			lines++
+		}
+		if lines > maxLines || len(raw) > maxBytes {
+			t.Errorf("%s exceeds context budget: got %d lines / %d bytes (limit %d lines / %d bytes)",
+				rel, lines, len(raw), maxLines, maxBytes)
+		}
+	}
+
+	assertBudget("AGENTS.md", 85, 3600)
+	assertBudget("internal/assets/ide/agents-snippet.md", 85, 3600)
+
+	checkGlob := func(pattern string, maxLines, maxBytes int) {
+		matches, globErr := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
+		if globErr != nil {
+			t.Fatalf("glob %s: %v", pattern, globErr)
+		}
+		if len(matches) == 0 {
+			t.Fatalf("glob %s matched 0 files", pattern)
+		}
+		for _, m := range matches {
+			rel, _ := filepath.Rel(root, m)
+			assertBudget(filepath.ToSlash(rel), maxLines, maxBytes)
+		}
+	}
+
+	checkGlob(".agents/skills/*/SKILL.md", 85, 3500)
+	checkGlob("packs/*/skills/*/SKILL.md", 75, 3000)
+	checkGlob(".agents/personas/*.md", 45, 1800)
+}
+
+func TestCanonicalAssetPath(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{".", ""},
+		{"skills", ".agents/skills"},
+		{"skills/task-board-claim/SKILL.md", ".agents/skills/task-board-claim/SKILL.md"},
+		{"personas", ".agents/personas"},
+		{"personas/reality-checker.md", ".agents/personas/reality-checker.md"},
+		{"templates/github/pull_request_template.md", ".github/pull_request_template.md"},
+		{"templates/github/ISSUE_TEMPLATE", ".github/ISSUE_TEMPLATE"},
+		{"templates/github/ISSUE_TEMPLATE/config.yml", ".github/ISSUE_TEMPLATE/config.yml"},
+		{"templates/github/CODEOWNERS.example", "templates/github/CODEOWNERS.example"},
+		{".agents/skills/task-board-claim/SKILL.md", ".agents/skills/task-board-claim/SKILL.md"},
+	}
+	for _, tc := range cases {
+		if got := CanonicalAssetPath(tc.in); got != tc.want {
+			t.Errorf("CanonicalAssetPath(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

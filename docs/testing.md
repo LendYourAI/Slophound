@@ -22,5 +22,5 @@
 
 ## Release & Docs Parity Tests
 
-- `internal/cli/docs_test.go`: Validates `README.md` header logos, Mermaid diagram syntax (`flowchart LR` and `flowchart TD` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, zero banned marketing clichés, zero `!` in prose, Go 1.21+ docs parity (`docs/architecture.md` rule IDs), and `0.3.0` consistency across `cli.Version`, `internal/syncer/syncer.go`, `internal/mcp/server.go`, `action.yml`, and `install.sh`.
+- `internal/cli/docs_test.go`: Validates `README.md` header logos, Mermaid diagram syntax (`flowchart LR` and `flowchart TD` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, zero banned marketing clichés, zero `!` in prose, Go 1.21+ docs parity (`docs/architecture.md` rule IDs), and `0.3.0` consistency across `cli.Version`, `internal/syncer/types.go`, `internal/mcp/server.go`, `action.yml`, and `install.sh`.
 - `internal/cli/dist_test.go`: Validates `install.sh` POSIX syntax and `--version` path-traversal rejection, checksum line parsing, `install.ps1` PowerShell `$PWD`-aware path resolution, `action.yml` / `.github/workflows/release.yml` safety and checksum invariants, and `-ldflags` `Version` overridability.
