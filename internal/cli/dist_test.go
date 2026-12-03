@@ -285,8 +285,14 @@ parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *sl
 	if regexp.MustCompile(`(?i)\b(Invoke-Expression|iex)\b`).MatchString(installPS1) {
 		t.Errorf("install.ps1 must not use Invoke-Expression / iex")
 	}
-	if !strings.Contains(installPS1, "[System.IO.Path]::GetFullPath($destDir)") {
-		t.Errorf("install.ps1 must resolve destDir to an absolute path before setting GOBIN")
+	if strings.Contains(installPS1, "[System.IO.Path]::GetFullPath") {
+		t.Errorf("install.ps1 must use PowerShell $PWD-aware path resolution rather than [System.IO.Path]::GetFullPath")
+	}
+	if !strings.Contains(installPS1, "$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($destDir)") {
+		t.Errorf("install.ps1 must resolve destDir via GetUnresolvedProviderPathFromPSPath before setting GOBIN")
+	}
+	if !strings.Contains(installPS1, "$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)") {
+		t.Errorf("install.ps1 must resolve dir via GetUnresolvedProviderPathFromPSPath before modifying User PATH")
 	}
 	for _, required := range []string{
 		"$Version",

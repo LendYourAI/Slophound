@@ -458,6 +458,34 @@ func TestZeroProprietaryNamespacesInPackage(t *testing.T) {
 	}
 }
 
+func TestPathBoundaryNormalizationRegression(t *testing.T) {
+	if pathMatchesAnyPrefix("src/DataExtra/Foo.php", []string{"src/Data"}) {
+		t.Fatalf("pathMatchesAnyPrefix must enforce slash boundary on src/DataExtra/Foo.php")
+	}
+	if !pathMatchesAnyPrefix("/./src/Data/Repo.php", []string{"/src/Data/"}) {
+		t.Fatalf("pathMatchesAnyPrefix should match /./src/Data/Repo.php for /src/Data/")
+	}
+	if isInsideDataLayer("/./src/DataExtra/Foo.php", []string{"src/Data", "Data"}) {
+		t.Fatalf("isInsideDataLayer must not treat /./src/DataExtra/Foo.php as inside src/Data")
+	}
+	if !isInsideDataLayer("/./src/Modules/Auth/Data/PgUser.php", []string{"Data"}) {
+		t.Fatalf("isInsideDataLayer should match segment Data inside Modules")
+	}
+	if got := normalizeRelPath("/./src/Data/Repo.php"); got != "src/Data/Repo.php" {
+		t.Fatalf("normalizeRelPath(/./src/Data/Repo.php) = %q, want src/Data/Repo.php", got)
+	}
+
+	// End-to-end Run() verification: src/DataExtra/Foo.php must not be treated as src/Data for sql-interpolation.
+	badSQL := "<?php\ndeclare(strict_types=1);\nfinal class Repo { public function q(PDO $db, string $id): void { $db->query(\"SELECT id FROM users WHERE id = $id\"); } }\n"
+	findings := runCheckCase(t, "sql-interpolation", map[string]string{
+		"src/Data/Repo.php":      badSQL,
+		"src/DataExtra/Foo.php":  badSQL,
+	}, RunOptions{})
+	if len(findings) != 1 || findings[0].Path != "src/Data/Repo.php" {
+		t.Fatalf("expected finding only in src/Data/Repo.php, got %+v", findings)
+	}
+}
+
 func runGitTest(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	full := append([]string{"-C", dir}, args...)

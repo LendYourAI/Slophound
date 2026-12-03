@@ -102,17 +102,17 @@ func looksLikeSQLStatement(text string) bool {
 }
 
 func isInsideDataLayer(relPath string, dataDirs []string) bool {
-	norm := strings.TrimLeft(strings.ReplaceAll(relPath, "\\", "/"), "./")
+	norm := normalizeRelPath(relPath)
 	for _, dir := range dataDirs {
-		clean := strings.Trim(strings.ReplaceAll(dir, "\\", "/"), "/")
+		clean := strings.TrimRight(normalizeRelPath(dir), "/")
 		if clean == "" {
 			continue
 		}
 		if !strings.Contains(clean, "/") {
-			if strings.Contains(norm, "/"+clean+"/") || strings.HasPrefix(norm, clean+"/") {
+			if strings.Contains(norm, "/"+clean+"/") || strings.HasPrefix(norm, clean+"/") || norm == clean {
 				return true
 			}
-		} else if strings.HasPrefix(norm, clean+"/") || norm == clean {
+		} else if norm == clean || strings.HasPrefix(norm, clean+"/") {
 			return true
 		}
 	}

@@ -182,39 +182,16 @@ func indexRustTestLines(fileLines []gitdiff.AddedLine) map[int]bool {
 	inTestScope := false
 	seenOpenBrace := false
 	depth := 0
+	attrSigNest := 0
 
 	for _, item := range fileLines {
 		noComment := slop.StripRustSlashComments(item.Text)
 		noStr := slop.StripRustLiterals(noComment)
-
-		if rsCfgTestRe.MatchString(noComment) || rsTestAttrRe.MatchString(noComment) {
-			pendingTestAttr = true
-			res[item.Line] = true
-			continue
-		}
-
-		if pendingTestAttr && !inTestScope {
-			res[item.Line] = true
-			opens := strings.Count(noStr, "{")
-			closes := strings.Count(noStr, "}")
-			if opens > 0 {
-				inTestScope = true
-				seenOpenBrace = true
-				depth = opens - closes
-				pendingTestAttr = false
-				if depth <= 0 {
-					inTestScope = false
-					seenOpenBrace = false
-					depth = 0
-				}
-			}
-			continue
-		}
+		opens := strings.Count(noStr, "{")
+		closes := strings.Count(noStr, "}")
 
 		if inTestScope {
 			res[item.Line] = true
-			opens := strings.Count(noStr, "{")
-			closes := strings.Count(noStr, "}")
 			if opens > 0 {
 				seenOpenBrace = true
 			}
@@ -223,6 +200,51 @@ func indexRustTestLines(fileLines []gitdiff.AddedLine) map[int]bool {
 				inTestScope = false
 				seenOpenBrace = false
 				depth = 0
+				pendingTestAttr = false
+				attrSigNest = 0
+			}
+			continue
+		}
+
+		if rsCfgTestRe.MatchString(noStr) || rsTestAttrRe.MatchString(noStr) {
+			pendingTestAttr = true
+			attrSigNest = 0
+		}
+
+		if pendingTestAttr {
+			res[item.Line] = true
+			if opens > 0 {
+				inTestScope = true
+				seenOpenBrace = true
+				depth = opens - closes
+				pendingTestAttr = false
+				attrSigNest = 0
+				if depth <= 0 {
+					inTestScope = false
+					seenOpenBrace = false
+					depth = 0
+				}
+				continue
+			}
+
+			topLevelSemi := false
+			for i := 0; i < len(noStr); i++ {
+				switch noStr[i] {
+				case '(', '[':
+					attrSigNest++
+				case ')', ']':
+					if attrSigNest > 0 {
+						attrSigNest--
+					}
+				case ';':
+					if attrSigNest == 0 {
+						topLevelSemi = true
+					}
+				}
+			}
+			if topLevelSemi {
+				pendingTestAttr = false
+				attrSigNest = 0
 			}
 		}
 	}

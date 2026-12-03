@@ -53,9 +53,9 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 		".claude/agents/independent-pr-reviewer.md",
 		".claude/settings.slophound.json",
 		".cursor/rules/slophound.mdc",
-		"skills/task-board-claim/SKILL.md",
 		".agents/skills/task-board-claim/SKILL.md",
-		"personas/spec-architect.md",
+		".agents/skills/go-clean-slice/SKILL.md",
+		".agents/skills/py-clean-slice/SKILL.md",
 		".agents/personas/spec-architect.md",
 		".github/ISSUE_TEMPLATE/task-slice.yml",
 		".github/ISSUE_TEMPLATE/config.yml",
@@ -65,6 +65,11 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 	for _, rel := range expectedFiles {
 		if _, err := os.Stat(filepath.Join(fresh, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("missing initialized file %s: %v", rel, err)
+		}
+	}
+	for _, removedDup := range []string{"skills/task-board-claim/SKILL.md", "personas/spec-architect.md"} {
+		if _, err := os.Stat(filepath.Join(fresh, filepath.FromSlash(removedDup))); !os.IsNotExist(err) {
+			t.Fatalf("duplicate root path %s should not be created by init", removedDup)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(fresh, ".github", "copilot-instructions.md")); !os.IsNotExist(err) {
@@ -102,8 +107,8 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 	// Idempotency without --force preserves custom CODEOWNERS, .slophound.json, and custom skills.
 	_ = os.WriteFile(filepath.Join(fresh, ".github", "CODEOWNERS"), []byte("* @alice\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(fresh, ".slophound.json"), []byte(`{"version":1,"max_files":99,"packs":["custom"]}`), 0o644)
-	_ = os.MkdirAll(filepath.Join(fresh, "skills", "backend-slice"), 0o755)
-	_ = os.WriteFile(filepath.Join(fresh, "skills", "backend-slice", "SKILL.md"), []byte("# custom backend skill\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(fresh, ".agents", "skills", "backend-slice"), 0o755)
+	_ = os.WriteFile(filepath.Join(fresh, ".agents", "skills", "backend-slice", "SKILL.md"), []byte("# custom backend skill\n"), 0o644)
 
 	if rc := RunInit([]string{"--no-labels", fresh}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
 		t.Fatalf("re-run init rc=%d err=%s", rc, errBuf.String())
@@ -125,7 +130,7 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 	if cfg3.MaxFiles != 40 || len(cfg3.Packs) != 1 || cfg3.Packs[0] != "php-vanilla" {
 		t.Fatalf("unexpected config after --force: %+v", cfg3)
 	}
-	customSkill, _ := os.ReadFile(filepath.Join(fresh, "skills", "backend-slice", "SKILL.md"))
+	customSkill, _ := os.ReadFile(filepath.Join(fresh, ".agents", "skills", "backend-slice", "SKILL.md"))
 	if string(customSkill) != "# custom backend skill\n" {
 		t.Fatalf("custom skill overwritten on --force")
 	}
@@ -216,7 +221,7 @@ func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
 		t.Fatalf("sync rc=%d err=%s", rc, errBuf.String())
 	}
 
-	canonClaim, _ := assets.ReadFile("skills/task-board-claim/SKILL.md")
+	canonClaim, _ := assets.ReadFile(".agents/skills/task-board-claim/SKILL.md")
 	gotClaim, _ := os.ReadFile(filepath.Join(downDir, ".agents", "skills", "task-board-claim", "SKILL.md"))
 	if !bytes.Equal(canonClaim, gotClaim) {
 		t.Fatalf("task-board-claim SKILL.md was not updated")
@@ -322,5 +327,36 @@ func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(spaceSync, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("missing synced file %s: %v", rel, err)
 		}
+	}
+
+	// Auto-detected TS + Go repo installs pack skills into .agents/skills/, preserves customized skills without --force,
+	// and updates them when --force is passed.
+	polyDir := filepath.Join(t.TempDir(), "polyglot-repo")
+	_ = os.MkdirAll(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice"), 0o755)
+	_ = os.WriteFile(filepath.Join(polyDir, "go.mod"), []byte("module example.com/poly\n\ngo 1.21\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(polyDir, "tsconfig.json"), []byte("{}\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice", "SKILL.md"), []byte("# custom go skill\n"), 0o644)
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunSync([]string{polyDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("polyglot sync rc=%d err=%s", rc, errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(polyDir, ".agents", "skills", "ts-clean-slice", "SKILL.md")); err != nil {
+		t.Fatalf("expected auto-installed ts-clean-slice skill: %v", err)
+	}
+	customGo, _ := os.ReadFile(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice", "SKILL.md"))
+	if string(customGo) != "# custom go skill\n" {
+		t.Fatalf("customized go-clean-slice skill overwritten without --force")
+	}
+
+	out.Reset()
+	if rc := RunSync([]string{"--force", polyDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("polyglot force sync rc=%d err=%s", rc, errBuf.String())
+	}
+	canonGo, _ := assets.ReadFile("packs/go/skills/go-clean-slice/SKILL.md")
+	updatedGo, _ := os.ReadFile(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice", "SKILL.md"))
+	if !bytes.Equal(canonGo, updatedGo) {
+		t.Fatalf("--force did not update .agents/skills/go-clean-slice/SKILL.md")
 	}
 }

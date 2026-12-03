@@ -124,6 +124,41 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	if !sawStateDiagram {
 		t.Fatalf("README.md missing mermaid stateDiagram-v2 block")
 	}
+
+	// Regression: ensure README sample CLI output uses authentic rule IDs and summary footer.
+	knownRules := map[string]bool{
+		"no-node": true, "git-symlink": true, "git-submodule": true, "path-safety": true,
+		"protected-path": true, "held-path": true, "allowed-path": true, "max-files": true, "max-changed-lines": true,
+		"SECRET-PATTERN": true, "SENSITIVE-FILE": true,
+		"SLOP-CONFLICT": true, "SLOP-STUB": true, "SLOP-SILENCE": true, "SLOP-TEST-SKIP": true,
+		"SLOP-SWALLOW": true, "SLOP-DEBUG": true, "SLOP-NARRATION": true, "SLOP-CONFIG-WEAKEN": true,
+		"TS-UNPINNED-DEP": true, "TS-PUBLIC-SECRET": true, "TS-ANY": true, "TS-EVAL": true, "TS-DANGEROUS-HTML": true,
+		"PY-SHELL-INJECT": true, "PY-UNSAFE-EVAL": true, "PY-MUTABLE-DEFAULT": true, "PY-WILDCARD-IMPORT": true, "PY-FSTRING-SQL": true,
+		"GO-SQL-SPRINTF": true, "GO-PROD-PANIC": true, "GO-TODO-CONTEXT": true, "GO-DEFAULT-HTTP": true,
+		"RS-UNWRAP": true, "RS-PLACEHOLDER": true, "RS-UNSAFE-SAFETY": true,
+	}
+	checkSectionStart := strings.Index(readme, "## What `slophound check` Catches")
+	if checkSectionStart < 0 {
+		t.Fatalf("missing What slophound check Catches section in README.md")
+	}
+	checkSectionEnd := strings.Index(readme[checkSectionStart:], "## Adopt in 60 Seconds")
+	if checkSectionEnd < 0 {
+		t.Fatalf("missing Adopt in 60 Seconds section after sample output")
+	}
+	sample := readme[checkSectionStart : checkSectionStart+checkSectionEnd]
+	ruleIDRe := regexp.MustCompile(`(?m)^\[([A-Za-z0-9-]+)\]`)
+	matches := ruleIDRe.FindAllStringSubmatch(sample, -1)
+	if len(matches) == 0 {
+		t.Fatalf("expected sample findings in README check snippet")
+	}
+	for _, m := range matches {
+		if !knownRules[m[1]] {
+			t.Fatalf("README sample output uses unknown/stale rule ID [%s]", m[1])
+		}
+	}
+	if !strings.Contains(sample, "slophound check: FAIL |") {
+		t.Fatalf("README sample output must use exact `slophound check: FAIL | ...` summary format")
+	}
 }
 
 func TestV02DocsConsistency(t *testing.T) {

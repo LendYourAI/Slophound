@@ -106,6 +106,19 @@ func TestSlopSilenceDistinguishesJustifiedVsBare(t *testing.T) {
 	if got := ScanLines(clean); len(got) != 0 {
 		t.Fatalf("expected 0 findings on justified suppressions, got %+v", got)
 	}
+
+	// Regression: odd Rust lifetime quote must not mask #[allow(warnings)],
+	// quoted fake reasons must not bypass it, and Go/JS raw strings must not false-positive.
+	rustBad := []gitdiff.AddedLine{
+		{Path: "src/lib.rs", Line: 1, Text: `fn f<'a>(s: &'a str) {} #[allow(warnings)]`},
+		{Path: "src/lib.rs", Line: 2, Text: `#[allow(warnings)] fn g<'static>(s: &'static str) {}`},
+		{Path: "src/lib.rs", Line: 3, Text: `let _ = "#[allow(warnings)] // fake"; #[allow(warnings)]`},
+		{Path: "src/slop_test.go", Line: 4, Text: "let _ = `#[allow(warnings)]`"},
+	}
+	rustFindings := ScanLines(rustBad)
+	if len(rustFindings) != 3 {
+		t.Fatalf("expected 3 SLOP-SILENCE findings on Rust lifetimes/fake-string with #[allow(warnings)], got %+v", rustFindings)
+	}
 }
 
 func TestSlopTestSkip(t *testing.T) {

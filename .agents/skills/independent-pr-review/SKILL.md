@@ -35,9 +35,9 @@ Load `docs/security.md`:
 
 ### Step 3 — Architecture, Compatibility & Code Craft Lens
 Load `docs/architecture.md` and `docs/testing.md`:
-- Verify clean module boundaries, zero Node/npm (`package.json`, `node_modules/`), zero hardcoded `LendYourAi\Modules\*` internals, LF line endings on scripts, and portable POSIX `sh` syntax.
+- Verify clean module boundaries (`Go 1.21+` stdlib-only core with zero external `require` dependencies in `go.mod`), zero Node/npm (`package.json`, `node_modules/`), zero `.php` source files, zero hardcoded downstream product namespaces, and LF line endings on scripts/docs (CRLF on `.ps1`).
 - Flag common AI anti-patterns: dead wrapper functions, over-engineered abstractions, swallowed errors, AI hype copy clichés, or history-narrating comments.
-- Confirm every issue invariant has an empirical test and run `./tests/run.sh` locally on the PR head to verify claims.
+- Confirm every issue invariant has an empirical test and run `go test ./...` and `./tests/run.sh` locally on the PR head to verify claims.
 
 ---
 
@@ -52,7 +52,7 @@ Format your review comment cleanly with exact `file:line` citations:
 **Checked Head:** `<commit-sha>`
 
 ### Findings
-- **[BLOCKER | MAJOR | MINOR]** `path/to/file.sh:42` (`RULE-ID` or `CRAFT`) — **Problem:** <concise issue + exploit/failure path>. **Fix:** <actionable fix>.
+- **[BLOCKER | MAJOR | MINOR]** `internal/pkg/file.go:42` (`RULE-ID` or `CRAFT`) — **Problem:** <concise issue + exploit/failure path>. **Fix:** <actionable fix>.
 *(Write `None — all invariants, boundaries, and checks verified.` when clean.)*
 
 ### Verification Audit

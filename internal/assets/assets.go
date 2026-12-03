@@ -16,7 +16,7 @@ func ReadFile(name string) ([]byte, error) {
 	if cleaned == "" || cleaned == "." {
 		return nil, fmt.Errorf("assets: invalid asset path %q", name)
 	}
-	return slophound.EmbeddedAssets.ReadFile(cleaned)
+	return slophound.EmbeddedAssets.ReadFile(canonicalAssetPath(cleaned))
 }
 
 // Walk traverses embedded files starting at root using forward-slash paths.
@@ -25,27 +25,53 @@ func Walk(root string, fn fs.WalkDirFunc) error {
 	if cleaned == "" {
 		cleaned = "."
 	}
-	return fs.WalkDir(slophound.EmbeddedAssets, cleaned, fn)
+	return fs.WalkDir(slophound.EmbeddedAssets, canonicalAssetPath(cleaned), fn)
 }
 
 // ListSkills returns sorted paths of all embedded core and stack-pack skill files.
 func ListSkills() ([]string, error) {
-	core, err := listFilesUnder("skills")
+	core, err := listFilesUnder(".agents/skills")
 	if err != nil {
 		return nil, err
 	}
-	pack, err := listFilesUnder("packs/php-vanilla/skills")
+	pack, err := listFilesUnder("packs")
 	if err != nil {
 		return nil, err
 	}
-	all := append(core, pack...)
+	all := append([]string(nil), core...)
+	for _, p := range pack {
+		if strings.Contains(p, "/skills/") {
+			all = append(all, p)
+		}
+	}
 	sort.Strings(all)
 	return all, nil
 }
 
+// ListPackSkills returns sorted embedded skill paths for a single named pack directory.
+func ListPackSkills(packDir string) ([]string, error) {
+	packDir = strings.Trim(strings.ReplaceAll(strings.TrimSpace(packDir), "\\", "/"), "/")
+	if packDir == "" {
+		return nil, nil
+	}
+	all, err := listFilesUnder("packs")
+	if err != nil {
+		return nil, err
+	}
+	prefix := "packs/" + packDir + "/skills/"
+	var out []string
+	for _, p := range all {
+		if strings.HasPrefix(p, prefix) {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // ListPersonas returns sorted paths of all embedded cognitive persona files.
 func ListPersonas() ([]string, error) {
-	return listFilesUnder("personas")
+	return listFilesUnder(".agents/personas")
 }
 
 // ListIDE returns sorted paths of all embedded IDE rule and hook templates.
@@ -85,4 +111,19 @@ func cleanAssetPath(name string) string {
 		return ""
 	}
 	return path.Clean(norm)
+}
+
+func canonicalAssetPath(cleaned string) string {
+	switch {
+	case cleaned == "skills":
+		return ".agents/skills"
+	case strings.HasPrefix(cleaned, "skills/"):
+		return ".agents/" + cleaned
+	case cleaned == "personas":
+		return ".agents/personas"
+	case strings.HasPrefix(cleaned, "personas/"):
+		return ".agents/" + cleaned
+	default:
+		return cleaned
+	}
 }
