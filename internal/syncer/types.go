@@ -34,12 +34,14 @@ func (o Options) withDefaults() Options {
 		o.Stderr = io.Discard
 	}
 	if o.SlophoundVersion == "" {
-		o.SlophoundVersion = "0.3.0"
+		o.SlophoundVersion = "0.3.1"
 	}
 	return o
 }
 
 var coreSkills = []string{
+	"shape-plan",
+	"create-tasks",
 	"task-board-claim",
 	"slice-spec-and-verify",
 	"independent-pr-review",

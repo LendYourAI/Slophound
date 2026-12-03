@@ -11,6 +11,7 @@ Use `slophound` CLI subcommands (Go-native sweep, lease math, and branch creatio
 - `status:ready` — Unclaimed slice ready for work.
 - `status:in-progress` — Claimed (`3h` TTL; renewed by pushes or `slophound ping`).
 - `status:paused-quota` — Paused on AI usage limit (`6h` TTL; WIP pushed).
+- `status:blocked` — Waiting on prerequisite `#<N>` dependencies (auto-promotes when all `#<N>` close).
 - `status:needs-review` / `status:changes-requested` / `status:approved` / `status:blocked-human`.
 
 ## 2. Inspect, Claim & Renew
@@ -18,7 +19,7 @@ Use `slophound` CLI subcommands (Go-native sweep, lease math, and branch creatio
 slophound status
 slophound claim <N> --type <feat|fix|refactor|docs|test> --slug <short-slug>
 ```
-`claim` sweeps expired `in-progress`/`paused-quota` leases, assigns `@me`, posts `Claimed-By:`, and creates `<type>/<N>-<slug>`. Never steal an active claim.
+`claim` sweeps expired `in-progress`/`paused-quota` leases, promotes closed-dependency `status:blocked` issues, assigns `@me`, posts `Claimed-By:`, and creates `<type>/<N>-<slug>`. Never steal an active claim or claim a `status:blocked` issue.
 - **Keep lease alive (>2h work without a push):**
   ```sh
   slophound ping <N> "active progress summary"

@@ -53,6 +53,8 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 		".claude/agents/independent-pr-reviewer.md",
 		".claude/settings.slophound.json",
 		".cursor/rules/slophound.mdc",
+		".agents/skills/shape-plan/SKILL.md",
+		".agents/skills/create-tasks/SKILL.md",
 		".agents/skills/task-board-claim/SKILL.md",
 		".agents/skills/go-clean-slice/SKILL.md",
 		".agents/skills/py-clean-slice/SKILL.md",

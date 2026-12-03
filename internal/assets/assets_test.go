@@ -14,6 +14,8 @@ var forbiddenNamespaceRe = regexp.MustCompile(`(?i)lendyourai\\+modules`)
 
 func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 	expectedFiles := []string{
+		".agents/skills/shape-plan/SKILL.md",
+		".agents/skills/create-tasks/SKILL.md",
 		".agents/skills/independent-pr-review/SKILL.md",
 		".agents/skills/slice-spec-and-verify/SKILL.md",
 		".agents/skills/task-board-claim/SKILL.md",
@@ -57,8 +59,8 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListSkills() failed: %v", err)
 	}
-	if len(skills) != 9 {
-		t.Fatalf("ListSkills() count = %d, want 9 (%v)", len(skills), skills)
+	if len(skills) != 11 {
+		t.Fatalf("ListSkills() count = %d, want 11 (%v)", len(skills), skills)
 	}
 
 	expectedCounts := map[string]int{

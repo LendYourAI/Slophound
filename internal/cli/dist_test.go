@@ -266,15 +266,15 @@ parse_line() {
   file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//; s/^\*//')
   printf '%s|%s\n' "$sha" "$file"
 }
-parse_line "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  slophound_0.3.0_linux_amd64.tar.gz"
-parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *slophound_0.3.0_darwin_arm64.tar.gz"
+parse_line "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  slophound_0.3.1_linux_amd64.tar.gz"
+parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *slophound_0.3.1_darwin_arm64.tar.gz"
 `
 		out, err := exec.Command(shBin, "-c", checksumScript).CombinedOutput()
 		if err != nil {
 			t.Errorf("POSIX checksum parser check failed: %v\n%s", err, string(out))
 		} else {
-			want := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|slophound_0.3.0_linux_amd64.tar.gz\n" +
-				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|slophound_0.3.0_darwin_arm64.tar.gz\n"
+			want := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|slophound_0.3.1_linux_amd64.tar.gz\n" +
+				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|slophound_0.3.1_darwin_arm64.tar.gz\n"
 			if strings.ReplaceAll(string(out), "\r\n", "\n") != want {
 				t.Errorf("checksum parser output = %q, want %q", string(out), want)
 			}

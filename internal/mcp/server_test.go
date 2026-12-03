@@ -29,7 +29,7 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 	}
 	var out, errBuf bytes.Buffer
 	err := ServeStdio(strings.NewReader(strings.Join(inLines, "\n")+"\n"), &out, &errBuf, Config{
-		Version: "0.3.0-test",
+		Version: "0.3.1-test",
 		WorkDir: root,
 		Handlers: ToolHandlers{
 			Check: func(args json.RawMessage, workDir string) (string, bool, error) {
@@ -83,7 +83,7 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 			t.Fatalf("expected -32600 invalid request at idx=%d, got %+v", idx, parsed[idx].Error)
 		}
 	}
-	if parsed[6].Error != nil || !strings.Contains(rawResps[6], "0.3.0-test") {
+	if parsed[6].Error != nil || !strings.Contains(rawResps[6], "0.3.1-test") {
 		t.Fatalf("expected initialize result with version, got %s", rawResps[6])
 	}
 	if parsed[7].Error != nil || string(parsed[7].ID) != "2" {

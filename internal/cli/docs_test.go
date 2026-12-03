@@ -223,16 +223,16 @@ func TestV03DocsConsistency(t *testing.T) {
 	}
 
 	readme := readRepoFileForDistTests(t, root, "README.md")
-	for _, want := range []string{"slophound mcp", "review-gate", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
+	for _, want := range []string{"slophound mcp", "slophound plan", "shape-plan", "create-tasks", "PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview", "review-gate", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
 		if !strings.Contains(readme, want) {
-			t.Fatalf("README.md missing v0.3 reference %q", want)
+			t.Fatalf("README.md missing v0.3.1 reference %q", want)
 		}
 	}
 	if !strings.Contains(readme, "flowchart TD") {
 		t.Fatalf("README.md missing architecture flowchart TD Mermaid diagram")
 	}
-	if Version != "0.3.0" {
-		t.Fatalf("cli.Version = %q, want 0.3.0", Version)
+	if Version != "0.3.1" {
+		t.Fatalf("cli.Version = %q, want 0.3.1", Version)
 	}
 	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh"} {
 		body := readRepoFileForDistTests(t, root, verFile)
