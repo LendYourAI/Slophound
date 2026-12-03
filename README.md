@@ -1,17 +1,27 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png">
-  <img alt="Slophound — Keep AI slop out of main." src="docs/assets/banner-dark.png" width="100%">
-</picture>
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/slophound-logo.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/slophound-logo-light.svg">
+    <img alt="Slophound" src="docs/assets/slophound-logo.svg" width="128">
+  </picture>
 
-<p align="center">
-  <a href="#adopt-in-60-seconds">Quickstart</a> &middot;
-  <a href="#how-it-works">How It Works</a> &middot;
-  <a href="#what-slophound-check-catches-in-50ms">What It Catches</a> &middot;
-  <a href="#built-in-language-packs">Language Packs</a> &middot;
-  <a href="#multi-agent-task-board--self-healing-leases">Multi-Agent Board</a> &middot;
-  <a href="#cli-and-configuration-reference">CLI Reference</a>
-</p>
+  <h1>Slophound</h1>
+
+  <p><strong>Keep AI slop out of <code>main</code>.</strong></p>
+
+  <p>Deterministic diff guardrails, multi-agent GitHub task leases, and blind second-AI PR review in a single zero-dependency binary.</p>
+
+  <p>
+    <a href="#adopt-in-60-seconds">Quickstart</a> &middot;
+    <a href="#how-it-works">How It Works</a> &middot;
+    <a href="#what-slophound-check-catches-in-50ms">What It Catches</a> &middot;
+    <a href="#built-in-language-packs">Language Packs</a> &middot;
+    <a href="#multi-agent-task-board--self-healing-leases">Multi-Agent Board</a> &middot;
+    <a href="#cli-and-configuration-reference">CLI Reference</a>
+  </p>
+</div>
+
+---
 
 AI coding agents move fast and cut corners quietly. Left unsupervised, an agent will silence a broken type with `@ts-ignore`, `.skip()` a failing test, wander across 20 unrelated files, collide with another agent's branch, and claim all checks pass. **Slophound** sits between coding agents and `main`—catching slop locally in milliseconds, fencing agents to explicit file paths, coordinating parallel work on GitHub Issues, and requiring an independent blind review before merge.
 

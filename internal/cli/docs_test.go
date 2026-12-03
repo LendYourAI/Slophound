@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,14 +8,13 @@ import (
 	"testing"
 )
 
-func TestReadmeBannerAssetsAndPicture(t *testing.T) {
+func TestReadmeLogoAssetsAndHeader(t *testing.T) {
 	root := repoRootForDistTests(t)
 	readme := readRepoFileForDistTests(t, root, "README.md")
 
 	requiredAssets := []string{
-		"docs/assets/banner-dark.png",
-		"docs/assets/banner-light.png",
 		"docs/assets/slophound-logo.svg",
+		"docs/assets/slophound-logo-light.svg",
 		"docs/assets/slophound-logo.png",
 	}
 	for _, rel := range requiredAssets {
@@ -30,32 +28,24 @@ func TestReadmeBannerAssetsAndPicture(t *testing.T) {
 		}
 	}
 
-	for _, bannerRel := range []string{"docs/assets/banner-dark.png", "docs/assets/banner-light.png"} {
-		f, err := os.Open(filepath.Join(root, filepath.FromSlash(bannerRel)))
-		if err != nil {
-			t.Fatalf("open %s: %v", bannerRel, err)
-		}
-		cfg, err := png.DecodeConfig(f)
-		_ = f.Close()
-		if err != nil {
-			t.Fatalf("decode PNG %s: %v", bannerRel, err)
-		}
-		if cfg.Width != 1600 || cfg.Height != 440 {
-			t.Fatalf("%s dimensions = %dx%d, want 1600x440", bannerRel, cfg.Width, cfg.Height)
+	for _, removedRel := range []string{"docs/assets/banner-dark.png", "docs/assets/banner-light.png"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(removedRel))); !os.IsNotExist(err) {
+			t.Fatalf("generated banner %s should be removed", removedRel)
 		}
 	}
 
 	if !strings.Contains(readme, "<picture>") || !strings.Contains(readme, "</picture>") {
-		t.Fatalf("README.md must include a <picture> banner element")
+		t.Fatalf("README.md must include a <picture> logo element")
 	}
 	for _, want := range []string{
 		`media="(prefers-color-scheme: dark)"`,
-		`srcset="docs/assets/banner-dark.png"`,
+		`srcset="docs/assets/slophound-logo.svg"`,
 		`media="(prefers-color-scheme: light)"`,
-		`srcset="docs/assets/banner-light.png"`,
+		`srcset="docs/assets/slophound-logo-light.svg"`,
+		`<h1>Slophound</h1>`,
 	} {
 		if !strings.Contains(readme, want) {
-			t.Fatalf("README.md <picture> block missing %s", want)
+			t.Fatalf("README.md header missing %s", want)
 		}
 	}
 }
