@@ -252,7 +252,7 @@ func TestInspectSpacesAndLeadingDashFilenames(t *testing.T) {
 }
 
 func TestEvaluateNoNodeAndLimits(t *testing.T) {
-	t.Run("no_node_rejects_package_json_and_node_modules", func(t *testing.T) {
+	t.Run("default_allows_node_and_explicit_no_node_rejects", func(t *testing.T) {
 		dir := initTestRepo(t)
 		writeTestFile(t, dir, "src/ok.txt", "ok\n")
 		runGitMust(t, dir, "add", "-A")
@@ -266,9 +266,16 @@ func TestEvaluateNoNodeAndLimits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Inspect: %v", err)
 		}
-		violations := Evaluate(res, config.Default())
+		if defViolations := Evaluate(res, config.Default()); hasRule(defViolations, "no-node") {
+			t.Fatalf("expected Default() not to emit no-node, got %+v", defViolations)
+		}
+
+		noNodeTrue := true
+		strictCfg := config.Default()
+		strictCfg.NoNode = &noNodeTrue
+		violations := Evaluate(res, strictCfg)
 		if !hasRule(violations, "no-node") {
-			t.Fatalf("expected no-node violation, got %+v", violations)
+			t.Fatalf("expected no-node violation when NoNode=true, got %+v", violations)
 		}
 	})
 
@@ -305,4 +312,84 @@ func TestInspectRejectsDashRef(t *testing.T) {
 	if _, err := Inspect(Options{RepoDir: dir, BaseRef: "--exec=evil"}); err == nil {
 		t.Fatalf("expected error for leading dash --base ref")
 	}
+}
+
+func TestInspectDirtyWorktree(t *testing.T) {
+	t.Run("unborn_head_staged_unstaged_untracked_and_skip_binary_symlink_ignored", func(t *testing.T) {
+		dir := initTestRepo(t)
+		writeTestFile(t, dir, ".gitignore", "ignored.txt\n")
+		writeTestFile(t, dir, "app/staged.ts", "export const a = 1;\n")
+		runGitMust(t, dir, "add", "--", ".gitignore", "app/staged.ts")
+
+		// Unstaged edit to staged file + brand new untracked text file + ignored + binary + symlink.
+		writeTestFile(t, dir, "app/staged.ts", "export const a = 1;\nexport const b = 2;\n")
+		writeTestFile(t, dir, "app/untracked.ts", "line1\nline2")
+		writeTestFile(t, dir, "ignored.txt", "ignore me\n")
+		if err := os.WriteFile(filepath.Join(dir, "app", "blob.bin"), []byte{0x89, 0x50, 0x00, 0x47}, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Symlink(filepath.Join(dir, "app", "untracked.ts"), filepath.Join(dir, "app", "link.ts"))
+
+		res, err := Inspect(Options{RepoDir: dir, Dirty: true})
+		if err != nil {
+			t.Fatalf("Inspect(--dirty unborn): %v", err)
+		}
+		if res.DiffSpec != "dirty" {
+			t.Fatalf("DiffSpec = %q, want dirty", res.DiffSpec)
+		}
+		seen := map[string]bool{}
+		for _, e := range res.Entries {
+			seen[e.Path] = true
+		}
+		if !seen["app/staged.ts"] || !seen["app/untracked.ts"] {
+			t.Fatalf("expected staged & untracked text entries, got %+v", res.Entries)
+		}
+		if seen["ignored.txt"] || seen["app/blob.bin"] || seen["app/link.ts"] {
+			t.Fatalf("binary/ignored/symlink untracked files should be skipped, got %+v", res.Entries)
+		}
+		if res.TotalAdded < 4 {
+			t.Fatalf("expected TotalAdded >= 4, got %d", res.TotalAdded)
+		}
+		var gotUntrackedLines []AddedLine
+		for _, al := range res.AddedLines {
+			if al.Path == "app/untracked.ts" {
+				gotUntrackedLines = append(gotUntrackedLines, al)
+			}
+		}
+		wantUntracked := []AddedLine{
+			{Path: "app/untracked.ts", Line: 1, Text: "line1"},
+			{Path: "app/untracked.ts", Line: 2, Text: "line2"},
+		}
+		if !reflect.DeepEqual(gotUntrackedLines, wantUntracked) {
+			t.Fatalf("untracked AddedLines = %+v, want %+v", gotUntrackedLines, wantUntracked)
+		}
+	})
+
+	t.Run("committed_head_and_conflict_rejection", func(t *testing.T) {
+		dir := initTestRepo(t)
+		writeTestFile(t, dir, "cmd/app/main.go", "package main\nfunc main() {}\n")
+		runGitMust(t, dir, "add", "-A")
+		runGitMust(t, dir, "commit", "-q", "-m", "chore: init")
+
+		writeTestFile(t, dir, "cmd/app/main.go", "package main\nfunc main() { println(1) }\n")
+		writeTestFile(t, dir, "cmd/app/extra.go", "package main\nvar x = 1\n")
+
+		res, err := Inspect(Options{RepoDir: dir, Dirty: true})
+		if err != nil {
+			t.Fatalf("Inspect(--dirty): %v", err)
+		}
+		if len(res.Entries) != 2 {
+			t.Fatalf("expected 2 entries, got %+v", res.Entries)
+		}
+		for _, conflict := range []Options{
+			{RepoDir: dir, Dirty: true, Staged: true},
+			{RepoDir: dir, Dirty: true, BaseRef: "main"},
+			{RepoDir: dir, Dirty: true, HeadRef: "HEAD"},
+			{RepoDir: dir, Dirty: true, RangeSpec: "main..HEAD"},
+		} {
+			if _, err := Inspect(conflict); err == nil {
+				t.Fatalf("expected conflict error for %+v", conflict)
+			}
+		}
+	})
 }

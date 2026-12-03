@@ -19,6 +19,8 @@ func (a *App) printCheckUsage(w io.Writer) {
 Options:
   --repo-dir <dir>           Target repository directory (default '.')
   --staged                   Check staged index diff (--cached)
+  --dirty                    Check staged, unstaged, and untracked files (alias: --worktree)
+  --worktree                 Alias for --dirty
   --base <ref>               Base git ref for diff comparison
   --head <ref>               Head git ref for diff comparison
   --range <base..head>       Explicit git diff range
@@ -42,6 +44,7 @@ Options:
 func (a *App) runCheck(args []string) int {
 	repoDir := "."
 	staged := false
+	dirty := false
 	baseRef := ""
 	headRef := ""
 	rangeSpec := ""
@@ -80,6 +83,8 @@ func (a *App) runCheck(args []string) int {
 			i = next
 		case "--staged":
 			staged = true
+		case "--dirty", "--worktree":
+			dirty = true
 		case "--base":
 			val, next, ok := requireVal(i, arg)
 			if !ok {
@@ -191,6 +196,10 @@ func (a *App) runCheck(args []string) int {
 		}
 	}
 
+	if dirty && (staged || baseRef != "" || headRef != "" || rangeSpec != "") {
+		fmt.Fprintln(a.Stderr, "slophound check: --dirty/--worktree cannot be combined with --staged, --base, --head, or --range")
+		return 2
+	}
 	if format != "text" && format != "json" && format != "github" {
 		fmt.Fprintf(a.Stderr, "slophound check: invalid --format %q (expected text, json, or github)\n", format)
 		return 2
@@ -242,6 +251,7 @@ func (a *App) runCheck(args []string) int {
 	diffRes, err := gitdiff.Inspect(gitdiff.Options{
 		RepoDir:   repoDir,
 		Staged:    staged,
+		Dirty:     dirty,
 		BaseRef:   baseRef,
 		HeadRef:   headRef,
 		RangeSpec: rangeSpec,

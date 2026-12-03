@@ -13,6 +13,7 @@ import (
 type Options struct {
 	RepoDir   string
 	Staged    bool
+	Dirty     bool
 	BaseRef   string
 	HeadRef   string
 	RangeSpec string
@@ -60,6 +61,13 @@ func Inspect(opts Options) (*DiffResult, error) {
 	repoDir := strings.TrimSpace(opts.RepoDir)
 	if repoDir == "" {
 		repoDir = "."
+	}
+
+	if opts.Dirty {
+		if opts.Staged || opts.BaseRef != "" || opts.HeadRef != "" || opts.RangeSpec != "" {
+			return nil, fmt.Errorf("gitdiff: --dirty cannot be combined with --staged, --base, --head, or --range")
+		}
+		return inspectDirty(repoDir)
 	}
 
 	diffArgs, treeRef, specLabel, err := resolveDiffSpec(repoDir, opts)

@@ -444,3 +444,39 @@ func TestInitGitignoreActiveTaskManagement(t *testing.T) {
 		}
 	}
 }
+
+func TestInitWritesDetectedRootsAndExplicitNoNodeFalseForNodeRepos(t *testing.T) {
+	nextDir := filepath.Join(t.TempDir(), "nextjs-app")
+	if err := os.MkdirAll(filepath.Join(nextDir, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nextDir, "package.json"), []byte(`{"name":"nextjs-app"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nextDir, "tsconfig.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if rc := RunInit([]string{"--no-labels", nextDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init rc=%d err=%s", rc, errBuf.String())
+	}
+
+	rawCfg, err := os.ReadFile(filepath.Join(nextDir, ".slophound.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawCfg), `"no_node": false`) {
+		t.Fatalf("expected explicit \"no_node\": false in .slophound.json:\n%s", string(rawCfg))
+	}
+	cfg, err := config.Load(nextDir)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if cfg.NoNodeEnabled() {
+		t.Fatalf("expected NoNodeEnabled=false")
+	}
+	if len(cfg.AllowedPaths) != 1 || cfg.AllowedPaths[0] != "app/**" {
+		t.Fatalf("expected AllowedPaths [app/**], got %v", cfg.AllowedPaths)
+	}
+}

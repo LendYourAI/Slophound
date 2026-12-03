@@ -55,11 +55,24 @@ func mergeClaudeSettingsObject(root map[string]any, path string) (map[string]any
 		hooksMap = make(map[string]any)
 	}
 
-	preEntries, err := upsertHookEntry(hooksMap["PreToolUse"], "Bash", claudePreToolCmd)
-	if err != nil {
-		return nil, fmt.Errorf("%s PreToolUse: %w", path, err)
+	if rawPre, ok := hooksMap["PreToolUse"]; ok && rawPre != nil {
+		arr, isArr := rawPre.([]any)
+		if !isArr {
+			return nil, fmt.Errorf("%s PreToolUse: expected array of hook entries", path)
+		}
+		kept, _ := stripSlophoundEntries(arr)
+		if len(kept) == 0 {
+			delete(hooksMap, "PreToolUse")
+		} else {
+			hooksMap["PreToolUse"] = kept
+		}
 	}
-	hooksMap["PreToolUse"] = preEntries
+
+	postEntries, err := upsertHookEntry(hooksMap["PostToolUse"], "Edit|Write", claudePostToolCmd)
+	if err != nil {
+		return nil, fmt.Errorf("%s PostToolUse: %w", path, err)
+	}
+	hooksMap["PostToolUse"] = postEntries
 
 	stopEntries, err := upsertHookEntry(hooksMap["Stop"], "", claudeStopCmd)
 	if err != nil {
@@ -69,6 +82,21 @@ func mergeClaudeSettingsObject(root map[string]any, path string) (map[string]any
 
 	root["hooks"] = hooksMap
 	return root, nil
+}
+
+func stripSlophoundEntries(arr []any) ([]any, bool) {
+	var kept []any
+	changed := false
+	for _, item := range arr {
+		cleaned, hadSlophound, keep := stripSlophoundCommandsFromEntry(item)
+		if hadSlophound {
+			changed = true
+		}
+		if keep {
+			kept = append(kept, cleaned)
+		}
+	}
+	return kept, changed
 }
 
 func upsertHookEntry(rawList any, matcher, command string) ([]any, error) {
@@ -165,20 +193,14 @@ func prepareClaudeSettingsRemoval(path string) (map[string]any, bool, error) {
 		return root, false, nil
 	}
 	changed := false
-	for _, event := range []string{"PreToolUse", "Stop"} {
+	for _, event := range []string{"PreToolUse", "PostToolUse", "Stop"} {
 		arr, ok := hooksMap[event].([]any)
 		if !ok {
 			continue
 		}
-		var kept []any
-		for _, item := range arr {
-			cleaned, hadSlophound, keep := stripSlophoundCommandsFromEntry(item)
-			if hadSlophound {
-				changed = true
-			}
-			if keep {
-				kept = append(kept, cleaned)
-			}
+		kept, eventChanged := stripSlophoundEntries(arr)
+		if eventChanged {
+			changed = true
 		}
 		if len(kept) == 0 {
 			delete(hooksMap, event)
@@ -204,11 +226,11 @@ func hasClaudeManagedHooks(path string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	hasPre, hasStop := false, false
-	if arr, ok := hooksMap["PreToolUse"].([]any); ok {
+	hasPost, hasStop := false, false
+	if arr, ok := hooksMap["PostToolUse"].([]any); ok {
 		for _, item := range arr {
 			if entryContainsSlophound(item) {
-				hasPre = true
+				hasPost = true
 				break
 			}
 		}
@@ -221,7 +243,7 @@ func hasClaudeManagedHooks(path string) (bool, error) {
 			}
 		}
 	}
-	return hasPre && hasStop, nil
+	return hasPost && hasStop, nil
 }
 
 func prepareMCPServerMerge(path string) (map[string]any, error) {

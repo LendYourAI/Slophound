@@ -82,7 +82,7 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 		t.Fatalf("--help code = %d, want 0", code)
 	}
 	allCmds := []string{
-		"init", "sweep", "claim", "ping", "pause", "status", "board",
+		"init", "sweep", "claim", "quick", "ping", "pause", "status", "board",
 		"check", "context", "pr-meta", "review", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
 		"sync", "hook", "doctor", "upgrade", "self-update",
 	}
@@ -694,4 +694,76 @@ func TestCLIMCPPlanCheckAndPreviewBridge(t *testing.T) {
 	if !strings.Contains(lines[2], `-32602`) || !strings.Contains(lines[2], "outside MCP workspace root") {
 		t.Fatalf("expected confinement error for ../outside.json, got: %s", lines[2])
 	}
+}
+
+func TestCheckZeroConfigNextJSGoAndDirtyFlags(t *testing.T) {
+	t.Run("nextjs_zero_config_passes_clean_and_catches_slop", func(t *testing.T) {
+		dir := initCLIRepo(t)
+		writeFileCLI(t, dir, "package.json", "{\"name\":\"web\",\"dependencies\":{\"next\":\"14.2.0\"}}\n")
+		writeFileCLI(t, dir, "tsconfig.json", "{\"compilerOptions\":{\"strict\":true}}\n")
+		writeFileCLI(t, dir, "app/page.tsx", "export default function Page() { return <main>Hello</main>; }\n")
+		runGitCLI(t, dir, "add", "-A")
+		runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+		// Clean change to app/page.tsx without .slophound.json passes!
+		writeFileCLI(t, dir, "app/page.tsx", "export default function Page() { return <main>Updated</main>; }\n")
+		var out, errBuf bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errBuf}
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--dirty"}); code != 0 {
+			t.Fatalf("expected clean Next.js --dirty check to pass, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+		}
+
+		// Adding @ts-ignore and weakening tsconfig.json is caught under zero-config!
+		writeFileCLI(t, dir, "app/page.tsx", "// @ts-ignore\nexport default function Page() { return <main>Bad</main>; }\n")
+		writeFileCLI(t, dir, "tsconfig.json", "{\"compilerOptions\":{\"strict\":false}}\n")
+		out.Reset()
+		errBuf.Reset()
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--worktree"}); code != 1 {
+			t.Fatalf("expected code 1 for slop+tamper in Next.js, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "[SLOP-SILENCE]") || !strings.Contains(out.String(), "[SLOP-CONFIG-WEAKEN]") {
+			t.Fatalf("expected SLOP-SILENCE and SLOP-CONFIG-WEAKEN, got:\n%s", out.String())
+		}
+	})
+
+	t.Run("go_zero_config_passes_clean_and_catches_panic", func(t *testing.T) {
+		dir := initCLIRepo(t)
+		writeFileCLI(t, dir, "go.mod", "module example.com/app\n\ngo 1.21\n")
+		writeFileCLI(t, dir, "cmd/app/main.go", "package main\nfunc main() {}\n")
+		runGitCLI(t, dir, "add", "-A")
+		runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+		writeFileCLI(t, dir, "cmd/app/extra.go", "package main\nfunc helper() int { return 1 }\n")
+		var out, errBuf bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errBuf}
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--dirty"}); code != 0 {
+			t.Fatalf("expected clean Go cmd/app --dirty check to pass, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+		}
+
+		writeFileCLI(t, dir, "internal/svc/svc.go", "package svc\nfunc Run() { panic(\"boom\") }\n")
+		out.Reset()
+		errBuf.Reset()
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--dirty"}); code != 1 {
+			t.Fatalf("expected code 1 for GO-PROD-PANIC, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "[GO-PROD-PANIC]") {
+			t.Fatalf("expected GO-PROD-PANIC in output:\n%s", out.String())
+		}
+	})
+
+	t.Run("dirty_conflicts_return_2", func(t *testing.T) {
+		dir := initCLIRepo(t)
+		for _, conflict := range [][]string{
+			{"check", "--repo-dir", dir, "--dirty", "--staged"},
+			{"check", "--repo-dir", dir, "--worktree", "--base", "main"},
+			{"check", "--repo-dir", dir, "--dirty", "--head", "HEAD"},
+			{"check", "--repo-dir", dir, "--dirty", "--range", "main..HEAD"},
+		} {
+			var out, errBuf bytes.Buffer
+			app := &App{Stdout: &out, Stderr: &errBuf}
+			if code := app.Run(conflict); code != 2 {
+				t.Fatalf("args=%v got code=%d, want 2", conflict, code)
+			}
+		}
+	})
 }

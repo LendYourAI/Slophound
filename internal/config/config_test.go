@@ -19,11 +19,27 @@ func TestLoadDefaultsWhenMissing(t *testing.T) {
 	if cfg.LeaseTTLHours != 3 || cfg.QuotaPauseTTLHours != 6 {
 		t.Fatalf("unexpected TTL defaults: %+v", cfg)
 	}
-	if !cfg.NoNodeEnabled() {
-		t.Fatalf("expected NoNodeEnabled default to be true")
+	if cfg.NoNodeEnabled() {
+		t.Fatalf("expected NoNodeEnabled default to be false")
 	}
-	if len(cfg.AllowedPaths) != 2 || len(cfg.ProtectedPaths) == 0 || len(cfg.HeldPaths) == 0 {
+	if !reflect.DeepEqual(cfg.AllowedPaths, []string{"**"}) {
+		t.Fatalf("expected default AllowedPaths [**], got %v", cfg.AllowedPaths)
+	}
+	if len(cfg.ProtectedPaths) == 0 || len(cfg.HeldPaths) == 0 {
 		t.Fatalf("expected non-empty default path lists: %+v", cfg)
+	}
+
+	// Explicit "no_node": true in .slophound.json still enforces no-node.
+	strictDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(strictDir, ".slophound.json"), []byte(`{"no_node": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	strictCfg, err := Load(strictDir)
+	if err != nil {
+		t.Fatalf("Load explicit no_node=true failed: %v", err)
+	}
+	if !strictCfg.NoNodeEnabled() {
+		t.Fatalf("expected NoNodeEnabled=true when explicitly set in .slophound.json")
 	}
 }
 
@@ -235,4 +251,60 @@ func TestLoadCustomRulesAndSurfaceFlags(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDetectCodeRootsAndInitConfigForDir(t *testing.T) {
+	t.Run("empty_dir_falls_back_to_wildcard", func(t *testing.T) {
+		dir := t.TempDir()
+		if got := DetectCodeRoots(dir); !reflect.DeepEqual(got, []string{"**"}) {
+			t.Fatalf("DetectCodeRoots(empty) = %v, want [**]", got)
+		}
+		cfg := InitConfigForDir(dir, nil)
+		if !reflect.DeepEqual(cfg.AllowedPaths, []string{"**"}) {
+			t.Fatalf("InitConfigForDir AllowedPaths = %v, want [**]", cfg.AllowedPaths)
+		}
+		if cfg.NoNode != nil || cfg.NoNodeEnabled() {
+			t.Fatalf("expected NoNode=nil and NoNodeEnabled=false, got %v", cfg.NoNode)
+		}
+	})
+
+	t.Run("nextjs_repo_detects_app_and_explicit_no_node_false", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "app"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "__tests__"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"web"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"app/**", "__tests__/**"}
+		if got := DetectCodeRoots(dir); !reflect.DeepEqual(got, want) {
+			t.Fatalf("DetectCodeRoots(nextjs) = %v, want %v", got, want)
+		}
+		cfg := InitConfigForDir(dir, []string{"typescript"})
+		if !reflect.DeepEqual(cfg.AllowedPaths, want) || cfg.NoNode == nil || *cfg.NoNode {
+			t.Fatalf("unexpected InitConfigForDir for nextjs: %+v", cfg)
+		}
+	})
+
+	t.Run("go_repo_detects_cmd_internal_pkg_and_skips_symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		for _, sub := range []string{"cmd", "internal", "pkg"} {
+			if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.Symlink(t.TempDir(), filepath.Join(dir, "src"))
+
+		want := []string{"cmd/**", "internal/**", "pkg/**"}
+		if got := DetectCodeRoots(dir); !reflect.DeepEqual(got, want) {
+			t.Fatalf("DetectCodeRoots(go) = %v, want %v", got, want)
+		}
+		cfg := InitConfigForDir(dir, []string{"go"})
+		if !reflect.DeepEqual(cfg.AllowedPaths, want) || cfg.NoNode != nil || cfg.NoNodeEnabled() {
+			t.Fatalf("unexpected InitConfigForDir for go: %+v", cfg)
+		}
+	})
 }

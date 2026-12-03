@@ -156,6 +156,8 @@ func (a *App) Run(args []string) int {
 		return board.RunSweep(rest, a.boardDeps())
 	case "claim":
 		return board.RunClaim(rest, a.boardDeps())
+	case "quick":
+		return board.RunQuick(rest, a.boardDeps())
 	case "ping":
 		return board.RunPing(rest, a.boardDeps())
 	case "pause":
@@ -210,6 +212,7 @@ Commands:
   init         Install canonical skills, personas, IDE rules, templates, and .slophound.json
   sweep        Sweep expired status:in-progress (3h) and status:paused-quota (6h) claims
   claim        Sweep stale claims, verify status:ready + unassigned, and claim issue <N>
+  quick        Create and claim a GitHub or local task, check out its branch, and bind active-task.json
   ping         Post a /ping heartbeat comment to extend the active lease on issue <N>
   pause        Transition issue <N> to status:paused-quota (6h hold) with handoff notes
   status       Display open task-board issues, remaining TTLs, and PRs awaiting review
