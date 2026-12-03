@@ -91,18 +91,22 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	}
 
 	mermaidBlocks := extractMermaidBlocks(readme)
-	if len(mermaidBlocks) < 2 {
-		t.Fatalf("expected at least 2 mermaid blocks in README.md, got %d", len(mermaidBlocks))
+	if len(mermaidBlocks) < 3 {
+		t.Fatalf("expected at least 3 mermaid blocks in README.md, got %d", len(mermaidBlocks))
 	}
 
-	var sawFlowchart, sawStateDiagram bool
+	var sawFlowchart, sawFlowchartTD, sawStateDiagram bool
 	unquotedBracketRe := regexp.MustCompile(`\[[^"\]]*[()<>][^"\]]*\]`)
 	for _, block := range mermaidBlocks {
 		trimmed := strings.TrimSpace(block)
-		if strings.HasPrefix(trimmed, "flowchart LR") {
-			sawFlowchart = true
+		if strings.HasPrefix(trimmed, "flowchart LR") || strings.HasPrefix(trimmed, "flowchart TD") {
+			if strings.HasPrefix(trimmed, "flowchart LR") {
+				sawFlowchart = true
+			} else {
+				sawFlowchartTD = true
+			}
 			if m := unquotedBracketRe.FindString(trimmed); m != "" {
-				t.Fatalf("flowchart LR node label with special characters must be double-quoted: %s", m)
+				t.Fatalf("flowchart node label with special characters must be double-quoted: %s", m)
 			}
 		}
 		if strings.HasPrefix(trimmed, "stateDiagram-v2") {
@@ -121,22 +125,14 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	if !sawFlowchart {
 		t.Fatalf("README.md missing mermaid flowchart LR block")
 	}
+	if !sawFlowchartTD {
+		t.Fatalf("README.md missing mermaid flowchart TD block")
+	}
 	if !sawStateDiagram {
 		t.Fatalf("README.md missing mermaid stateDiagram-v2 block")
 	}
 
 	// Regression: ensure README sample CLI output uses authentic rule IDs and summary footer.
-	knownRules := map[string]bool{
-		"no-node": true, "git-symlink": true, "git-submodule": true, "path-safety": true,
-		"protected-path": true, "held-path": true, "allowed-path": true, "max-files": true, "max-changed-lines": true,
-		"SECRET-PATTERN": true, "SENSITIVE-FILE": true,
-		"SLOP-CONFLICT": true, "SLOP-STUB": true, "SLOP-SILENCE": true, "SLOP-TEST-SKIP": true,
-		"SLOP-SWALLOW": true, "SLOP-DEBUG": true, "SLOP-NARRATION": true, "SLOP-CONFIG-WEAKEN": true,
-		"TS-UNPINNED-DEP": true, "TS-PUBLIC-SECRET": true, "TS-ANY": true, "TS-EVAL": true, "TS-DANGEROUS-HTML": true,
-		"PY-SHELL-INJECT": true, "PY-UNSAFE-EVAL": true, "PY-MUTABLE-DEFAULT": true, "PY-WILDCARD-IMPORT": true, "PY-FSTRING-SQL": true,
-		"GO-SQL-SPRINTF": true, "GO-PROD-PANIC": true, "GO-TODO-CONTEXT": true, "GO-DEFAULT-HTTP": true,
-		"RS-UNWRAP": true, "RS-PLACEHOLDER": true, "RS-UNSAFE-SAFETY": true,
-	}
 	checkSectionStart := strings.Index(readme, "## What `slophound check` Catches")
 	if checkSectionStart < 0 {
 		t.Fatalf("missing What slophound check Catches section in README.md")
@@ -152,7 +148,7 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 		t.Fatalf("expected sample findings in README check snippet")
 	}
 	for _, m := range matches {
-		if !knownRules[m[1]] {
+		if !isKnownRuleID(m[1]) {
 			t.Fatalf("README sample output uses unknown/stale rule ID [%s]", m[1])
 		}
 	}
@@ -161,7 +157,7 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	}
 }
 
-func TestV02DocsConsistency(t *testing.T) {
+func TestV03DocsConsistency(t *testing.T) {
 	root := repoRootForDistTests(t)
 	docFiles := []string{
 		"AGENTS.md",
@@ -195,11 +191,53 @@ func TestV02DocsConsistency(t *testing.T) {
 	}
 
 	arch := readRepoFileForDistTests(t, root, "docs/architecture.md")
-	for _, want := range []string{"review-pack", "doctor", "hook", "status", "action.yml"} {
+	for _, want := range []string{"review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml"} {
 		if !strings.Contains(arch, want) {
-			t.Fatalf("docs/architecture.md missing v0.2 component %q", want)
+			t.Fatalf("docs/architecture.md missing v0.3 component %q", want)
 		}
 	}
+	archRuleRe := regexp.MustCompile("`((?:SLOP|TS|PY|GO|RS|SQL|GHA)-[A-Z0-9-]+)`")
+	for _, m := range archRuleRe.FindAllStringSubmatch(arch, -1) {
+		if !isKnownRuleID(m[1]) {
+			t.Fatalf("docs/architecture.md references unknown/stale rule ID [%s]", m[1])
+		}
+	}
+
+	readme := readRepoFileForDistTests(t, root, "README.md")
+	for _, want := range []string{"slophound mcp", "review-gate", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
+		if !strings.Contains(readme, want) {
+			t.Fatalf("README.md missing v0.3 reference %q", want)
+		}
+	}
+	if !strings.Contains(readme, "flowchart TD") {
+		t.Fatalf("README.md missing architecture flowchart TD Mermaid diagram")
+	}
+	if Version != "0.3.0" {
+		t.Fatalf("cli.Version = %q, want 0.3.0", Version)
+	}
+	for _, verFile := range []string{"internal/syncer/syncer.go", "internal/mcp/server.go", "action.yml", "install.sh"} {
+		body := readRepoFileForDistTests(t, root, verFile)
+		if !strings.Contains(body, Version) {
+			t.Fatalf("%s missing version %s", verFile, Version)
+		}
+	}
+}
+
+func isKnownRuleID(id string) bool {
+	known := map[string]bool{
+		"no-node": true, "git-symlink": true, "git-submodule": true, "path-safety": true,
+		"protected-path": true, "held-path": true, "allowed-path": true, "max-files": true, "max-changed-lines": true,
+		"SECRET-PATTERN": true, "SENSITIVE-FILE": true,
+		"SLOP-CONFLICT": true, "SLOP-STUB": true, "SLOP-SILENCE": true, "SLOP-TEST-SKIP": true,
+		"SLOP-SWALLOW": true, "SLOP-DEBUG": true, "SLOP-NARRATION": true, "SLOP-CONFIG-WEAKEN": true,
+		"TS-UNPINNED-DEP": true, "TS-PUBLIC-SECRET": true, "TS-ANY": true, "TS-EVAL": true, "TS-DANGEROUS-HTML": true,
+		"PY-SHELL-INJECT": true, "PY-UNSAFE-EVAL": true, "PY-MUTABLE-DEFAULT": true, "PY-WILDCARD-IMPORT": true, "PY-FSTRING-SQL": true,
+		"GO-SQL-SPRINTF": true, "GO-PROD-PANIC": true, "GO-TODO-CONTEXT": true, "GO-DEFAULT-HTTP": true,
+		"RS-UNWRAP": true, "RS-PLACEHOLDER": true, "RS-UNSAFE-SAFETY": true,
+		"SQL-MIGRATION-IMMUTABLE": true, "SQL-DESTRUCTIVE-DDL": true, "SQL-SELECT-STAR": true, "SQL-OFFSET-PAGINATION": true,
+		"GHA-SCRIPT-INJECT": true, "GHA-PR-TARGET": true, "GHA-UNPINNED-ACTION": true,
+	}
+	return known[id]
 }
 
 func stripFencedCodeAndComments(md string) string {

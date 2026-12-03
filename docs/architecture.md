@@ -1,33 +1,31 @@
 # Architecture
 
-> Scope: directory responsibilities, Go 1.21+ stdlib-only core boundaries, embedded governance assets, compiled language packs, task-contract parity, and two-way sync. Related: [AGENTS.md](../AGENTS.md), [security.md](security.md), [testing.md](testing.md), [workflow.md](workflow.md).
+> Scope: Go 1.21+ stdlib-only single-binary architecture of Slophound v0.3. Related: [AGENTS.md](../AGENTS.md), [security.md](security.md), [testing.md](testing.md), [workflow.md](workflow.md).
 
-## Directory Layout
+## Package Layout
 
-| Path | Responsibility | Constraints |
-|---|---|---|
-| `go.mod` | Go module manifest (`github.com/LendYourAI/slophound`, `go 1.21`) | Zero third-party `require` dependencies (stdlib only) |
-| `assets.go` | `go:embed` bundle for `.agents/skills/`, `.agents/personas/`, `templates/`, `schema/`, `internal/assets/ide/`, `packs/`, and `.claude/agents/` | Embedded into single binary; overrideable via `SLOPHOUND_ROOT` |
-| `cmd/slophound/main.go` | Minimal binary entrypoint calling `internal/cli.NewApp` | Exit codes `0` pass, `1` check/validation failure, `2` usage/config/runtime error |
-| `internal/cli/` | Command dispatcher (`init`, `sweep`, `claim`, `ping`, `pause`, `status`, `check`, `pr-meta`, `review-pack`, `contract`, `verify`, `sync`, `hook`, `doctor`, `version`, `help`) | Supports `--format text\|json\|github` on `check`, `status`, `hook`, and `doctor` |
-| `internal/config/` | `.slophound.json` loader/validator and `DetectStacks` | Validates relative globs (rejects `..` and leading `/`); zero hardcoded repo names |
-| `internal/gitdiff/` | NUL-delimited `git diff --raw -M -z` and `-U0` parser plus path/symlink/submodule/size/`no_node` enforcement | Checks both `previous_filename` and `filename` on renames; rejects `120000` and `160000` |
-| `internal/secrets/` | Secret and sensitive-file scanner on added diff lines | Reports rule, path, and line only; never prints matched secret values |
-| `internal/slop/` | Universal anti-slop scanner (`SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`) and `slophound:ignore` parser | Runs on every diff; `SLOP-CONFLICT` cannot be suppressed |
-| `internal/packs/` | Pack interface, registry (`all`), and Go-native packs (`typescript`, `python`, `golang`, `rust`, `phpvanilla`) | Zero external runtime dependencies; `phpvanilla` uses a custom Go PHP/CSS lexer |
-| `internal/board/` | GitHub Task Board lifecycle (`sweep`, `claim`, `ping`, `pause`, `status`) | Zero-cron client-side sweeps; `gh api --paginate` branch tip + heartbeat comment math |
-| `internal/prmeta/` | PR metadata validator (`pr-meta`) and blind review dossier builder (`review-pack`) | Enforces `reviewer != author` and fences untrusted PR text |
-| `internal/contract/` & `internal/ledger/` | Issue Form / JSON contract parser, glob overlap & DAG cycle validator, and `.slophound-ledger.json` verifier | Exact field parity with `schema/task-contract.v1.json` |
-| `internal/hooks/` | Managed `pre-commit` and `pre-push` git hook installer/status | Confines writes inside real `.git/hooks`; preserves user hooks |
-| `internal/syncer/` & `internal/assets/` | Multi-IDE `init` (`claude`, `cursor`, `codex`, `copilot`), `sync`, and SHA256 manifest manager | Preserves repo-local custom skills, `CODEOWNERS`, and `guardrails.config.php` |
-| `action.yml`, `install.sh`, `install.ps1` | Composite GitHub Action (`LendYourAI/slophound@v0`) and SHA256-verified installers | Verify checksums on HTTPS release downloads and fall back to Go source builds |
-| `bin/slophound`, `bin/slophound.ps1`, `bin/check` | Thin repository launchers and check entrypoint | Delegate to `cmd/slophound` and `tests/run.sh` |
-| `schema/`, `.agents/`, `packs/`, `templates/` | Canonical task-contract schema, portable agent skills & personas, symmetric stack-pack skills (`typescript`, `python`, `go`, `rust`, `php-vanilla`), and `.github/` templates | Embedded in binary cleanly with legacy `skills/`/`personas/` read aliases |
-| `tests/run.sh` | Repository verification runner | Checks LF hygiene, `sh -n`, `no-node`, zero `.php`, zero hardcoded namespaces, `go vet`, `go test`, and binary smoke tests |
+- `cmd/slophound/main.go`: Thin entrypoint forwarding CLI args and standard streams to `internal/cli.NewApp`.
+- `assets.go` & `internal/assets/`: Embeds `.agents/skills/`, `.agents/personas/`, `templates/`, `schema/`, `internal/assets/ide/`, `packs/`, and `.claude/agents/` cleanly into the Go binary (`//go:embed`).
+- `action.yml`, `install.sh`, `install.ps1`: Verified HTTPS + SHA256 release wrappers with local Go source fallback.
+- `internal/cli/`: Command dispatcher (`init`, `sweep`, `claim`, `ping`, `pause`, `status`, `check`, `pr-meta`, `review-pack`, `review-gate`, `mcp`, `contract`, `verify`, `sync`, `hook`, `doctor`, `version`), output renderers (`text`, `json`, `github` + `GITHUB_STEP_SUMMARY`), `doctor` readiness checks, and `mcp_bridge`.
+- `internal/config/`: Parses and validates `.slophound.json` (`allowed_paths`, `protected_paths`, `held_paths`, `ui_paths`, `require_ui_evidence`, `require_sha_pins`, `custom_rules`, `php_vanilla`) and detects stacks recursively across root and monorepo subdirs (`apps/*`, `packages/*`, `services/*`, `crates/*`, `backend`, `frontend`, `sql-migrations`, `github-actions`).
+- `internal/gitdiff/`: Runs `git diff --raw -M -C -z` and `--unified=0`, enforcing path/traversal/symlink/submodule/rename/size/`no_node` rules.
+- `internal/secrets/`: Detects credential tokens, private keys, sensitive filenames, and high-entropy secret literals.
+- `internal/slop/`: Universal anti-slop scanner (`SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, multi-line `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, `SLOP-CONFIG-WEAKEN`, and declarative `custom_rules`).
+- `internal/packs/`: Registry (`internal/packs/all/`) and 7 Go-native analyzers:
+  - `typescript` (`TS-ANY`, `TS-EVAL`, `TS-DANGEROUS-HTML`, `TS-PUBLIC-SECRET`, `TS-UNPINNED-DEP`)
+  - `python` (`PY-SHELL-INJECT`, `PY-UNSAFE-EVAL`, `PY-MUTABLE-DEFAULT`, `PY-WILDCARD-IMPORT`, `PY-FSTRING-SQL`)
+  - `golang` (`go/parser` + `go/ast` function-scoped checks with line-verified fallback: `GO-SQL-SPRINTF`, `GO-PROD-PANIC`, `GO-TODO-CONTEXT`, `GO-DEFAULT-HTTP`)
+  - `rust` (`RS-UNWRAP`, `RS-PLACEHOLDER`, single/multi-line `RS-UNSAFE-SAFETY`)
+  - `phpvanilla` (strict-types, zero-framework rules, SQL concatenation, forward-only migrations)
+  - `sqlmigrations` (`SQL-MIGRATION-IMMUTABLE`, `SQL-DESTRUCTIVE-DDL`, `SQL-SELECT-STAR`, `SQL-OFFSET-PAGINATION`)
+  - `githubactions` (`GHA-SCRIPT-INJECT`, `GHA-PR-TARGET`, optional `GHA-UNPINNED-ACTION`)
+- `internal/board/`, `internal/contract/`, `internal/ledger/`: Task-board lease management, DAG contract validation, and invariant verification ledgers.
+- `internal/prmeta/`: Conventional PR metadata validation, `ui_paths` screenshot/visual-proof gating, `CODEOWNERS` notices, XML-fenced `review-pack` dossiers, and `review-gate` 3-round convergence enforcement (`CIRCUIT-BREAKER` via `status:blocked-human`).
+- `internal/hooks/`: Symlink-confined managed git hooks (`pre-commit`/`pre-push`) plus non-destructive JSON merges for Claude Code (`.claude/settings.json` `PreToolUse`/`Stop`, `.mcp.json`) and Cursor (`.cursor/mcp.json`).
+- `internal/mcp/`: Zero-dependency line-delimited JSON-RPC 2.0 stdio server (`slophound mcp`) with strict workspace path confinement (`ConfineDir`).
+- `internal/syncer/`: Symlink-confined target-repo scaffolding and skill/persona synchronization (`slophound init` & `slophound sync`).
 
-## Core Boundaries
+## Verification
 
-1. **Zero-Dependency Go Binary:** `cmd/slophound` and `internal/*` compile with Go 1.21+ stdlib only and assume only `git` (and `gh` for task-board / `review-pack` GitHub commands). Node.js, npm, Python, and PHP runtimes are never required.
-2. **Config-Driven Rules:** Repository limits (`allowed_paths`, `protected_paths`, `held_paths`, `max_files`, `max_changed_lines`, `no_node`, `packs`, `lease_ttl_hours`, `quota_pause_ttl_hours`) live in `.slophound.json`. Custom modular-monolith PHP settings live in `guardrails.config.php`.
-3. **Stack-Pack Isolation:** Language packs implement `packs.Pack` (`Name`, `Detect`, `Check`) and register in `internal/packs/all`. Non-matching stacks are skipped automatically unless explicitly requested via `.slophound.json` or `--pack`.
-4. **Two-Way Governance Sync Seam:** Embedded `.agents/{skills,personas}/`, `templates/github/`, `schema/`, `internal/assets/ide/`, and `packs/{typescript,python,go,rust,php-vanilla}/skills/` install cleanly into downstream repositories via `init` and `sync` without overwriting repo-local custom skills, `CODEOWNERS`, or `guardrails.config.php`.
+Run `go test ./...` or `./tests/run.sh` to validate all packages, doc parity checks, and compiled binary smoke tests.

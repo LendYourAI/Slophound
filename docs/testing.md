@@ -1,35 +1,26 @@
 # Testing
 
-> Scope: Go 1.21+ unit/race suite, repository hygiene & smoke verification (`tests/run.sh`), offline mocked `git`/`gh` harnesses, adversarial fixtures, and empirical `TEST-41` reporting. Related: [AGENTS.md](../AGENTS.md), [architecture.md](architecture.md), [workflow.md](workflow.md).
+> Scope: Verification layers, smoke checks, release distribution tests, and documentation parity gates for Slophound v0.3. Related: [AGENTS.md](../AGENTS.md), [architecture.md](architecture.md).
 
-## Rules
+## Running the Test Suite
 
-### Single Verification Entrypoint (`TEST-01`–`TEST-05`)
+```sh
+# Linux / macOS / WSL
+./tests/run.sh
 
-- **TEST-01 (`go test` & `tests/run.sh` / `bin/check`):** Every change is verified after the last edit using:
-  1. `go vet ./...`
-  2. `go test -race ./...` (CI on Linux; locally `go test -count=1 ./...` when `CGO_ENABLED=0`)
-  3. `./tests/run.sh` (or `./bin/check`), which executes:
-     - LF line-ending hygiene checks across `bin/`, `tests/`, `.agents/`, `templates/`, `packs/`, `cmd/`, `internal/`, `schema/`, and all `.sh`, `.go`, `.md`, `.yml`, `.yaml` files (`.ps1` and binary images excluded per `.gitattributes`);
-     - `sh -n` syntax validation across `bin/slophound`, `bin/check`, `tests/run.sh`, `install.sh`, and any `.sh` scripts;
-     - `no-node`, zero `.php` source files, and zero hardcoded `LendYourAi\Modules` namespace checks;
-     - `go vet ./...` and `go test -count=1 ./...` (with `-race` when CGO + `gcc` are present);
-     - Compiled Go binary smoke tests (`--version`, `doctor`, and `check --staged`).
-- **TEST-02 (Offline & Isolated):** Tests NEVER touch live GitHub, external networks, or sibling directories (`d:\Documents\Website stuff\LendYourAI`). All git and filesystem tests use `t.TempDir()` or `mktemp -d` and clean up on exit.
-- **TEST-03 (Mocked `gh` / `git` Harness):** Task-board and `review-pack` tests (`internal/board`, `internal/prmeta`) inject a fake `board.Runner` backed by deterministic JSON fixtures and call logs, proving pagination (`>30` branches), TTL boundary math, comment filtering, `reviewer != author` enforcement, and label/assignee transitions without network access.
-- **TEST-04 (Adversarial Fixtures & Docs Checks):**
-  - Guardrail tests (`internal/gitdiff`, `internal/secrets`, `internal/slop`, `internal/packs/*`, `internal/contract`) pin negative/adversarial cases (symlink smuggling `120000`, submodule `160000`, rename smuggling, secret leaks, slop suppressions, language-pack traps, DAG cycles, overlapping `allowed_paths`/`protected_paths`, invalid PR metadata) using `linguist-vendored` `.txt` fixtures under `testdata/`.
-  - `internal/cli/docs_test.go` verifies `README.md` banner assets, `mermaid` blocks, copy-ban compliance, and accurate v0.2 documentation across `AGENTS.md` and `docs/*.md`.
-- **TEST-05 (No Weakened Assertions or Skipped Tests):** Never skip, delete, or relax a failing assertion to force a green run. Treat flaky tests as defects.
-
-### Empirical Reporting (`TEST-41` Format)
-
-Never report a check as passing without running it after the latest edit and reading its full output. PR descriptions MUST include this exact `## Verification` block:
-
-```text
-RAN: go vet ./... && go test -count=1 ./... && ./tests/run.sh
-RESULT: all stages passed | FAILED at <stage>
-TESTS: <go package summary>, smoke passed
-SEEDS: n/a
-NOT RUN: <none | skipped check and reason>
+# Windows (Git Bash)
+"C:\Program Files\Git\bin\bash.exe" ./tests/run.sh
 ```
+
+`tests/run.sh` runs sequentially and stops on the first failure:
+1. LF line-ending verification (`\r\n` permitted only on `.ps1` scripts).
+2. POSIX shell syntax checks (`sh -n`) on `.sh` scripts.
+3. Zero banned Node/PHP/namespace artifact checks across the Go codebase.
+4. `go vet ./...`
+5. `go test ./...` across all 21 tested Go packages (`internal/mcp`, `internal/hooks`, `internal/packs/sqlmigrations`, `internal/packs/githubactions`, `internal/packs/golang`, `internal/prmeta`, `internal/cli`, etc.).
+6. Compiled Go binary smoke tests (`--version`, `doctor --repo-dir ...`, `check --repo-dir ... --staged`).
+
+## Release & Docs Parity Tests
+
+- `internal/cli/docs_test.go`: Validates `README.md` header logos, Mermaid diagram syntax (`flowchart LR` and `flowchart TD` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, zero banned marketing clichés, zero `!` in prose, Go 1.21+ docs parity (`docs/architecture.md` rule IDs), and `0.3.0` consistency across `cli.Version`, `internal/syncer/syncer.go`, `internal/mcp/server.go`, `action.yml`, and `install.sh`.
+- `internal/cli/dist_test.go`: Validates `install.sh` POSIX syntax and `--version` path-traversal rejection, checksum line parsing, `install.ps1` PowerShell `$PWD`-aware path resolution, `action.yml` / `.github/workflows/release.yml` safety and checksum invariants, and `-ldflags` `Version` overridability.

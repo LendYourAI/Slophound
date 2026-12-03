@@ -1,48 +1,16 @@
-# AGENTS.md — Binding Instructions for Slophound
+# AGENTS.md — Slophound Repository Rules
 
-**Project:** `Slophound` (`https://github.com/LendYourAI/slophound`) — MIT-licensed pure-Go CLI, GitHub Action, multi-agent GitHub task board, deterministic diff/path/secret/anti-slop guardrails, compiled language packs, and blind second-AI PR review.
+**Repository:** `github.com/LendYourAI/slophound` (Slophound v0.3)
 
-Read this file first in every session. Keep context lean: load **only** the skill and rule documents required for your task.
+## Engineering Stack & Constraints
+- **Go 1.21+ standard library only:** Zero third-party `require` dependencies in `go.mod`.
+- **Single source of truth for agent assets:** Canonical personas live under `.agents/personas/`, core workflow skills under `.agents/skills/`, and stack-specific skills under `packs/<stack>/skills/`. Never duplicate top-level `skills/` or `personas/`.
+- **Zero banned runtimes/artifacts:** No Node/npm artifacts (`package.json`, `node_modules/`), zero `.php` files, and zero hardcoded downstream project namespaces inside Slophound core packages.
+- **Safety (`SEC-GO-01`..`SEC-GO-05`):** Execute external binaries strictly via `exec.Command(bin, args...)` with `--` option terminators, parse git diffs via NUL-delimited `--raw -M -C -z`, confine workspace paths via `os.Lstat` + `filepath.EvalSymlinks` (`sync`, `hook`, `mcp`), and inspect Go code via `go/parser` + `go/ast` matched against diff lines.
+- **Line endings:** LF (`\n`) on `.go`, `.sh`, `.md`, `.yml`, `.yaml`, and `.json`; CRLF on `*.ps1` scripts.
 
----
-
-## 1. Core Engineering Non-Negotiables
-
-1. **Go 1.21+ Stdlib-Only Core & Zero Node/npm:**
-   - Core binary (`cmd/slophound`, `internal/*`, `assets.go`, `go.mod`) uses **Go 1.21+ standard library only**—zero third-party `require` dependencies in `go.mod` (avoid Go 1.22+ language/stdlib additions).
-   - `slophound` MUST contain **zero Node/npm dependencies** (`package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `node_modules/` are banned) and **zero `.php` source files** (PHP test fixtures live as `.txt` files under `testdata/` marked `linguist-vendored`).
-   - `bin/slophound`, `bin/slophound.ps1`, and `bin/check` are thin repository launchers; `install.sh`, `install.ps1`, and `action.yml` verify SHA256 release checksums and fall back cleanly to Go source builds.
-2. **Zero Hardcoded Product Internals:**
-   - Never hardcode `LendYourAi\Modules\*` or repo-specific namespaces in `slophound` source, schemas, templates, or `internal/packs/phpvanilla/`. Parameterize all paths, namespaces, and rules via `.slophound.json` and `guardrails.config.php`.
-3. **100% Task-Contract Parity:**
-   - `schema/task-contract.v1.json` and `templates/github/ISSUE_TEMPLATE/task-slice.yml` match `lendyour.ai`'s contract fields (`title`, `objective`, `expected_outcome`, `acceptance_criteria`, `invariants`, `allowed_paths`, `protected_paths`, `held_paths`, `required_checks`, `work_category`, `priority`, `task_dependencies`, `revision`).
-4. **Universal Anti-Slop & Compiled Language Packs (`internal/slop/`, `internal/packs/`):**
-   - Universal anti-slop rules (`SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`) run on every diff.
-   - Built-in Go-native packs (`typescript`, `python`, `go`, `rust`, `php-vanilla`) compile directly into the binary with zero external language runtimes required on the host.
-5. **Process, Path & Input Safety (`docs/security.md`):**
-   - Execute external tools exclusively via `os/exec.Command(bin, args...)` with `--` before dynamic paths/refs—NEVER invoke `sh -c "$untrusted"` or `eval` on PR, issue, or git text.
-   - Parse diffs with `git diff --raw -M -z` (NUL-delimited), reject git symlinks (`120000`) and submodules (`160000`), check both `filename` and `previous_filename` on renames, and confine `sync`/`hook` writes using `os.Lstat` + `filepath.EvalSymlinks`.
-6. **Clean Code, LF Hygiene & Copy:**
-   - Keep functions small and single-purpose. Comments explain *why*, never commit history narration (`fixed`, `previously`). Zero AI marketing clichés (`unlock`, `unleash`, `supercharge`, `seamless`, `elevate`, `game-changer`, `next-gen`).
-   - Enforce LF line endings on `.go`, `.sh`, `.md`, `.yml`, `.yaml`, and `.json` files (`.ps1` uses CRLF per `.gitattributes`).
-   - Never claim tests or checks passed without running `go vet ./...`, `go test ./...` (with `-race` where supported), and `./tests/run.sh` (`./bin/check`) after the last edit and inspecting real output. Never push directly to `main` or commit secrets.
-
----
-
-## 2. Multi-Agent GitHub Workflow (`docs/workflow.md`)
-
-1. **Claim First:** Pick an unassigned `status:ready` issue via `.agents/skills/task-board-claim/SKILL.md` (or `slophound claim`, which runs a zero-cron client-side stale-lease sweep: 3h `status:in-progress`, 6h `status:paused-quota`), assign `@me`, set `status:in-progress`, and create `<type>/<N>-<slug>` from `origin/main`.
-2. **Spec -> Build -> Reality Check:** Decompose into 1–4 blocks with explicit preconditions, postconditions, invariants, and failure modes (`.agents/skills/slice-spec-and-verify/SKILL.md`), write deterministic offline tests first, implement cleanly, run `go vet ./...`, `go test -race ./...` (or `-count=1`), and `./tests/run.sh`, and open a PR (`Closes #<N>`, filled `## Verification` block, `status:needs-review`).
-3. **Independent AI PR Review (`reviewer != author`):** A separate AI session with zero shared context audits the PR via `.agents/skills/independent-pr-review/SKILL.md` and `slophound review-pack`, verifies checks empirically, and posts `APPROVE` or `REQUEST_CHANGES` (`--comment` + `status:*` label fallback when sharing the PR author's GitHub login) before human squash-merge to `main`.
-
----
-
-## 3. Progressive Skill & Doc Routing
-
-| Task / Stage | Skill to Load First | Rule Docs |
-|---|---|---|
-| Claim, sweep, ping, quota pause, open PR | `.agents/skills/task-board-claim/SKILL.md` | `docs/workflow.md` |
-| Decompose invariants & run pre-PR gate | `.agents/skills/slice-spec-and-verify/SKILL.md` | `docs/testing.md`, `docs/architecture.md` |
-| Review a `status:needs-review` PR | `.agents/skills/independent-pr-review/SKILL.md` | `docs/workflow.md`, `docs/security.md` |
-
-**Cognitive Personas (`.agents/personas/`, shims in `.claude/agents/`):** `spec-architect`, `principal-craftsman`, `ui-art-director`, `adversarial-breaker`, `reality-checker`.
+## Required Verification Before Marking Ready
+1. Run full suite: `bash ./tests/run.sh` (on Windows Git Bash: `"C:\Program Files\Git\bin\bash.exe" ./tests/run.sh`), ensuring `go vet ./...`, all `go test -count=1 ./...` packages, LF/POSIX checks, and binary smoke tests pass.
+2. Self-check branch diff: `go run ./cmd/slophound check --base origin/main --head HEAD --skip-paths --format text` (`findings=0`).
+3. Validate PR metadata: `slophound pr-meta --title ... --branch ... --base origin/main --head HEAD --body-file -`.
+4. Run an isolated independent review via `.claude/agents/independent-pr-reviewer.md` (`independent-pr-reviewer`) under the bounded 3-round protocol (`.agents/skills/independent-pr-review/SKILL.md`) and verify `slophound review-gate <PR> --repo LendYourAI/slophound` exits `0` (`PASS`) before squash-merging to `main`.
