@@ -35,6 +35,7 @@ func TestSQLMigrationsRulesAndIgnores(t *testing.T) {
 			{Path: "archive/0000_base.sql", PreviousPath: "migrations/0000_base.sql", Status: "R"},
 			{Path: "testdata/moved.sql", PreviousPath: "migrations/0000_secret.sql", Status: "R100"},
 			{Path: "migrations/0003_copy.sql", PreviousPath: "queries/template.sql", Status: "C100"},
+			{Path: "migrations/0004_copied_from_mig.sql", PreviousPath: "migrations/0001_init.sql", Status: "C100"},
 			{Path: "migrations/0002_next.sql", Status: "A"},
 		},
 		AddedLines: []gitdiff.AddedLine{

@@ -106,12 +106,16 @@ func TestPythonMultilineBalancedCallWindow(t *testing.T) {
 		// Quoted strings must not mask PY-UNSAFE-EVAL or false-positive PY-SHELL-INJECT.
 		{Path: "app/cmd.py", Line: 19, Text: `yaml.load(data, msg="Loader=SafeLoader")`},
 		{Path: "app/cmd.py", Line: 20, Text: `subprocess.run(["echo", "shell=True"], check=True)`},
+		// Outer-call keyword arguments after closing ) must not mask inner yaml.load.
+		{Path: "app/cmd.py", Line: 21, Text: `check(yaml.load(payload), Loader=yaml.SafeLoader)`},
+		{Path: "app/cmd.py", Line: 22, Text: `safe_wrap(yaml.load(payload, Loader=yaml.SafeLoader))`},
 	}
 
 	findings := New().Check(packs.CheckInput{Diff: &gitdiff.DiffResult{AddedLines: lines}})
-	if len(findings) != 3 || findings[0].RuleID != "PY-SHELL-INJECT" || findings[0].Line != 1 ||
+	if len(findings) != 4 || findings[0].RuleID != "PY-SHELL-INJECT" || findings[0].Line != 1 ||
 		findings[1].RuleID != "PY-UNSAFE-EVAL" || findings[1].Line != 12 ||
-		findings[2].RuleID != "PY-UNSAFE-EVAL" || findings[2].Line != 19 {
+		findings[2].RuleID != "PY-UNSAFE-EVAL" || findings[2].Line != 19 ||
+		findings[3].RuleID != "PY-UNSAFE-EVAL" || findings[3].Line != 21 {
 		t.Fatalf("unexpected multiline python findings: %+v", findings)
 	}
 }

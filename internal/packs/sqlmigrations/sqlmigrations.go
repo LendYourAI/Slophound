@@ -100,7 +100,7 @@ func (p *Pack) Check(ctx packs.CheckInput) []packs.Finding {
 		if !inRealMig && !fromRealMig {
 			continue
 		}
-		isAddedOrCopy := entry.Status == "" || entry.Status == "A" || (strings.HasPrefix(entry.Status, "C") && !fromRealMig)
+		isAddedOrCopy := entry.Status == "" || entry.Status == "A" || strings.HasPrefix(entry.Status, "C")
 		if !isAddedOrCopy {
 			if idx, ok := line1Idx[norm]; ok && packs.IsSuppressed(ctx, idx, "SQL-MIGRATION-IMMUTABLE") {
 				continue

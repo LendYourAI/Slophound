@@ -182,21 +182,29 @@ func TaintCases(db *sql.DB, id string) {
 	)
 	q = "SELECT 1"
 	_, _ = db.QueryContext(context.Background(), q)
+	qAppend := "SELECT id FROM t WHERE id = "
+	qAppend += id
+	_, _ = db.QueryContext(context.Background(), qAppend)
+	qSafeAppend := "SELECT 1"
+	qSafeAppend += " FROM t"
+	_, _ = db.QueryContext(context.Background(), qSafeAppend)
 }
 `
 	if err := os.WriteFile(transPath, []byte(transSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Mark ONLY line 14 (the query argument q2 line) and line 17 (safe overwrite q line) as added.
+	// Mark ONLY line 14 (query arg q2), line 17 (safe overwrite q), line 20 (qAppend += id), and line 23 (safe literal +=) as added.
 	transFindings := New().Check(packs.CheckInput{
 		RepoDir: dir,
 		Diff: &gitdiff.DiffResult{AddedLines: []gitdiff.AddedLine{
 			{Path: transRel, Line: 14, Text: "\t\tq2,"},
 			{Path: transRel, Line: 17, Text: "\t_, _ = db.QueryContext(context.Background(), q)"},
+			{Path: transRel, Line: 20, Text: "\t_, _ = db.QueryContext(context.Background(), qAppend)"},
+			{Path: transRel, Line: 23, Text: "\t_, _ = db.QueryContext(context.Background(), qSafeAppend)"},
 		}},
 	})
-	if len(transFindings) != 1 || transFindings[0].RuleID != "GO-SQL-SPRINTF" || transFindings[0].Line != 14 {
-		t.Fatalf("expected only line 14 GO-SQL-SPRINTF (not safe overwrite line 17), got %+v", transFindings)
+	if len(transFindings) != 2 || transFindings[0].RuleID != "GO-SQL-SPRINTF" || transFindings[0].Line != 14 || transFindings[1].RuleID != "GO-SQL-SPRINTF" || transFindings[1].Line != 20 {
+		t.Fatalf("expected lines 14 and 20 GO-SQL-SPRINTF only, got %+v", transFindings)
 	}
 
 	// If working tree differs from diff (e.g. --staged vs clean working tree), AST must fall back to line scanner.

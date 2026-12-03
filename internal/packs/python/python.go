@@ -209,9 +209,8 @@ func hasArgInCall(repoDir string, lines []gitdiff.AddedLine, startIdx int, callR
 				scanFrom = startOffset
 			}
 			slice := noStr[scanFrom:]
-			if argRe.MatchString(slice) {
-				return true, true
-			}
+			bound := len(slice)
+			sawClose := false
 			for k := 0; k < len(slice); k++ {
 				if slice[k] == '(' {
 					depth++
@@ -219,9 +218,17 @@ func hasArgInCall(repoDir string, lines []gitdiff.AddedLine, startIdx int, callR
 				} else if slice[k] == ')' && started {
 					depth--
 					if depth <= 0 {
-						return false, true
+						bound = k
+						sawClose = true
+						break
 					}
 				}
+			}
+			if argRe.MatchString(slice[:bound]) {
+				return true, true
+			}
+			if sawClose {
+				return false, true
 			}
 		}
 		return false, false

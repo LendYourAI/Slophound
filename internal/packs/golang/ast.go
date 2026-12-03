@@ -134,11 +134,10 @@ func analyzeParsedGoFile(
 					if !ok || idx >= len(node.Rhs) {
 						continue
 					}
-					dyn := isDynamicSQLExpr(node.Rhs[idx], scopeVars)
 					if node.Tok == token.ADD_ASSIGN {
-						scopeVars[ident.Name] = scopeVars[ident.Name] || dyn
+						scopeVars[ident.Name] = scopeVars[ident.Name] || isDynamicConcat(node.Rhs[idx], scopeVars)
 					} else {
-						scopeVars[ident.Name] = dyn
+						scopeVars[ident.Name] = isDynamicSQLExpr(node.Rhs[idx], scopeVars)
 					}
 				}
 				return false
