@@ -22,7 +22,7 @@ fail_with() {
 log_stage "Checking LF line endings"
 cr_char=$(printf '\r')
 lf_failures=0
-for check_root in "$ROOT_DIR/bin" "$ROOT_DIR/tests" "$ROOT_DIR/skills" "$ROOT_DIR/personas" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/cmd" "$ROOT_DIR/internal" "$ROOT_DIR/schema"; do
+for check_root in "$ROOT_DIR/bin" "$ROOT_DIR/tests" "$ROOT_DIR/.agents" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/cmd" "$ROOT_DIR/internal" "$ROOT_DIR/schema"; do
   [ -d "$check_root" ] || continue
   while IFS= read -r file; do
     [ -f "$file" ] || continue
@@ -94,7 +94,7 @@ fi
 
 ns_pattern='LendYourAi[\\]+Modules'
 ns_failures=0
-for ns_dir in "$ROOT_DIR/bin" "$ROOT_DIR/skills" "$ROOT_DIR/personas" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/schema" "$ROOT_DIR/cmd" "$ROOT_DIR/internal"; do
+for ns_dir in "$ROOT_DIR/bin" "$ROOT_DIR/.agents" "$ROOT_DIR/templates" "$ROOT_DIR/packs" "$ROOT_DIR/schema" "$ROOT_DIR/cmd" "$ROOT_DIR/internal"; do
   [ -d "$ns_dir" ] || continue
   if grep -rnEi "$ns_pattern" -- "$ns_dir" >&2; then
     ns_failures=$((ns_failures + 1))

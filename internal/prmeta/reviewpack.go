@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -313,11 +314,13 @@ func buildReviewDossier(repo, reviewer string, pr reviewPR, rawDiff string, meta
 	return b.String()
 }
 
-// fenceText neutralizes any embedded closing/opening fence tags so untrusted content cannot break out of XML tags.
+// fenceText neutralizes any embedded closing/opening fence tags (regardless of case, attributes, or whitespace)
+// so untrusted content cannot break out of XML tags.
 func fenceText(s, tag string) string {
-	s = strings.ReplaceAll(s, "</"+tag+">", "&lt;/"+tag+"&gt;")
-	s = strings.ReplaceAll(s, "<"+tag+">", "&lt;"+tag+"&gt;")
-	return s
+	re := regexp.MustCompile(`(?i)<\s*/?\s*` + regexp.QuoteMeta(tag) + `(?:\s[^>]*)?/?\s*>`)
+	return re.ReplaceAllStringFunc(s, func(match string) string {
+		return "&lt;" + match[1:len(match)-1] + "&gt;"
+	})
 }
 
 func printReviewPackUsage(w io.Writer) {

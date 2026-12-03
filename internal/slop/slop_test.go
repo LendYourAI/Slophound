@@ -106,6 +106,16 @@ func TestSlopSilenceDistinguishesJustifiedVsBare(t *testing.T) {
 	if got := ScanLines(clean); len(got) != 0 {
 		t.Fatalf("expected 0 findings on justified suppressions, got %+v", got)
 	}
+
+	// Regression: odd Rust lifetime quote must not mask #[allow(warnings)].
+	rustBad := []gitdiff.AddedLine{
+		{Path: "src/lib.rs", Line: 1, Text: `fn f<'a>(s: &'a str) {} #[allow(warnings)]`},
+		{Path: "src/lib.rs", Line: 2, Text: `#[allow(warnings)] fn g<'static>(s: &'static str) {}`},
+	}
+	rustFindings := ScanLines(rustBad)
+	if len(rustFindings) != 2 {
+		t.Fatalf("expected 2 SLOP-SILENCE findings on Rust lifetimes with #[allow(warnings)], got %+v", rustFindings)
+	}
 }
 
 func TestSlopTestSkip(t *testing.T) {

@@ -379,17 +379,13 @@ func (s *repoScanner) tokenize(relPath string) []Token {
 }
 
 func pathMatchesAnyPrefix(relPath string, prefixes []string) bool {
-	norm := strings.TrimLeft(strings.ReplaceAll(relPath, "\\", "/"), "./")
+	norm := normalizeRelPath(relPath)
 	for _, prefix := range prefixes {
-		p := strings.TrimLeft(strings.ReplaceAll(prefix, "\\", "/"), "./")
+		p := strings.TrimRight(normalizeRelPath(prefix), "/")
 		if p == "" {
 			continue
 		}
-		if norm == p {
-			return true
-		}
-		dirPrefix := strings.TrimRight(p, "/") + "/"
-		if strings.HasPrefix(norm, dirPrefix) {
+		if norm == p || strings.HasPrefix(norm, p+"/") {
 			return true
 		}
 	}

@@ -214,33 +214,54 @@ func RunInit(args []string, opts Options) int {
 		selectedPacks = config.DetectStacks(targetDir)
 	}
 
-	// Install canonical skills into both skills/ and .agents/skills/.
+	// Install canonical skills into .agents/skills/.
 	for _, skill := range coreSkills {
-		data, err := assets.ReadFile("skills/" + skill + "/SKILL.md")
+		data, err := assets.ReadFile(".agents/skills/" + skill + "/SKILL.md")
 		if err != nil {
 			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
 			return 2
 		}
-		for _, rel := range []string{"skills/" + skill + "/SKILL.md", ".agents/skills/" + skill + "/SKILL.md"} {
-			if err := writeManagedFile(targetDir, rootReal, rel, data, force, 0o644); err != nil {
+		if err := writeManagedFile(targetDir, rootReal, ".agents/skills/"+skill+"/SKILL.md", data, force, 0o644); err != nil {
+			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
+			return 2
+		}
+	}
+
+	// Install selected or auto-detected stack-pack skills into .agents/skills/.
+	for _, packName := range selectedPacks {
+		packSkills, err := assets.ListPackSkills(packName)
+		if err != nil {
+			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
+			return 2
+		}
+		for _, srcPath := range packSkills {
+			data, err := assets.ReadFile(srcPath)
+			if err != nil {
+				fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
+				return 2
+			}
+			skillName := extractSkillDirName(srcPath)
+			if skillName == "" {
+				continue
+			}
+			// Install pack skills when absent; preserve user-customized skills under .agents/skills/ even on init --force.
+			if err := writeManagedFile(targetDir, rootReal, ".agents/skills/"+skillName+"/SKILL.md", data, false, 0o644); err != nil {
 				fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
 				return 2
 			}
 		}
 	}
 
-	// Install canonical personas into both personas/ and .agents/personas/.
+	// Install canonical personas into .agents/personas/.
 	for _, persona := range corePersonas {
-		data, err := assets.ReadFile("personas/" + persona + ".md")
+		data, err := assets.ReadFile(".agents/personas/" + persona + ".md")
 		if err != nil {
 			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
 			return 2
 		}
-		for _, rel := range []string{"personas/" + persona + ".md", ".agents/personas/" + persona + ".md"} {
-			if err := writeManagedFile(targetDir, rootReal, rel, data, force, 0o644); err != nil {
-				fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
-				return 2
-			}
+		if err := writeManagedFile(targetDir, rootReal, ".agents/personas/"+persona+".md", data, force, 0o644); err != nil {
+			fmt.Fprintf(opts.Stderr, "slophound init: %v\n", err)
+			return 2
 		}
 	}
 
@@ -500,11 +521,15 @@ func RunSync(args []string, opts Options) int {
 	}
 
 	cfgPath := filepath.Join(targetDir, ".slophound.json")
+	var hasConfiguredPacks bool
 	if cfgInfo, statErr := os.Lstat(cfgPath); statErr == nil && cfgInfo.Mode()&os.ModeSymlink == 0 {
 		cfg, cfgErr := config.Load(targetDir)
 		if cfgErr != nil {
 			fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", cfgErr)
 			return 2
+		}
+		if cfg.Packs != nil {
+			hasConfiguredPacks = true
 		}
 		for _, cp := range cfg.Packs {
 			if p, ok := reg.Lookup(cp); ok {
@@ -513,7 +538,13 @@ func RunSync(args []string, opts Options) int {
 		}
 	}
 
-	for _, avail := range []string{"php-vanilla"} {
+	if !hasConfiguredPacks {
+		for _, detected := range config.DetectStacks(targetDir) {
+			addPack(detected)
+		}
+	}
+
+	for _, avail := range []string{"typescript", "python", "go", "rust", "php-vanilla"} {
 		if nonSymlinkDirExists(filepath.Join(targetDir, "packs", avail)) ||
 			nonSymlinkDirExists(filepath.Join(targetDir, "tools", "slophound", "packs", avail)) {
 			addPack(avail)
@@ -533,9 +564,9 @@ func RunSync(args []string, opts Options) int {
 	skillsDirExists := nonSymlinkDirExists(filepath.Join(targetDir, "skills"))
 	personasDirExists := nonSymlinkDirExists(filepath.Join(targetDir, "personas"))
 
-	// 1. Core canonical skills (.agents/skills/ always; skills/ if present).
+	// 1. Core canonical skills (.agents/skills/ always; legacy skills/ only if already present).
 	for _, skill := range coreSkills {
-		data, err := assets.ReadFile("skills/" + skill + "/SKILL.md")
+		data, err := assets.ReadFile(".agents/skills/" + skill + "/SKILL.md")
 		if err != nil {
 			fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
 			return 2
@@ -552,9 +583,9 @@ func RunSync(args []string, opts Options) int {
 		}
 	}
 
-	// 2. Core canonical personas (.agents/personas/ always; personas/ if present).
+	// 2. Core canonical personas (.agents/personas/ always; legacy personas/ only if already present).
 	for _, persona := range corePersonas {
-		data, err := assets.ReadFile("personas/" + persona + ".md")
+		data, err := assets.ReadFile(".agents/personas/" + persona + ".md")
 		if err != nil {
 			fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
 			return 2
@@ -626,6 +657,27 @@ func RunSync(args []string, opts Options) int {
 	for _, packName := range activePacks {
 		if packName == "php-vanilla" {
 			if err := st.syncPHPVanillaPack(skillsDirExists); err != nil {
+				fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
+				return 2
+			}
+			continue
+		}
+		packSkills, err := assets.ListPackSkills(packName)
+		if err != nil {
+			fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
+			return 2
+		}
+		for _, srcPath := range packSkills {
+			data, err := assets.ReadFile(srcPath)
+			if err != nil {
+				fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
+				return 2
+			}
+			skillName := extractSkillDirName(srcPath)
+			if skillName == "" {
+				continue
+			}
+			if err := st.applyFile(data, ".agents/skills/"+skillName+"/SKILL.md", false); err != nil {
 				fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
 				return 2
 			}
@@ -716,6 +768,15 @@ func (st *syncState) syncPHPVanillaPack(skillsDirExists bool) error {
 	}
 
 	return st.markPreserved(packRelDest + "/guardrails.config.php")
+}
+
+func extractSkillDirName(srcAsset string) string {
+	parts := strings.Split(strings.Trim(filepath.ToSlash(srcAsset), "/"), "/")
+	// Expected format: packs/<pack>/skills/<skill-dir>/SKILL.md
+	if len(parts) >= 5 && parts[0] == "packs" && parts[2] == "skills" {
+		return parts[3]
+	}
+	return ""
 }
 
 func (st *syncState) applyFile(srcData []byte, relDst string, preserveUnlessForce bool) error {

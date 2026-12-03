@@ -81,6 +81,9 @@ func TestRustLifetimesAndRawStringsRegression(t *testing.T) {
 		{Path: "src/lifetimes.rs", Line: 4, Text: `let r = r#"let _ = val.unwrap(); // todo!()"#;`},
 		{Path: "src/lifetimes.rs", Line: 5, Text: "let ch = 'x'; let esc = '\\''; let _ = ch; let _ = esc;"},
 		{Path: "src/lifetimes.rs", Line: 6, Text: "#[cfg(test)] mod tests { fn helper(s: &'static str) { let _ = val.unwrap(); } }"},
+		{Path: "src/lifetimes.rs", Line: 7, Text: "pub fn prod_after_single_line_cfg_test() { let _ = val.unwrap(); }"},
+		{Path: "src/lifetimes.rs", Line: 8, Text: "#[cfg(test)] mod external_tests;"},
+		{Path: "src/lifetimes.rs", Line: 9, Text: "pub fn prod_after_mod_decl() { todo!() }"},
 	}
 
 	findings := p.Check(packs.CheckInput{
@@ -94,6 +97,8 @@ func TestRustLifetimesAndRawStringsRegression(t *testing.T) {
 		{"RS-UNWRAP", 1},
 		{"RS-UNSAFE-SAFETY", 2},
 		{"RS-PLACEHOLDER", 3},
+		{"RS-UNWRAP", 7},
+		{"RS-PLACEHOLDER", 9},
 	}
 	if len(findings) != len(want) {
 		t.Fatalf("got %d findings, want %d:\n%+v", len(findings), len(want), findings)

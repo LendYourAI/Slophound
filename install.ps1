@@ -25,7 +25,7 @@ function Ensure-Tls12 {
 }
 
 function Add-ToUserPath([string]$dir) {
-    $resolved = [System.IO.Path]::GetFullPath($dir).TrimEnd('\')
+    $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir).TrimEnd('\')
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     $parts = @()
     if ($userPath) {
@@ -52,7 +52,7 @@ function Invoke-GoInstallFallback([string]$ver, [string]$destDir) {
 
     $goRef = if ($ver -eq "latest") { "latest" } else { "v" + $ver.TrimStart('v') }
     New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-    $absDestDir = [System.IO.Path]::GetFullPath($destDir)
+    $absDestDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($destDir)
     $prevGobin = $env:GOBIN
     try {
         $env:GOBIN = $absDestDir

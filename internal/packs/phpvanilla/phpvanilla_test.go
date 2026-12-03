@@ -458,6 +458,21 @@ func TestZeroProprietaryNamespacesInPackage(t *testing.T) {
 	}
 }
 
+func TestPathBoundaryNormalizationRegression(t *testing.T) {
+	if pathMatchesAnyPrefix("src/DataExtra/Foo.php", []string{"src/Data"}) {
+		t.Fatalf("pathMatchesAnyPrefix must enforce slash boundary on src/DataExtra/Foo.php")
+	}
+	if !pathMatchesAnyPrefix("./src/Data/Repo.php", []string{"/src/Data/"}) {
+		t.Fatalf("pathMatchesAnyPrefix should match ./src/Data/Repo.php for /src/Data/")
+	}
+	if isInsideDataLayer("src/DataExtra/Foo.php", []string{"src/Data", "Data"}) {
+		t.Fatalf("isInsideDataLayer must not treat src/DataExtra/Foo.php as inside src/Data")
+	}
+	if !isInsideDataLayer("src/Modules/Auth/Data/PgUser.php", []string{"Data"}) {
+		t.Fatalf("isInsideDataLayer should match segment Data inside Modules")
+	}
+}
+
 func runGitTest(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	full := append([]string{"-C", dir}, args...)

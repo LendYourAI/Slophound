@@ -12,19 +12,25 @@ var forbiddenNamespaceRe = regexp.MustCompile(`(?i)lendyourai\\+modules`)
 
 func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 	expectedFiles := []string{
-		"skills/independent-pr-review/SKILL.md",
-		"skills/slice-spec-and-verify/SKILL.md",
+		".agents/skills/independent-pr-review/SKILL.md",
+		".agents/skills/slice-spec-and-verify/SKILL.md",
+		".agents/skills/task-board-claim/SKILL.md",
+		".agents/personas/adversarial-breaker.md",
+		".agents/personas/principal-craftsman.md",
+		".agents/personas/reality-checker.md",
+		".agents/personas/spec-architect.md",
+		".agents/personas/ui-art-director.md",
 		"skills/task-board-claim/SKILL.md",
-		"personas/adversarial-breaker.md",
-		"personas/principal-craftsman.md",
-		"personas/reality-checker.md",
 		"personas/spec-architect.md",
-		"personas/ui-art-director.md",
 		"templates/github/CODEOWNERS.example",
 		"templates/github/pull_request_template.md",
 		"templates/github/ISSUE_TEMPLATE/config.yml",
 		"templates/github/ISSUE_TEMPLATE/task-slice.yml",
 		"schema/task-contract.v1.json",
+		"packs/typescript/skills/ts-clean-slice/SKILL.md",
+		"packs/python/skills/py-clean-slice/SKILL.md",
+		"packs/go/skills/go-clean-slice/SKILL.md",
+		"packs/rust/skills/rust-clean-slice/SKILL.md",
 		"packs/php-vanilla/skills/backend-slice/SKILL.md",
 		"packs/php-vanilla/skills/frontend-ui/SKILL.md",
 		"internal/assets/ide/claude-settings.json",
@@ -48,8 +54,15 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListSkills() failed: %v", err)
 	}
-	if len(skills) != 5 {
-		t.Fatalf("ListSkills() count = %d, want 5 (%v)", len(skills), skills)
+	if len(skills) != 9 {
+		t.Fatalf("ListSkills() count = %d, want 9 (%v)", len(skills), skills)
+	}
+
+	for _, packName := range []string{"typescript", "python", "go", "rust"} {
+		packSkills, err := ListPackSkills(packName)
+		if err != nil || len(packSkills) != 1 {
+			t.Fatalf("ListPackSkills(%q) = %v, err=%v; want 1", packName, packSkills, err)
+		}
 	}
 
 	personas, err := ListPersonas()

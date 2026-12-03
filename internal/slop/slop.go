@@ -362,8 +362,8 @@ func matchSilence(text string) string {
 		return ""
 	}
 	if m := silenceRustAllRe.FindStringSubmatch(text); m != nil {
-		noQuotes := StripQuotedLiterals(text)
-		if silenceRustAllRe.MatchString(noQuotes) && !rustJustifyRe.MatchString(m[1]) {
+		noRust := StripRustLiterals(StripRustSlashComments(text))
+		if silenceRustAllRe.MatchString(noRust) && !rustJustifyRe.MatchString(m[1]) {
 			return "unjustified #[allow(warnings)] without inline '// <reason>'"
 		}
 		return ""

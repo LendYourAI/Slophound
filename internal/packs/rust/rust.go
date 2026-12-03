@@ -186,17 +186,30 @@ func indexRustTestLines(fileLines []gitdiff.AddedLine) map[int]bool {
 	for _, item := range fileLines {
 		noComment := slop.StripRustSlashComments(item.Text)
 		noStr := slop.StripRustLiterals(noComment)
+		opens := strings.Count(noStr, "{")
+		closes := strings.Count(noStr, "}")
 
-		if rsCfgTestRe.MatchString(noComment) || rsTestAttrRe.MatchString(noComment) {
-			pendingTestAttr = true
+		if inTestScope {
 			res[item.Line] = true
+			if opens > 0 {
+				seenOpenBrace = true
+			}
+			depth += opens - closes
+			if seenOpenBrace && depth <= 0 {
+				inTestScope = false
+				seenOpenBrace = false
+				depth = 0
+				pendingTestAttr = false
+			}
 			continue
 		}
 
-		if pendingTestAttr && !inTestScope {
+		if rsCfgTestRe.MatchString(noComment) || rsTestAttrRe.MatchString(noComment) {
+			pendingTestAttr = true
+		}
+
+		if pendingTestAttr {
 			res[item.Line] = true
-			opens := strings.Count(noStr, "{")
-			closes := strings.Count(noStr, "}")
 			if opens > 0 {
 				inTestScope = true
 				seenOpenBrace = true
@@ -207,22 +220,8 @@ func indexRustTestLines(fileLines []gitdiff.AddedLine) map[int]bool {
 					seenOpenBrace = false
 					depth = 0
 				}
-			}
-			continue
-		}
-
-		if inTestScope {
-			res[item.Line] = true
-			opens := strings.Count(noStr, "{")
-			closes := strings.Count(noStr, "}")
-			if opens > 0 {
-				seenOpenBrace = true
-			}
-			depth += opens - closes
-			if seenOpenBrace && depth <= 0 {
-				inTestScope = false
-				seenOpenBrace = false
-				depth = 0
+			} else if strings.Contains(noStr, ";") {
+				pendingTestAttr = false
 			}
 		}
 	}

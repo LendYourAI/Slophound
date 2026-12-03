@@ -364,12 +364,12 @@ type cssFrame struct {
 }
 
 func checkCSSArchitecture(sc *repoScanner, cfg Config, _ RunOptions) []packs.Finding {
-	tokensCSSPath := strings.TrimLeft(strings.ReplaceAll(cfg.TokensCSSPath, "\\", "/"), "./")
+	tokensCSSPath := normalizeRelPath(cfg.TokensCSSPath)
 	files := sc.findFiles(cfg.Paths.CSS, []string{"css"}, false)
 	var findings []packs.Finding
 
 	for _, relPath := range files {
-		isTokens := strings.TrimLeft(relPath, "./") == tokensCSSPath
+		isTokens := normalizeRelPath(relPath) == tokensCSSPath
 		stripped := stripCSSComments(sc.readFile(relPath))
 		inspectCSSFile(relPath, stripped, isTokens, cfg.CSS.AllowedBreakpoints, &findings)
 	}
