@@ -156,4 +156,83 @@ func TestDetectStacks(t *testing.T) {
 			t.Fatalf("DetectStacks = %v, want %v", got, want)
 		}
 	})
+
+	t.Run("monorepo_and_surface_packs", func(t *testing.T) {
+		dir := t.TempDir()
+		files := []string{
+			"apps/web/package.json",
+			"services/api/go.mod",
+			"crates/core/Cargo.toml",
+			"backend/requirements.txt",
+			"migrations/0001_init.sql",
+			".github/workflows/ci.yml",
+		}
+		for _, rel := range files {
+			full := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", rel, err)
+			}
+			if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+				t.Fatalf("write %s: %v", rel, err)
+			}
+		}
+		got := DetectStacks(dir)
+		want := []string{"github-actions", "go", "python", "rust", "sql-migrations", "typescript"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("DetectStacks(monorepo) = %v, want %v", got, want)
+		}
+	})
+}
+
+func TestLoadCustomRulesAndSurfaceFlags(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{
+  "version": 1,
+  "ui_paths": ["public/**", "templates/**"],
+  "require_ui_evidence": true,
+  "require_sha_pins": true,
+  "custom_rules": [
+    {
+      "id": "CUSTOM-NO-RAW-EVAL",
+      "message": "avoid eval() in src",
+      "glob": "src/**/*.js",
+      "pattern": "\\beval\\s*\\(",
+      "severity": "warning"
+    }
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(dir, ".slophound.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if !cfg.RequireUIEvidence || !cfg.RequireSHAPins || len(cfg.UIPaths) != 2 || len(cfg.CustomRules) != 1 {
+		t.Fatalf("unexpected surface fields: %+v", cfg)
+	}
+	if cfg.CustomRules[0].Severity != "warning" {
+		t.Fatalf("unexpected custom rule severity: %+v", cfg.CustomRules[0])
+	}
+
+	for _, bad := range []struct {
+		name string
+		body string
+	}{
+		{"invalid_ui_path", `{"ui_paths": ["../escape/**"]}`},
+		{"empty_rule_id", `{"custom_rules": [{"message":"m","pattern":"x"}]}`},
+		{"bad_rule_regex", `{"custom_rules": [{"id":"R1","message":"m","pattern":"["}]}`},
+		{"bad_rule_severity", `{"custom_rules": [{"id":"R1","message":"m","pattern":"x","severity":"critical"}]}`},
+		{"bad_rule_glob", `{"custom_rules": [{"id":"R1","message":"m","pattern":"x","glob":"/etc/*"}]}`},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			bdir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bdir, ".slophound.json"), []byte(bad.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(bdir); err == nil {
+				t.Fatalf("expected error for %s", bad.name)
+			}
+		})
+	}
 }

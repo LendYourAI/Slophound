@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/config"
 )
 
 func initPRRepo(t *testing.T) string {
@@ -234,5 +235,80 @@ func TestReviewPackSelfReviewBlockedAndFencedOutput(t *testing.T) {
 	})
 	if rc != 0 || !strings.Contains(out.String(), "`reviewer != author` verified") {
 		t.Fatalf("independent reviewer rc=%d err=%s out=%s", rc, errBuf.String(), out.String())
+	}
+}
+
+func TestValidateUIEvidence(t *testing.T) {
+	cfg := config.Config{
+		UIPaths:           []string{"public/**", "src/components/**"},
+		RequireUIEvidence: true,
+	}
+
+	// Non-UI path requires no visual proof.
+	if errs := ValidateUIEvidence("## Verification\nRAN: go test\n", []string{"internal/cli/cli.go"}, cfg); len(errs) != 0 {
+		t.Fatalf("expected no errors for non-UI path, got %v", errs)
+	}
+
+	// UI path without visual proof fails.
+	if errs := ValidateUIEvidence("## Verification\nRAN: go test\nRESULT: pass\n", []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
+		t.Fatalf("expected error for modified UI path without visual proof")
+	}
+
+	// Placeholder / "none" fails both inline and inside H2 sections.
+	for _, emptyBody := range []string{
+		"Screenshots: none",
+		"## Screenshots\nnone\n",
+		"## Visual Proof\nN/A\n",
+	} {
+		if errs := ValidateUIEvidence(emptyBody, []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
+			t.Fatalf("expected error for empty proof %q", emptyBody)
+		}
+	}
+
+	// Concrete visual proof or image link passes.
+	for _, body := range []string{
+		"Screenshots: desktop & mobile verified in Playwright (see docs/shot.png)",
+		"## Visual Proof\nCaptured before/after renders cleanly.",
+		"Verified render: ![after](https://example.com/after.webp)",
+	} {
+		if errs := ValidateUIEvidence(body, []string{"src/components/Card.tsx"}, cfg); len(errs) != 0 {
+			t.Fatalf("expected valid visual proof %q to pass, got %v", body, errs)
+		}
+	}
+
+	// End-to-end RunPRMeta enforces require_ui_evidence on git diffs (including renames out of ui_paths).
+	repoDir := initPRRepo(t)
+	if err := os.WriteFile(filepath.Join(repoDir, ".slophound.json"), []byte(`{"ui_paths":["public/**"],"require_ui_evidence":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoDir, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "public", "style.css"), []byte("body{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitPR(t, repoDir, "add", "-A")
+	runGitPR(t, repoDir, "commit", "-q", "-m", "chore: base")
+
+	// Rename public/style.css -> docs/style.css in new commit.
+	if err := os.MkdirAll(filepath.Join(repoDir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitPR(t, repoDir, "mv", "public/style.css", "docs/style.css")
+	runGitPR(t, repoDir, "commit", "-q", "-m", "ui: move style")
+
+	baseBody := "## Summary\nCloses #28\nMoved CSS file.\n\n## Verification\nRAN: go test ./...\nRESULT: pass\nTESTS: pass\nSEEDS: n/a\nNOT RUN: none\n"
+	var out, errBuf bytes.Buffer
+	rc := RunPRMeta([]string{"--title", "feat(ui): move css", "--branch", "feat/28-ui-proof", "--base", "HEAD~1", "--head", "HEAD", "--repo-dir", repoDir, "--body", baseBody}, nil, &out, &errBuf)
+	if rc != 1 || !strings.Contains(errBuf.String(), "require non-empty visual verification proof") {
+		t.Fatalf("expected rc=1 for ui_paths rename without proof, got rc=%d err=%s", rc, errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	proofBody := baseBody + "Screenshots: docs/after.png\n"
+	rc = RunPRMeta([]string{"--title", "feat(ui): move css", "--branch", "feat/28-ui-proof", "--base", "HEAD~1", "--head", "HEAD", "--repo-dir", repoDir, "--body", proofBody}, nil, &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("expected rc=0 with Screenshots proof, got rc=%d err=%s", rc, errBuf.String())
 	}
 }

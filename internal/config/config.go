@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -32,6 +33,10 @@ type Config struct {
 	ProtectedPaths     []string          `json:"protected_paths"`
 	HeldPaths          []string          `json:"held_paths"`
 	NoNode             *bool             `json:"no_node,omitempty"`
+	UIPaths            []string          `json:"ui_paths,omitempty"`
+	RequireUIEvidence  bool              `json:"require_ui_evidence,omitempty"`
+	RequireSHAPins     bool              `json:"require_sha_pins,omitempty"`
+	CustomRules        []CustomRule      `json:"custom_rules,omitempty"`
 	PHPVanilla         *PHPVanillaConfig `json:"php_vanilla,omitempty"`
 }
 
@@ -46,6 +51,10 @@ type rawConfig struct {
 	ProtectedPaths     *[]string         `json:"protected_paths"`
 	HeldPaths          *[]string         `json:"held_paths"`
 	NoNode             *bool             `json:"no_node"`
+	UIPaths            *[]string         `json:"ui_paths"`
+	RequireUIEvidence  *bool             `json:"require_ui_evidence"`
+	RequireSHAPins     *bool             `json:"require_sha_pins"`
+	CustomRules        []CustomRule      `json:"custom_rules"`
 	PHPVanilla         *PHPVanillaConfig `json:"php_vanilla"`
 }
 
@@ -190,6 +199,29 @@ func Load(dir string) (Config, error) {
 		noNode := *raw.NoNode
 		cfg.NoNode = &noNode
 	}
+	if raw.UIPaths != nil {
+		if err := ValidateGlobList(*raw.UIPaths, "ui_paths"); err != nil {
+			return Config{}, err
+		}
+		cfg.UIPaths = append([]string(nil), (*raw.UIPaths)...)
+	}
+	if raw.RequireUIEvidence != nil {
+		cfg.RequireUIEvidence = *raw.RequireUIEvidence
+	}
+	if raw.RequireSHAPins != nil {
+		cfg.RequireSHAPins = *raw.RequireSHAPins
+	}
+	if len(raw.CustomRules) > 0 {
+		rules := make([]CustomRule, 0, len(raw.CustomRules))
+		for idx, cr := range raw.CustomRules {
+			validated, err := validateCustomRule(cr, idx)
+			if err != nil {
+				return Config{}, err
+			}
+			rules = append(rules, validated)
+		}
+		cfg.CustomRules = rules
+	}
 	if raw.PHPVanilla != nil {
 		pv := *raw.PHPVanilla
 		if pv.ConfigPath != "" {
@@ -237,36 +269,171 @@ func ValidateRelativePath(entry string, fieldName string) error {
 	return nil
 }
 
-// DetectStacks inspects repository marker files in dir and returns sorted detected stack names.
+// CustomRule defines a repo-local regex rule declared in .slophound.json.
+type CustomRule struct {
+	ID       string `json:"id"`
+	Message  string `json:"message"`
+	Glob     string `json:"glob,omitempty"`
+	Pattern  string `json:"pattern"`
+	Severity string `json:"severity,omitempty"`
+}
+
+func validateCustomRule(cr CustomRule, idx int) (CustomRule, error) {
+	cr.ID = strings.TrimSpace(cr.ID)
+	cr.Message = strings.TrimSpace(cr.Message)
+	cr.Glob = strings.TrimSpace(cr.Glob)
+	cr.Pattern = strings.TrimSpace(cr.Pattern)
+	cr.Severity = strings.ToLower(strings.TrimSpace(cr.Severity))
+	if cr.ID == "" {
+		return CustomRule{}, fmt.Errorf("config: custom_rules[%d].id must not be empty", idx)
+	}
+	if cr.Message == "" {
+		return CustomRule{}, fmt.Errorf("config: custom_rules[%d].message must not be empty", idx)
+	}
+	if cr.Pattern == "" {
+		return CustomRule{}, fmt.Errorf("config: custom_rules[%d].pattern must not be empty", idx)
+	}
+	if cr.Glob != "" {
+		if err := ValidateRelativePath(cr.Glob, fmt.Sprintf("custom_rules[%d].glob", idx)); err != nil {
+			return CustomRule{}, err
+		}
+	}
+	if cr.Severity == "" {
+		cr.Severity = "error"
+	} else if cr.Severity != "error" && cr.Severity != "warning" {
+		return CustomRule{}, fmt.Errorf("config: custom_rules[%d].severity must be 'error' or 'warning', got %q", idx, cr.Severity)
+	}
+	if _, err := regexp.Compile(cr.Pattern); err != nil {
+		return CustomRule{}, fmt.Errorf("config: custom_rules[%d].pattern invalid regexp: %w", idx, err)
+	}
+	return cr, nil
+}
+
+// DetectStacks inspects repository marker files in dir (including monorepo subdirs
+// and SQL/GitHub Actions surfaces) and returns sorted detected stack names.
 func DetectStacks(dir string) []string {
 	if strings.TrimSpace(dir) == "" {
 		dir = "."
 	}
-	var stacks []string
+	found := make(map[string]bool)
+	detectStacksInDir(dir, found)
 
+	for _, single := range []string{"backend", "frontend"} {
+		sub := filepath.Join(dir, single)
+		if dirExists(sub) {
+			detectStacksInDir(sub, found)
+		}
+	}
+	for _, group := range []string{"apps", "packages", "services", "crates"} {
+		groupDir := filepath.Join(dir, group)
+		entries, err := os.ReadDir(groupDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				detectStacksInDir(filepath.Join(groupDir, entry.Name()), found)
+			}
+		}
+	}
+
+	if hasSQLMigrations(dir) {
+		found["sql-migrations"] = true
+	}
+	if hasGitHubWorkflows(dir) {
+		found["github-actions"] = true
+	}
+
+	stacks := make([]string, 0, len(found))
+	for k := range found {
+		stacks = append(stacks, k)
+	}
+	sort.Strings(stacks)
+	return stacks
+}
+
+func detectStacksInDir(dir string, found map[string]bool) {
 	if fileExists(filepath.Join(dir, "tsconfig.json")) || fileExists(filepath.Join(dir, "package.json")) {
-		stacks = append(stacks, "typescript")
+		found["typescript"] = true
 	}
 	if fileExists(filepath.Join(dir, "pyproject.toml")) ||
 		fileExists(filepath.Join(dir, "setup.py")) ||
 		fileExists(filepath.Join(dir, "requirements.txt")) {
-		stacks = append(stacks, "python")
+		found["python"] = true
 	}
 	if fileExists(filepath.Join(dir, "go.mod")) {
-		stacks = append(stacks, "go")
+		found["go"] = true
 	}
 	if fileExists(filepath.Join(dir, "Cargo.toml")) {
-		stacks = append(stacks, "rust")
+		found["rust"] = true
 	}
 	if fileExists(filepath.Join(dir, "composer.json")) &&
 		(fileExists(filepath.Join(dir, "guardrails.config.php")) ||
 			dirExists(filepath.Join(dir, "src", "Modules")) ||
 			dirExists(filepath.Join(dir, "src", "Kernel"))) {
-		stacks = append(stacks, "php-vanilla")
+		found["php-vanilla"] = true
 	}
+}
 
-	sort.Strings(stacks)
-	return stacks
+func hasSQLMigrations(dir string) bool {
+	roots := []string{
+		filepath.Join(dir, "migrations"),
+		filepath.Join(dir, "db", "migrations"),
+		filepath.Join(dir, "sql", "migrations"),
+		filepath.Join(dir, "prisma", "migrations"),
+	}
+	for _, root := range roots {
+		if hasExtDepth2(root, ".sql") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasGitHubWorkflows(dir string) bool {
+	wfDir := filepath.Join(dir, ".github", "workflows")
+	return hasExtDepth1(wfDir, ".yml", ".yaml")
+}
+
+func hasExtDepth1(dir string, exts ...string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		low := strings.ToLower(entry.Name())
+		for _, ext := range exts {
+			if strings.HasSuffix(low, ext) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasExtDepth2(dir string, exts ...string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			if hasExtDepth1(filepath.Join(dir, entry.Name()), exts...) {
+				return true
+			}
+			continue
+		}
+		low := strings.ToLower(entry.Name())
+		for _, ext := range exts {
+			if strings.HasSuffix(low, ext) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func fileExists(path string) bool {

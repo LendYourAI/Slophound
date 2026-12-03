@@ -448,7 +448,21 @@ func (a *App) runCheck(args []string) int {
 		}
 	}
 	if !skipSlop {
-		for _, sf := range slop.ScanWithOptions(diffRes, slop.Options{RepoDir: repoDir}) {
+		customRules := make([]slop.CustomRuleSpec, 0, len(cfg.CustomRules))
+		for _, cr := range cfg.CustomRules {
+			customRules = append(customRules, slop.CustomRuleSpec{
+				ID:       cr.ID,
+				Message:  cr.Message,
+				Glob:     cr.Glob,
+				Pattern:  cr.Pattern,
+				Severity: cr.Severity,
+			})
+		}
+		for _, sf := range slop.ScanWithOptions(diffRes, slop.Options{
+			RepoDir:     repoDir,
+			CustomRules: customRules,
+			GlobMatcher: gitdiff.MatchGlob,
+		}) {
 			findings = append(findings, Finding{
 				RuleID:   sf.RuleID,
 				Severity: sf.Severity,
@@ -492,8 +506,9 @@ func (a *App) runCheck(args []string) int {
 
 		seenPacks := make(map[string]bool)
 		checkInput := packs.CheckInput{
-			RepoDir: repoDir,
-			Diff:    diffRes,
+			RepoDir:        repoDir,
+			Diff:           diffRes,
+			RequireSHAPins: cfg.RequireSHAPins,
 		}
 		for _, name := range requested {
 			p, ok := reg.Lookup(name)

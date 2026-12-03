@@ -170,6 +170,10 @@ func RunReviewPack(args []string, deps board.Deps) int {
 	}
 
 	metaCheck := ValidateMetadata(pr.Title, pr.HeadRefName, pr.Body)
+	if cfg, cfgErr := config.Load(repoDir); cfgErr == nil && cfg.RequireUIEvidence && len(cfg.UIPaths) > 0 {
+		changedPaths := collectChangedPathsForReview(pr, string(diffBytes))
+		metaCheck = append(metaCheck, ValidateUIEvidence(pr.Body, changedPaths, cfg)...)
+	}
 	localCheckSummary := runLocalPRDiffCheck(repoDir, pr)
 	dossier := buildReviewDossier(repo, currentUser, pr, string(diffBytes), metaCheck, localCheckSummary)
 
@@ -218,9 +222,23 @@ func runLocalPRDiffCheck(repoDir string, pr reviewPR) string {
 		return fmt.Sprintf("skipped (%v)", err)
 	}
 
+	customRules := make([]slop.CustomRuleSpec, 0, len(cfg.CustomRules))
+	for _, cr := range cfg.CustomRules {
+		customRules = append(customRules, slop.CustomRuleSpec{
+			ID:       cr.ID,
+			Message:  cr.Message,
+			Glob:     cr.Glob,
+			Pattern:  cr.Pattern,
+			Severity: cr.Severity,
+		})
+	}
 	findingCount := len(gitdiff.Evaluate(diffRes, cfg)) +
 		len(secrets.Scan(diffRes)) +
-		len(slop.ScanWithOptions(diffRes, slop.Options{RepoDir: repoDir}))
+		len(slop.ScanWithOptions(diffRes, slop.Options{
+			RepoDir:     repoDir,
+			CustomRules: customRules,
+			GlobMatcher: gitdiff.MatchGlob,
+		}))
 
 	reg := all.DefaultRegistry()
 	var packNames []string
@@ -229,15 +247,20 @@ func runLocalPRDiffCheck(repoDir string, pr reviewPR) string {
 	} else {
 		packNames = config.DetectStacks(repoDir)
 	}
+	checkIn := packs.CheckInput{
+		RepoDir:        repoDir,
+		Diff:           diffRes,
+		RequireSHAPins: cfg.RequireSHAPins,
+	}
 	for _, name := range packNames {
 		if p, ok := reg.Lookup(name); ok {
 			if ep, hasErr := p.(packs.ErrorPack); hasErr {
-				pf, pErr := ep.CheckWithError(packs.CheckInput{RepoDir: repoDir, Diff: diffRes})
+				pf, pErr := ep.CheckWithError(checkIn)
 				if pErr == nil {
 					findingCount += len(pf)
 				}
 			} else {
-				findingCount += len(p.Check(packs.CheckInput{RepoDir: repoDir, Diff: diffRes}))
+				findingCount += len(p.Check(checkIn))
 			}
 		}
 	}
@@ -246,6 +269,31 @@ func runLocalPRDiffCheck(repoDir string, pr reviewPR) string {
 		return fmt.Sprintf("PASS (0 findings across %d changed file(s))", len(diffRes.Entries))
 	}
 	return fmt.Sprintf("FAIL (%d finding(s) across %d changed file(s))", findingCount, len(diffRes.Entries))
+}
+
+func collectChangedPathsForReview(pr reviewPR, rawDiff string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	addPath := func(p string) {
+		p = strings.TrimSpace(p)
+		if p != "" && p != "/dev/null" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, f := range pr.Files {
+		addPath(f.Path)
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(rawDiff, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "--- a/") {
+			addPath(strings.TrimPrefix(line, "--- a/"))
+		} else if strings.HasPrefix(line, "+++ b/") {
+			addPath(strings.TrimPrefix(line, "+++ b/"))
+		} else if strings.HasPrefix(line, "rename from ") {
+			addPath(strings.TrimPrefix(line, "rename from "))
+		}
+	}
+	return out
 }
 
 func gitCommitExists(repoDir, ref string) bool {

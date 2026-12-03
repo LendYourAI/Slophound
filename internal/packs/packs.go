@@ -21,8 +21,9 @@ type Finding struct {
 
 // CheckInput supplies repository context and parsed git diff lines to a Pack.
 type CheckInput struct {
-	RepoDir string
-	Diff    *gitdiff.DiffResult
+	RepoDir        string
+	Diff           *gitdiff.DiffResult
+	RequireSHAPins bool
 }
 
 // Pack defines a language or stack guardrail analyzer.

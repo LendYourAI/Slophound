@@ -115,3 +115,18 @@ func TestRustLifetimesAndRawStringsRegression(t *testing.T) {
 		}
 	}
 }
+
+func TestRustMultilineUnsafeBlock(t *testing.T) {
+	lines := []gitdiff.AddedLine{
+		{Path: "src/ffi.rs", Line: 1, Text: "unsafe"},
+		{Path: "src/ffi.rs", Line: 2, Text: "{"},
+		{Path: "src/ffi.rs", Line: 3, Text: "    std::ptr::null::<u8>();"},
+		{Path: "src/ffi.rs", Line: 4, Text: "}"},
+		{Path: "src/ffi.rs", Line: 6, Text: "unsafe"},
+		{Path: "src/ffi.rs", Line: 7, Text: "fn raw_wrapper() {}"},
+	}
+	findings := New().Check(packs.CheckInput{Diff: &gitdiff.DiffResult{AddedLines: lines}})
+	if len(findings) != 1 || findings[0].RuleID != "RS-UNSAFE-SAFETY" || findings[0].Line != 1 {
+		t.Fatalf("expected only line 1 multiline unsafe block, got %+v", findings)
+	}
+}
