@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -184,6 +185,13 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 		"arm64",
 		"checksums.txt",
 		"sha256sum",
+		"dist/slophound.rb",
+		"dist/slophound.json",
+		"darwin_arm64",
+		"darwin_amd64",
+		"linux_arm64",
+		"linux_amd64",
+		"windows_amd64",
 		"actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
 		"actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
 		"softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65",
@@ -266,15 +274,15 @@ parse_line() {
   file=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//; s/^\*//')
   printf '%s|%s\n' "$sha" "$file"
 }
-parse_line "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  slophound_0.3.1_linux_amd64.tar.gz"
-parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *slophound_0.3.1_darwin_arm64.tar.gz"
+parse_line "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  slophound_0.4.0_linux_amd64.tar.gz"
+parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *slophound_0.4.0_darwin_arm64.tar.gz"
 `
 		out, err := exec.Command(shBin, "-c", checksumScript).CombinedOutput()
 		if err != nil {
 			t.Errorf("POSIX checksum parser check failed: %v\n%s", err, string(out))
 		} else {
-			want := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|slophound_0.3.1_linux_amd64.tar.gz\n" +
-				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|slophound_0.3.1_darwin_arm64.tar.gz\n"
+			want := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|slophound_0.4.0_linux_amd64.tar.gz\n" +
+				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|slophound_0.4.0_darwin_arm64.tar.gz\n"
 			if strings.ReplaceAll(string(out), "\r\n", "\n") != want {
 				t.Errorf("checksum parser output = %q, want %q", string(out), want)
 			}
@@ -317,6 +325,95 @@ parse_line "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *sl
 			if out, err := psCmd.CombinedOutput(); err != nil {
 				t.Errorf("PowerShell syntax check failed for install.ps1: %v\n%s", err, string(out))
 			}
+		}
+	}
+}
+
+func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
+	root := repoRootForDistTests(t)
+	releaseYML := readRepoFileForDistTests(t, root, ".github/workflows/release.yml")
+
+	marker := "          (cd -- \"$dist_abs\" && sha256sum slophound_* > checksums.txt)"
+	startIdx := strings.Index(releaseYML, marker)
+	if startIdx < 0 {
+		t.Fatalf("release.yml missing checksums generation anchor")
+	}
+	endMarker := "      - name: Publish GitHub Release"
+	endIdx := strings.Index(releaseYML[startIdx:], endMarker)
+	if endIdx < 0 {
+		t.Fatalf("release.yml missing Publish GitHub Release step")
+	}
+	block := releaseYML[startIdx+len(marker) : startIdx+endIdx]
+
+	// Strip 10-space YAML run-block indentation.
+	var scriptLines []string
+	for _, line := range strings.Split(block, "\n") {
+		if strings.TrimSpace(line) == "" {
+			scriptLines = append(scriptLines, "")
+			continue
+		}
+		if !strings.HasPrefix(line, "          ") {
+			t.Fatalf("release.yml run block line has insufficient YAML indentation: %q", line)
+		}
+		scriptLines = append(scriptLines, strings.TrimPrefix(line, "          "))
+	}
+	manifestScript := strings.Join(scriptLines, "\n")
+
+	if shBin, err := exec.LookPath("sh"); err == nil {
+		tmpDir := t.TempDir()
+		distAbs := filepath.ToSlash(tmpDir)
+		checksums := strings.Join([]string{
+			"1111111111111111111111111111111111111111111111111111111111111111  slophound_0.4.0_darwin_arm64.tar.gz",
+			"2222222222222222222222222222222222222222222222222222222222222222  slophound_0.4.0_darwin_amd64.tar.gz",
+			"3333333333333333333333333333333333333333333333333333333333333333  slophound_0.4.0_linux_arm64.tar.gz",
+			"4444444444444444444444444444444444444444444444444444444444444444  slophound_0.4.0_linux_amd64.tar.gz",
+			"5555555555555555555555555555555555555555555555555555555555555555 *slophound_0.4.0_windows_amd64.zip",
+		}, "\n") + "\n"
+		if err := os.WriteFile(filepath.Join(tmpDir, "checksums.txt"), []byte(checksums), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		fullScript := "set -eu\nversion=0.4.0\ndist_abs=" + distAbs + "\n" + manifestScript
+		scriptPath := filepath.Join(tmpDir, "gen.sh")
+		if err := os.WriteFile(scriptPath, []byte(fullScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(shBin, "-n", scriptPath).CombinedOutput(); err != nil {
+			t.Fatalf("sh -n on release.yml manifest generator failed: %v\n%s", err, string(out))
+		}
+		if out, err := exec.Command(shBin, scriptPath).CombinedOutput(); err != nil {
+			t.Fatalf("running release.yml manifest generator failed: %v\n%s", err, string(out))
+		}
+
+		rbData := readRepoFileForDistTests(t, tmpDir, "slophound.rb")
+		for _, want := range []string{
+			`class Slophound < Formula`,
+			`version "0.4.0"`,
+			`sha256 "1111111111111111111111111111111111111111111111111111111111111111"`,
+			`sha256 "2222222222222222222222222222222222222222222222222222222222222222"`,
+			`sha256 "3333333333333333333333333333333333333333333333333333333333333333"`,
+			`sha256 "4444444444444444444444444444444444444444444444444444444444444444"`,
+			`bin.install "slophound"`,
+		} {
+			if !strings.Contains(rbData, want) {
+				t.Fatalf("generated slophound.rb missing %q:\n%s", want, rbData)
+			}
+		}
+
+		jsonData := readRepoFileForDistTests(t, tmpDir, "slophound.json")
+		if !strings.Contains(jsonData, `"hash": "5555555555555555555555555555555555555555555555555555555555555555"`) {
+			t.Fatalf("generated slophound.json missing windows sha256:\n%s", jsonData)
+		}
+		if !strings.Contains(jsonData, `"$baseurl/checksums.txt"`) {
+			t.Fatalf("generated slophound.json autoupdate url was unexpectedly expanded:\n%s", jsonData)
+		}
+		if !bytes.HasPrefix(bytes.TrimSpace([]byte(jsonData)), []byte("{")) {
+			t.Fatalf("unexpected slophound.json: %s", jsonData)
+		}
+		// Verify valid JSON syntax via encoding/json.
+		var parsed any
+		if err := json.Unmarshal([]byte(jsonData), &parsed); err != nil {
+			t.Fatalf("generated slophound.json is invalid JSON: %v\n%s", err, jsonData)
 		}
 	}
 }

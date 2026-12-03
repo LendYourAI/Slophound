@@ -264,8 +264,8 @@ func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
 	if err := json.Unmarshal(manBytes, &man); err != nil {
 		t.Fatalf("invalid manifest JSON: %v", err)
 	}
-	if man.SlophoundVersion != "0.3.1" {
-		t.Fatalf("manifest SlophoundVersion = %q, want 0.3.1", man.SlophoundVersion)
+	if man.SlophoundVersion != "0.4.0" {
+		t.Fatalf("manifest SlophoundVersion = %q, want 0.4.0", man.SlophoundVersion)
 	}
 	if len(man.SyncedFiles) == 0 || len(man.PreservedFiles) == 0 {
 		t.Fatalf("unexpected manifest contents: %+v", man)

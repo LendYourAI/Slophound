@@ -82,9 +82,9 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 		t.Fatalf("--help code = %d, want 0", code)
 	}
 	allCmds := []string{
-		"init", "sweep", "claim", "ping", "pause", "status",
+		"init", "sweep", "claim", "ping", "pause", "status", "board",
 		"check", "context", "pr-meta", "review", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
-		"sync", "hook", "doctor",
+		"sync", "hook", "doctor", "upgrade", "self-update",
 	}
 	for _, cmd := range allCmds {
 		if !strings.Contains(out.String(), cmd) {

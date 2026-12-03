@@ -146,6 +146,17 @@ func (a *App) runDoctor(args []string) int {
 			Detail: fmt.Sprintf("valid (.slophound.json: max_files=%d, max_changed_lines=%d)", cfg.MaxFiles, cfg.MaxChangedLines),
 		})
 	}
+	if cfgErr == nil {
+		if mvCheck, ok, mvFail := evaluateDoctorMinVersion(Version, cfg); ok {
+			if mvFail {
+				hasFailure = true
+			}
+			checks = append(checks, mvCheck)
+		}
+	}
+	if driftCheck, ok := evaluateDoctorManifestDrift(repoDir, Version); ok {
+		checks = append(checks, driftCheck)
+	}
 
 	// 4. Detected & configured stack packs.
 	detected := config.DetectStacks(repoDir)

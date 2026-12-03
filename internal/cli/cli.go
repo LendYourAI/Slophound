@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var Version = "0.3.1"
+var Version = "0.4.0"
 
 // Finding represents a normalized check result across all guardrail engines.
 type Finding struct {
@@ -190,6 +190,8 @@ func (a *App) Run(args []string) int {
 		return hooks.RunCLI(rest, a.Stdout, a.Stderr)
 	case "doctor":
 		return a.runDoctor(rest)
+	case "upgrade", "self-update":
+		return a.runUpgrade(rest)
 	default:
 		if strings.HasPrefix(cmd, "-") {
 			fmt.Fprintf(a.Stderr, "slophound: unknown option: %s\n", cmd)
@@ -225,6 +227,7 @@ Commands:
   sync         Sync canonical skills, personas, templates, and stack packs into a target repo
   hook         Install, uninstall, or inspect managed git, Claude, and Cursor hooks
   doctor       Verify git, gh auth, .slophound.json, stack packs, hooks, and MCP config
+  upgrade      Download, SHA256-verify, and atomically self-update the slophound binary (alias: self-update)
   version      Show slophound version
   help         Show this help message
 

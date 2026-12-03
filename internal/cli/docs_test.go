@@ -176,7 +176,7 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	}
 }
 
-func TestV03DocsConsistency(t *testing.T) {
+func TestV04DocsConsistency(t *testing.T) {
 	root := repoRootForDistTests(t)
 	docFiles := []string{
 		"AGENTS.md",
@@ -209,10 +209,19 @@ func TestV03DocsConsistency(t *testing.T) {
 		}
 	}
 
+	agents := readRepoFileForDistTests(t, root, "AGENTS.md")
+	agentsLines := strings.Count(agents, "\n")
+	if len(agents) > 0 && !strings.HasSuffix(agents, "\n") {
+		agentsLines++
+	}
+	if agentsLines > 85 || len(agents) > 3600 {
+		t.Fatalf("AGENTS.md exceeds cap: %d lines / %d bytes (limit 85 lines / 3600 bytes)", agentsLines, len(agents))
+	}
+
 	arch := readRepoFileForDistTests(t, root, "docs/architecture.md")
-	for _, want := range []string{"plan", "PLAN-WAVE-COLLISION", "ConfineFile", "slophound_plan_check", "review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml"} {
+	for _, want := range []string{"plan", "PLAN-WAVE-COLLISION", "ConfineFile", "review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml", "internal/upgrade/", "min_version", "context", "review submit", "slophound.rb", "slophound.json"} {
 		if !strings.Contains(arch, want) {
-			t.Fatalf("docs/architecture.md missing v0.3.1 component %q", want)
+			t.Fatalf("docs/architecture.md missing v0.4.0 component %q", want)
 		}
 	}
 	archRuleRe := regexp.MustCompile("`((?:SLOP|TS|PY|GO|RS|SQL|GHA|PLAN)-[A-Z0-9-]+)`")
@@ -223,18 +232,18 @@ func TestV03DocsConsistency(t *testing.T) {
 	}
 
 	readme := readRepoFileForDistTests(t, root, "README.md")
-	for _, want := range []string{"slophound mcp", "slophound plan", "shape-plan", "create-tasks", "PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview", "review-gate", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
+	for _, want := range []string{"slophound mcp", "slophound plan", "shape-plan", "create-tasks", "PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview", "review-gate", "review submit", "plan init", "slophound context", "board export-github", "min_version", "slophound upgrade", "slophound.rb", "slophound.json", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", Version} {
 		if !strings.Contains(readme, want) {
-			t.Fatalf("README.md missing v0.3.1 reference %q", want)
+			t.Fatalf("README.md missing v0.4.0 reference %q", want)
 		}
 	}
 	if !strings.Contains(readme, "flowchart TD") {
 		t.Fatalf("README.md missing architecture flowchart TD Mermaid diagram")
 	}
-	if Version != "0.3.1" {
-		t.Fatalf("cli.Version = %q, want 0.3.1", Version)
+	if Version != "0.4.0" {
+		t.Fatalf("cli.Version = %q, want 0.4.0", Version)
 	}
-	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh"} {
+	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh", "install.ps1", "AGENTS.md"} {
 		body := readRepoFileForDistTests(t, root, verFile)
 		if !strings.Contains(body, Version) {
 			t.Fatalf("%s missing version %s", verFile, Version)
