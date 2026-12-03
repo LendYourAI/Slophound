@@ -145,7 +145,7 @@ func ScanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string) []Finding {
 		}
 
 		// 3. SLOP-SILENCE.
-		if msg := matchSilence(al.Text); msg != "" {
+		if msg := matchSilence(norm, al.Text); msg != "" {
 			if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-SILENCE") {
 				findings = append(findings, Finding{
 					RuleID:   "SLOP-SILENCE",
@@ -322,7 +322,7 @@ func isPythonAbstractContext(repoDir string, lines []gitdiff.AddedLine, idx int)
 	return false
 }
 
-func matchSilence(text string) string {
+func matchSilence(normPath, text string) string {
 	if m := silenceTSRe.FindStringSubmatch(text); m != nil {
 		if !hasCommentReason(m[2]) {
 			return fmt.Sprintf("unjustified @%s suppression; add an explicit reason", m[1])
@@ -361,10 +361,20 @@ func matchSilence(text string) string {
 		}
 		return ""
 	}
-	if m := silenceRustAllRe.FindStringSubmatch(text); m != nil {
-		noRust := StripRustLiterals(StripRustSlashComments(text))
-		if silenceRustAllRe.MatchString(noRust) && !rustJustifyRe.MatchString(m[1]) {
-			return "unjustified #[allow(warnings)] without inline '// <reason>'"
+	if silenceRustAllRe.MatchString(text) {
+		isRust := strings.HasSuffix(strings.ToLower(normPath), ".rs")
+		var candidate, noComments string
+		if isRust {
+			candidate = StripRustLiterals(text)
+			noComments = StripRustSlashComments(candidate)
+		} else {
+			candidate = StripQuotedLiterals(text)
+			noComments = StripLineComments(candidate)
+		}
+		if silenceRustAllRe.MatchString(noComments) {
+			if m := silenceRustAllRe.FindStringSubmatch(candidate); m != nil && !rustJustifyRe.MatchString(m[1]) {
+				return "unjustified #[allow(warnings)] without inline '// <reason>'"
+			}
 		}
 		return ""
 	}

@@ -328,4 +328,35 @@ func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
 			t.Fatalf("missing synced file %s: %v", rel, err)
 		}
 	}
+
+	// Auto-detected TS + Go repo installs pack skills into .agents/skills/, preserves customized skills without --force,
+	// and updates them when --force is passed.
+	polyDir := filepath.Join(t.TempDir(), "polyglot-repo")
+	_ = os.MkdirAll(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice"), 0o755)
+	_ = os.WriteFile(filepath.Join(polyDir, "go.mod"), []byte("module example.com/poly\n\ngo 1.21\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(polyDir, "tsconfig.json"), []byte("{}\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice", "SKILL.md"), []byte("# custom go skill\n"), 0o644)
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := RunSync([]string{polyDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("polyglot sync rc=%d err=%s", rc, errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(polyDir, ".agents", "skills", "ts-clean-slice", "SKILL.md")); err != nil {
+		t.Fatalf("expected auto-installed ts-clean-slice skill: %v", err)
+	}
+	customGo, _ := os.ReadFile(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice", "SKILL.md"))
+	if string(customGo) != "# custom go skill\n" {
+		t.Fatalf("customized go-clean-slice skill overwritten without --force")
+	}
+
+	out.Reset()
+	if rc := RunSync([]string{"--force", polyDir}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("polyglot force sync rc=%d err=%s", rc, errBuf.String())
+	}
+	canonGo, _ := assets.ReadFile("packs/go/skills/go-clean-slice/SKILL.md")
+	updatedGo, _ := os.ReadFile(filepath.Join(polyDir, ".agents", "skills", "go-clean-slice", "SKILL.md"))
+	if !bytes.Equal(canonGo, updatedGo) {
+		t.Fatalf("--force did not update .agents/skills/go-clean-slice/SKILL.md")
+	}
 }

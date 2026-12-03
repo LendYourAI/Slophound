@@ -677,7 +677,7 @@ func RunSync(args []string, opts Options) int {
 			if skillName == "" {
 				continue
 			}
-			if err := st.applyFile(data, ".agents/skills/"+skillName+"/SKILL.md", false); err != nil {
+			if err := st.applyFile(data, ".agents/skills/"+skillName+"/SKILL.md", true); err != nil {
 				fmt.Fprintf(opts.Stderr, "slophound sync: %v\n", err)
 				return 2
 			}
@@ -685,7 +685,7 @@ func RunSync(args []string, opts Options) int {
 	}
 
 	// 8. Record repo-local custom pack skills as preserved if not handled by pack sync.
-	for _, localSkill := range []string{"backend-slice", "frontend-ui"} {
+	for _, localSkill := range []string{"ts-clean-slice", "py-clean-slice", "go-clean-slice", "rust-clean-slice", "backend-slice", "frontend-ui"} {
 		agentsRel := ".agents/skills/" + localSkill + "/SKILL.md"
 		if _, err := os.Lstat(filepath.Join(targetDir, filepath.FromSlash(agentsRel))); err == nil && !st.syncedSet[agentsRel] {
 			if err := st.markPreserved(agentsRel); err != nil {

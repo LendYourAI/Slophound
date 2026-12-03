@@ -58,10 +58,17 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 		t.Fatalf("ListSkills() count = %d, want 9 (%v)", len(skills), skills)
 	}
 
-	for _, packName := range []string{"typescript", "python", "go", "rust"} {
+	expectedCounts := map[string]int{
+		"typescript":  1,
+		"python":      1,
+		"go":          1,
+		"rust":        1,
+		"php-vanilla": 2,
+	}
+	for packName, wantCount := range expectedCounts {
 		packSkills, err := ListPackSkills(packName)
-		if err != nil || len(packSkills) != 1 {
-			t.Fatalf("ListPackSkills(%q) = %v, err=%v; want 1", packName, packSkills, err)
+		if err != nil || len(packSkills) != wantCount {
+			t.Fatalf("ListPackSkills(%q) = %v, err=%v; want %d", packName, packSkills, err, wantCount)
 		}
 	}
 

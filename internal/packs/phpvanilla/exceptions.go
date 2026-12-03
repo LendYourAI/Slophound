@@ -126,8 +126,12 @@ func (r *ExceptionRegistry) IsSuppressed(path, check string, line int) bool {
 
 func normalizeRelPath(p string) string {
 	norm := strings.ReplaceAll(p, "\\", "/")
-	for strings.HasPrefix(norm, "./") {
-		norm = norm[2:]
+	for {
+		trimmed := strings.TrimPrefix(norm, "./")
+		trimmed = strings.TrimLeft(trimmed, "/")
+		if trimmed == norm {
+			return trimmed
+		}
+		norm = trimmed
 	}
-	return strings.TrimLeft(norm, "/")
 }

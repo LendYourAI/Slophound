@@ -10,7 +10,7 @@
   1. `go vet ./...`
   2. `go test -race ./...` (CI on Linux; locally `go test -count=1 ./...` when `CGO_ENABLED=0`)
   3. `./tests/run.sh` (or `./bin/check`), which executes:
-     - LF line-ending hygiene checks across `bin/`, `tests/`, `skills/`, `personas/`, `templates/`, `packs/`, `cmd/`, `internal/`, `schema/`, and all `.sh`, `.go`, `.md`, `.yml`, `.yaml` files (`.ps1` and binary images excluded per `.gitattributes`);
+     - LF line-ending hygiene checks across `bin/`, `tests/`, `.agents/`, `templates/`, `packs/`, `cmd/`, `internal/`, `schema/`, and all `.sh`, `.go`, `.md`, `.yml`, `.yaml` files (`.ps1` and binary images excluded per `.gitattributes`);
      - `sh -n` syntax validation across `bin/slophound`, `bin/check`, `tests/run.sh`, `install.sh`, and any `.sh` scripts;
      - `no-node`, zero `.php` source files, and zero hardcoded `LendYourAi\Modules` namespace checks;
      - `go vet ./...` and `go test -count=1 ./...` (with `-race` when CGO + `gcc` are present);

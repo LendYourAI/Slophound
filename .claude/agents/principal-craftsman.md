@@ -1,6 +1,6 @@
 ---
 name: principal-craftsman
-description: Implement clean portable POSIX sh modules, stack packs, and deterministic offline tests without AI bloat.
+description: Implement clean Go 1.21+ stdlib packages, deterministic stack packs, and offline tests without AI bloat.
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 

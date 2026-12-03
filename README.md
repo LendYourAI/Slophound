@@ -49,7 +49,7 @@ flowchart LR
 $ slophound check --staged
 [SLOP-SILENCE]     src/auth/session.ts:18 — @ts-ignore added without justification
 [SLOP-TEST-SKIP]   tests/billing.test.ts:42 — skipped test (it.skip) added
-[protected-path]   .github/workflows/ci.yml — protected_paths (.github/workflows/**): modified .github/workflows/ci.yml requires protected-path approval
+[protected-path]   .github/workflows/ci.yml — protected_paths (.github/workflows/**): path .github/workflows/ci.yml requires protected-path approval
 [PY-SHELL-INJECT]  scripts/export.py:29 — subprocess.*(..., shell=True) enables shell injection
 
 slophound check: FAIL | files=3 (+18/-2) | stacks=typescript,python | findings=4 | 12ms

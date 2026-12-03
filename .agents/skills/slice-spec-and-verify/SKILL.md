@@ -31,7 +31,7 @@ Write a concise block table in your working notes (and summarize invariants in t
 
 Write tests pinning every invariant **before** full implementation:
 1. Create minimal function/CLI/module stubs first so the test runner executes cleanly without syntax or missing-entrypoint crashes.
-2. Run the targeted test suite (`./tests/run.sh` or `./tests/cli/test_<name>.sh`).
+2. Run the targeted test suite (`go test ./...` or `./tests/run.sh`).
 3. Confirm new tests fail on **assertions or stub errors**—never on syntax errors.
 4. Keep positive boundary and adversarial regression tests alongside each block; never delete or weaken a test during implementation to force a green run.
 
@@ -49,7 +49,7 @@ Before removing Draft status on a PR, switch mindset to `.agents/personas/realit
 ### Banned Rationalizations
 - *"It's a small change, tests aren't needed."*
 - *"It should pass in CI."*
-- *"I verified the shell logic mentally."*
+- *"I verified the logic mentally without running `go test`."*
 
 ### Required Empirical Proofs
 1. **Full Check Suite:** Run `./tests/run.sh` (or `./bin/check`) **after** the very last edit. Copy actual pass counts into the PR `## Verification` block—never estimate.
