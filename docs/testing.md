@@ -18,9 +18,9 @@
 3. Zero banned Node/PHP/namespace artifact checks across the Go codebase.
 4. `go vet ./...`
 5. `go test ./...` across all 21 tested Go packages (`internal/mcp`, `internal/hooks`, `internal/packs/sqlmigrations`, `internal/packs/githubactions`, `internal/packs/golang`, `internal/prmeta`, `internal/cli`, etc.).
-6. Compiled Go binary smoke tests (`--version`, `doctor --format json`, `check --staged`).
+6. Compiled Go binary smoke tests (`--version`, `doctor --repo-dir ...`, `check --repo-dir ... --staged`).
 
 ## Release & Docs Parity Tests
 
-- `internal/cli/docs_test.go`: Validates `README.md` header logos, Mermaid diagram syntax (`flowchart LR` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, zero banned marketing clichés, zero `!` in prose, and cross-doc consistency (`Go 1.21+`, `go test`, `0.3.0`).
-- `internal/cli/dist_test.go`: Validates `install.sh` / `install.ps1` release tag matching, path traversal rejection in checksum manifests, and distribution archive layout.
+- `internal/cli/docs_test.go`: Validates `README.md` header logos, Mermaid diagram syntax (`flowchart LR` and `flowchart TD` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, zero banned marketing clichés, zero `!` in prose, rule-ID parity with `docs/architecture.md`, and cross-doc/release consistency (`Go 1.21+`, `go test`, `0.3.0`).
+- `internal/cli/dist_test.go`: Validates `install.sh` POSIX syntax and `--version` path-traversal rejection, checksum line parsing, `install.ps1` PowerShell `$PWD`-aware path resolution, `action.yml` tag parity, and `.goreleaser.yaml` archive layout.

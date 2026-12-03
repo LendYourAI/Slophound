@@ -5,7 +5,7 @@
 ## Package Layout
 
 - `cmd/slophound/main.go`: Thin entrypoint forwarding CLI args and standard streams to `internal/cli.NewApp`.
-- `assets.go` & `internal/assets/`: Embeds `.agents/{skills,personas}/`, `packs/*/skills/`, `.github/ISSUE_TEMPLATE/`, `IDE` rules, `docs/`, and `slophound.example.json` cleanly into the Go binary (`//go:embed`).
+- `assets.go` & `internal/assets/`: Embeds `.agents/skills/`, `.agents/personas/`, `templates/`, `schema/`, `internal/assets/ide/`, `packs/`, and `.claude/agents/` cleanly into the Go binary (`//go:embed`).
 - `action.yml`, `install.sh`, `install.ps1`: Verified HTTPS + SHA256 release wrappers with local Go source fallback.
 - `internal/cli/`: Command dispatcher (`init`, `sweep`, `claim`, `ping`, `pause`, `status`, `check`, `pr-meta`, `review-pack`, `review-gate`, `mcp`, `contract`, `verify`, `sync`, `hook`, `doctor`, `version`), output renderers (`text`, `json`, `github` + `GITHUB_STEP_SUMMARY`), `doctor` readiness checks, and `mcp_bridge`.
 - `internal/config/`: Parses and validates `.slophound.json` (`allowed_paths`, `protected_paths`, `held_paths`, `ui_paths`, `require_ui_evidence`, `require_sha_pins`, `custom_rules`, `php_vanilla`) and detects stacks recursively across root and monorepo subdirs (`apps/*`, `packages/*`, `services/*`, `crates/*`, `backend`, `frontend`, `sql-migrations`, `github-actions`).
@@ -13,7 +13,7 @@
 - `internal/secrets/`: Detects credential tokens, private keys, sensitive filenames, and high-entropy secret literals.
 - `internal/slop/`: Universal anti-slop scanner (`SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, multi-line `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, `SLOP-CONFIG-WEAKEN`, and declarative `custom_rules`).
 - `internal/packs/`: Registry (`internal/packs/all/`) and 7 Go-native analyzers:
-  - `typescript` (`TS-ANY`, `TS-EVAL`, `TS-XSS`, `TS-PUBLIC-SECRET`, `TS-UNPINNED-DEP`)
+  - `typescript` (`TS-ANY`, `TS-EVAL`, `TS-DANGEROUS-HTML`, `TS-PUBLIC-SECRET`, `TS-UNPINNED-DEP`)
   - `python` (`PY-SHELL-INJECT`, `PY-UNSAFE-EVAL`, `PY-MUTABLE-DEFAULT`, `PY-WILDCARD-IMPORT`, `PY-FSTRING-SQL`)
   - `golang` (`go/parser` + `go/ast` function-scoped checks with line-verified fallback: `GO-SQL-SPRINTF`, `GO-PROD-PANIC`, `GO-TODO-CONTEXT`, `GO-DEFAULT-HTTP`)
   - `rust` (`RS-UNWRAP`, `RS-PLACEHOLDER`, single/multi-line `RS-UNSAFE-SAFETY`)
