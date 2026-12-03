@@ -113,6 +113,16 @@ func cleanAssetPath(name string) string {
 	return path.Clean(norm)
 }
 
+// CanonicalAssetPath maps legacy alias asset paths (skills/, personas/, and
+// deduplicated templates/github/ paths) to their single embedded source path.
+func CanonicalAssetPath(name string) string {
+	cleaned := cleanAssetPath(name)
+	if cleaned == "" || cleaned == "." {
+		return ""
+	}
+	return canonicalAssetPath(cleaned)
+}
+
 func canonicalAssetPath(cleaned string) string {
 	switch {
 	case cleaned == "skills":
@@ -123,6 +133,12 @@ func canonicalAssetPath(cleaned string) string {
 		return ".agents/personas"
 	case strings.HasPrefix(cleaned, "personas/"):
 		return ".agents/" + cleaned
+	case cleaned == "templates/github/pull_request_template.md":
+		return ".github/pull_request_template.md"
+	case cleaned == "templates/github/ISSUE_TEMPLATE":
+		return ".github/ISSUE_TEMPLATE"
+	case strings.HasPrefix(cleaned, "templates/github/ISSUE_TEMPLATE/"):
+		return ".github/ISSUE_TEMPLATE/" + strings.TrimPrefix(cleaned, "templates/github/ISSUE_TEMPLATE/")
 	default:
 		return cleaned
 	}

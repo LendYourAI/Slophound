@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +17,6 @@ func TestReadmeLogoAssetsAndHeader(t *testing.T) {
 	requiredAssets := []string{
 		"docs/assets/slophound-logo.svg",
 		"docs/assets/slophound-logo-light.svg",
-		"docs/assets/slophound-logo.png",
 	}
 	for _, rel := range requiredAssets {
 		full := filepath.Join(root, filepath.FromSlash(rel))
@@ -28,9 +29,27 @@ func TestReadmeLogoAssetsAndHeader(t *testing.T) {
 		}
 	}
 
-	for _, removedRel := range []string{"docs/assets/banner-dark.png", "docs/assets/banner-light.png"} {
+	for _, removedRel := range []string{
+		"docs/assets/banner-dark.png",
+		"docs/assets/banner-light.png",
+		"docs/assets/slophound-logo.png",
+	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(removedRel))); !os.IsNotExist(err) {
-			t.Fatalf("generated banner %s should be removed", removedRel)
+			t.Fatalf("orphan asset %s should be removed", removedRel)
+		}
+	}
+
+	assetsEntries, err := os.ReadDir(filepath.Join(root, "docs", "assets"))
+	if err != nil {
+		t.Fatalf("read docs/assets: %v", err)
+	}
+	for _, ent := range assetsEntries {
+		if ent.IsDir() {
+			continue
+		}
+		rel := "docs/assets/" + ent.Name()
+		if !strings.Contains(readme, rel) {
+			t.Errorf("orphan asset %s under docs/assets is not referenced in README.md", rel)
 		}
 	}
 
@@ -215,7 +234,7 @@ func TestV03DocsConsistency(t *testing.T) {
 	if Version != "0.3.0" {
 		t.Fatalf("cli.Version = %q, want 0.3.0", Version)
 	}
-	for _, verFile := range []string{"internal/syncer/syncer.go", "internal/mcp/server.go", "action.yml", "install.sh"} {
+	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh"} {
 		body := readRepoFileForDistTests(t, root, verFile)
 		if !strings.Contains(body, Version) {
 			t.Fatalf("%s missing version %s", verFile, Version)
@@ -282,4 +301,46 @@ func extractMermaidBlocks(md string) []string {
 		cur.WriteByte('\n')
 	}
 	return blocks
+}
+
+func TestGoSourceFileCaps(t *testing.T) {
+	root := repoRootForDistTests(t)
+	const maxLines = 500
+	const maxBytes = 18000
+
+	for _, dir := range []string{"cmd", "internal"} {
+		base := filepath.Join(root, dir)
+		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if d.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			lines := bytes.Count(raw, []byte("\n"))
+			if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+				lines++
+			}
+			if lines > maxLines || len(raw) > maxBytes {
+				rel, _ := filepath.Rel(root, path)
+				t.Errorf("%s exceeds production Go source cap: %d lines / %d bytes (limit %d lines / %d bytes)",
+					filepath.ToSlash(rel), lines, len(raw), maxLines, maxBytes)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("WalkDir %s: %v", dir, err)
+		}
+	}
 }
