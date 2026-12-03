@@ -138,12 +138,7 @@ func writeDefaultConfig(targetDir, rootReal string, packs []string, force bool) 
 		return err
 	}
 
-	def := config.Default()
-	def.NoNode = nil
-	if packs == nil {
-		packs = []string{}
-	}
-	def.Packs = packs
+	def := config.InitConfigForDir(targetDir, packs)
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

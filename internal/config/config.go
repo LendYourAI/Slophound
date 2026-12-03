@@ -64,7 +64,7 @@ type rawConfig struct {
 
 // Default returns the documented default Slophound configuration.
 func Default() Config {
-	noNode := true
+	noNode := false
 	return Config{
 		Version:            1,
 		Packs:              nil,
@@ -74,8 +74,7 @@ func Default() Config {
 		MaxFiles:           40,
 		MaxChangedLines:    1200,
 		AllowedPaths: []string{
-			"src/**",
-			"tests/**",
+			"**",
 		},
 		ProtectedPaths: []string{
 			".github/workflows/**",
@@ -104,7 +103,7 @@ func Default() Config {
 // NoNodeEnabled reports whether Node/npm artifacts are forbidden by this config.
 func (c Config) NoNodeEnabled() bool {
 	if c.NoNode == nil {
-		return true
+		return false
 	}
 	return *c.NoNode
 }

@@ -8,11 +8,11 @@ import (
 )
 
 const (
-	claudePreToolCmd = "slophound check --staged --skip-paths"
-	claudeStopCmd    = "slophound check --skip-paths"
+	claudePostToolCmd = "slophound check --dirty"
+	claudeStopCmd     = "slophound check --dirty"
 )
 
-// InstallClaude writes symlink-confined Slophound Stop/PreToolUse hooks into
+// InstallClaude writes symlink-confined Slophound PostToolUse/Stop hooks into
 // .claude/settings.json and registers the `slophound mcp` server into .mcp.json
 // without overwriting existing keys or hooks. Both files are validated and merged
 // in memory before any write occurs so neither is left partially updated on error.

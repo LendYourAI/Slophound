@@ -1,23 +1,12 @@
 {
   "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "slophound check --staged"
-          }
-        ]
-      }
-    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "command",
-            "command": "slophound check --staged"
+            "command": "slophound check --dirty"
           }
         ]
       }
@@ -27,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "slophound check --staged"
+            "command": "slophound check --dirty"
           }
         ]
       }

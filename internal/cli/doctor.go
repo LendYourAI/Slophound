@@ -249,13 +249,13 @@ func (a *App) runDoctor(args []string) int {
 			checks = append(checks, DoctorCheck{
 				Name:   "claude_hooks",
 				Status: "ok",
-				Detail: "Claude Stop and PreToolUse hooks configured in .claude/settings.json",
+				Detail: "Claude PostToolUse and Stop hooks configured in .claude/settings.json",
 			})
 		} else {
 			checks = append(checks, DoctorCheck{
 				Name:   "claude_hooks",
 				Status: "warn",
-				Detail: "no managed Claude Code Stop/PreToolUse hooks in .claude/settings.json",
+				Detail: "no managed Claude Code PostToolUse/Stop hooks in .claude/settings.json",
 				Hint:   "Run `slophound hook install --claude`",
 			})
 		}

@@ -150,6 +150,10 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
       {
         "matcher": "Read",
         "hooks": [{"type": "command", "command": "echo user-pre"}]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [{"type": "command", "command": "slophound check --staged --skip-paths"}]
       }
     ],
     "Notification": [
@@ -186,8 +190,11 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
 	if !strings.Contains(settingsStr, "echo user-pre") || !strings.Contains(settingsStr, "echo notify") {
 		t.Fatalf("existing user settings/hooks lost:\n%s", settingsStr)
 	}
-	if strings.Count(settingsStr, claudePreToolCmd) != 1 || strings.Count(settingsStr, claudeStopCmd) != 1 {
-		t.Fatalf("expected exactly one managed PreToolUse & Stop command:\n%s", settingsStr)
+	if strings.Contains(settingsStr, "slophound check --staged --skip-paths") {
+		t.Fatalf("legacy PreToolUse slophound command should be stripped on install:\n%s", settingsStr)
+	}
+	if !strings.Contains(settingsStr, `"PostToolUse"`) || !strings.Contains(settingsStr, `"Edit|Write"`) || strings.Count(settingsStr, "slophound check --dirty") != 2 {
+		t.Fatalf("expected PostToolUse (Edit|Write) & Stop running slophound check --dirty:\n%s", settingsStr)
 	}
 
 	mcpBytes, err := os.ReadFile(filepath.Join(repo, ".mcp.json"))
@@ -223,13 +230,17 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
 		t.Fatalf("expected IDE hook booleans true in status JSON, got %+v", stRep)
 	}
 
-	// Uninstall --claude --cursor preserves user hooks & servers.
+	// Uninstall --claude --cursor preserves user hooks & servers, and strips legacy PreToolUse entries too.
+	legacySettings := `{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"echo user-pre"}]},{"matcher":"Bash","hooks":[{"type":"command","command":"slophound check --staged --skip-paths"}]}],"PostToolUse":[{"matcher":"Edit|Write","hooks":[{"type":"command","command":"slophound check --dirty"}]}],"Stop":[{"hooks":[{"type":"command","command":"slophound check --dirty"}]}]}}`
+	if err := os.WriteFile(filepath.Join(repo, ".claude", "settings.json"), []byte(legacySettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if rc := RunCLI([]string{"uninstall", "--claude", "--cursor", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
 		t.Fatalf("uninstall rc=%d err=%s", rc, errBuf.String())
 	}
 	afterSettings, _ := os.ReadFile(filepath.Join(repo, ".claude", "settings.json"))
-	if !strings.Contains(string(afterSettings), "echo user-pre") || strings.Contains(string(afterSettings), claudeStopCmd) {
-		t.Fatalf("uninstall --claude did not cleanly preserve user & strip slophound:\n%s", string(afterSettings))
+	if !strings.Contains(string(afterSettings), "echo user-pre") || strings.Contains(string(afterSettings), "slophound check") {
+		t.Fatalf("uninstall --claude did not cleanly preserve user & strip slophound (including legacy PreToolUse):\n%s", string(afterSettings))
 	}
 	afterMCP, _ := os.ReadFile(filepath.Join(repo, ".mcp.json"))
 	if !strings.Contains(string(afterMCP), "other-mcp") || strings.Contains(string(afterMCP), `"slophound"`) {
@@ -250,14 +261,14 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
 		t.Fatalf("install over mixed entry rc=%d err=%s", rc, errBuf.String())
 	}
 	mixedAfterInstall, _ := os.ReadFile(settingsPath)
-	if !strings.Contains(string(mixedAfterInstall), "echo sibling-stop") || strings.Count(string(mixedAfterInstall), claudeStopCmd) != 1 {
+	if !strings.Contains(string(mixedAfterInstall), "echo sibling-stop") || strings.Count(string(mixedAfterInstall), "slophound check --dirty") != 2 {
 		t.Fatalf("sibling stop hook clobbered on install:\n%s", string(mixedAfterInstall))
 	}
 	if rc := RunCLI([]string{"uninstall", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
 		t.Fatalf("uninstall mixed rc=%d err=%s", rc, errBuf.String())
 	}
 	mixedAfterUninstall, _ := os.ReadFile(settingsPath)
-	if !strings.Contains(string(mixedAfterUninstall), "echo sibling-stop") || strings.Contains(string(mixedAfterUninstall), claudeStopCmd) {
+	if !strings.Contains(string(mixedAfterUninstall), "echo sibling-stop") || strings.Contains(string(mixedAfterUninstall), "slophound check") {
 		t.Fatalf("sibling stop hook lost on uninstall:\n%s", string(mixedAfterUninstall))
 	}
 
