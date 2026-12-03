@@ -24,6 +24,7 @@ type PHPVanillaConfig struct {
 // Config holds repository guardrail and task-board settings loaded from .slophound.json.
 type Config struct {
 	Version            int               `json:"version"`
+	MinVersion         string            `json:"min_version,omitempty"`
 	Packs              []string          `json:"packs"`
 	BoardMode          string            `json:"board_mode,omitempty"`
 	LeaseTTLHours      int               `json:"lease_ttl_hours"`
@@ -43,6 +44,7 @@ type Config struct {
 
 type rawConfig struct {
 	Version            *int              `json:"version"`
+	MinVersion         *string           `json:"min_version"`
 	Packs              *[]string         `json:"packs"`
 	BoardMode          *string           `json:"board_mode"`
 	LeaseTTLHours      *int              `json:"lease_ttl_hours"`
@@ -152,6 +154,13 @@ func Load(dir string) (Config, error) {
 			return Config{}, fmt.Errorf("config: version must be a positive integer")
 		}
 		cfg.Version = *raw.Version
+	}
+	if raw.MinVersion != nil {
+		mv := strings.TrimSpace(*raw.MinVersion)
+		if mv == "" {
+			return Config{}, fmt.Errorf("config: min_version must not be empty")
+		}
+		cfg.MinVersion = mv
 	}
 	if raw.LeaseTTLHours != nil {
 		if *raw.LeaseTTLHours <= 0 {

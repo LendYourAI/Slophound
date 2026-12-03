@@ -20,10 +20,15 @@ const (
 	LocalBoardRelPath = ".slophound/board.json"
 )
 
-// Validate checks cross-cutting Config invariants including board_mode.
+// Validate checks cross-cutting Config invariants including board_mode and min_version.
 func (c Config) Validate() error {
 	if _, err := NormalizeBoardMode(c.BoardMode); err != nil {
 		return err
+	}
+	if strings.TrimSpace(c.MinVersion) != "" {
+		if _, err := ParseSemver(c.MinVersion); err != nil {
+			return fmt.Errorf("config: min_version %w", err)
+		}
 	}
 	return nil
 }

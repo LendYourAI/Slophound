@@ -252,6 +252,9 @@ func (a *App) runCheck(args []string) int {
 	}
 
 	findings := make([]Finding, 0)
+	if mvFinding := checkMinVersionFinding(Version, cfg); mvFinding != nil {
+		findings = append(findings, *mvFinding)
+	}
 	if !skipPaths {
 		for _, v := range gitdiff.Evaluate(diffRes, cfg) {
 			findings = append(findings, Finding{

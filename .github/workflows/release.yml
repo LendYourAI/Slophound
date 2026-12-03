@@ -80,6 +80,86 @@ jobs:
 
           (cd -- "$dist_abs" && sha256sum slophound_* > checksums.txt)
 
+          lookup_sha() {
+            target_file="$1"
+            sha_val=$(awk -v f="$target_file" '{ name=$2; sub(/^\*/, "", name); if (name == f) { print tolower($1); exit } }' "${dist_abs}/checksums.txt")
+            if ! printf '%s' "$sha_val" | grep -Eq '^[0-9a-f]{64}$'; then
+              printf 'release: missing or invalid sha256 for %s in checksums.txt\n' "$target_file" >&2
+              exit 1
+            fi
+            printf '%s' "$sha_val"
+          }
+
+          sha_darwin_arm64=$(lookup_sha "slophound_${version}_darwin_arm64.tar.gz")
+          sha_darwin_amd64=$(lookup_sha "slophound_${version}_darwin_amd64.tar.gz")
+          sha_linux_arm64=$(lookup_sha "slophound_${version}_linux_arm64.tar.gz")
+          sha_linux_amd64=$(lookup_sha "slophound_${version}_linux_amd64.tar.gz")
+          sha_windows_amd64=$(lookup_sha "slophound_${version}_windows_amd64.zip")
+
+          printf '%s\n' \
+            'class Slophound < Formula' \
+            '  desc "Deterministic diff guardrails, multi-agent task leases, and blind PR review"' \
+            '  homepage "https://github.com/LendYourAI/slophound"' \
+            "  version \"${version}\"" \
+            '  license "MIT"' \
+            '' \
+            '  on_macos do' \
+            '    on_arm do' \
+            "      url \"https://github.com/LendYourAI/slophound/releases/download/v${version}/slophound_${version}_darwin_arm64.tar.gz\"" \
+            "      sha256 \"${sha_darwin_arm64}\"" \
+            '    end' \
+            '    on_intel do' \
+            "      url \"https://github.com/LendYourAI/slophound/releases/download/v${version}/slophound_${version}_darwin_amd64.tar.gz\"" \
+            "      sha256 \"${sha_darwin_amd64}\"" \
+            '    end' \
+            '  end' \
+            '' \
+            '  on_linux do' \
+            '    on_arm do' \
+            "      url \"https://github.com/LendYourAI/slophound/releases/download/v${version}/slophound_${version}_linux_arm64.tar.gz\"" \
+            "      sha256 \"${sha_linux_arm64}\"" \
+            '    end' \
+            '    on_intel do' \
+            "      url \"https://github.com/LendYourAI/slophound/releases/download/v${version}/slophound_${version}_linux_amd64.tar.gz\"" \
+            "      sha256 \"${sha_linux_amd64}\"" \
+            '    end' \
+            '  end' \
+            '' \
+            '  def install' \
+            '    bin.install "slophound"' \
+            '  end' \
+            '' \
+            '  test do' \
+            '    assert_match version.to_s, shell_output("#{bin}/slophound --version")' \
+            '  end' \
+            'end' > "${dist_abs}/slophound.rb"
+
+          printf '%s\n' \
+            '{' \
+            "  \"version\": \"${version}\"," \
+            '  "description": "Deterministic diff guardrails, multi-agent task leases, and blind PR review",' \
+            '  "homepage": "https://github.com/LendYourAI/slophound",' \
+            '  "license": "MIT",' \
+            '  "architecture": {' \
+            '    "64bit": {' \
+            "      \"url\": \"https://github.com/LendYourAI/slophound/releases/download/v${version}/slophound_${version}_windows_amd64.zip\"," \
+            "      \"hash\": \"${sha_windows_amd64}\"" \
+            '    }' \
+            '  },' \
+            '  "bin": "slophound.exe",' \
+            '  "checkver": "github",' \
+            '  "autoupdate": {' \
+            '    "architecture": {' \
+            '      "64bit": {' \
+            '        "url": "https://github.com/LendYourAI/slophound/releases/download/v$version/slophound_$version_windows_amd64.zip"' \
+            '      }' \
+            '    },' \
+            '    "hash": {' \
+            '      "url": "$baseurl/checksums.txt"' \
+            '    }' \
+            '  }' \
+            '}' > "${dist_abs}/slophound.json"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -87,4 +167,6 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/checksums.txt
+            dist/slophound.rb
+            dist/slophound.json
           generate_release_notes: true

@@ -10,7 +10,7 @@
 - **SEC-GO-02 (Option Terminators):** Insert `--` before user- or repo-supplied paths and refs in `git` invocations so filenames or refs starting with `-` cannot be interpreted as flags.
 - **SEC-GO-03 (NUL-Delimited Git Diffs):** Parse changed files via `git diff --raw -M -z` (NUL-delimited) so paths containing spaces, newlines, or quotes are never split or truncated.
 - **SEC-GO-04 (Symlink Confinement & Atomic Writes):** Validate target write paths in `sync`, `hook` (including `--claude` / `--cursor` config merges), and `mcp` (`ConfineDir`) via `os.Lstat` and `filepath.EvalSymlinks` to confine reads and mutations inside the resolved repository directory. Use atomic temp-file writes inside confined directories.
-- **SEC-GO-05 (Verified Release Downloads):** `action.yml`, `install.sh`, and `install.ps1` fetch release artifacts strictly over HTTPS (`--proto '=https' --tlsv1.2` / TLS 1.2+), reject path separators or `..` in `checksums.txt` filenames, verify SHA256 digests before extraction, and fall back cleanly to local Go source builds when no release matches.
+- **SEC-GO-05 (Verified Release Downloads & Self-Upgrade):** `action.yml`, `install.sh`, `install.ps1`, and `slophound upgrade` fetch release artifacts strictly over HTTPS (`--proto '=https' --tlsv1.2` / TLS 1.2+ / 10s-timeout `net/http`), reject path separators or `..` in `checksums.txt` filenames, verify SHA256 digests before extraction, reject archive traversal (`..`, absolute paths, symlinks/hardlinks), and swap binaries atomically (Windows `.exe.old` + startup cleanup). Shell wrappers fall back cleanly to local Go source builds when no release matches.
 
 ### Path, Symlink, Submodule & Rename Guardrails (`SEC-PATH-01`–`SEC-PATH-05`)
 

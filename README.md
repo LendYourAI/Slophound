@@ -25,7 +25,7 @@
 
 AI coding agents move fast and silence failures quietly. Left unsupervised, an agent weakens `tsconfig.json`, adds `@ts-ignore` or `.skip()`, drifts across unrelated modules, or approves its own broken diff. **Slophound** sits between coding agents and `main`—running deterministic diff, AST, secret, and config-tamper guardrails in milliseconds, exposing native `slophound mcp` tools and Claude Code `Stop` hooks, coordinating parallel leases on GitHub Issues, and enforcing bounded 3-round independent PR review before merge.
 
-| Without Slophound | With Slophound v0.3.1 |
+| Without Slophound | With Slophound v0.4.0 |
 |---|---|
 | Agents silence types/tests (`@ts-ignore`, `.skip()`, `"strict": false`, empty `catch`) | Caught in milliseconds (`SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-CONFIG-WEAKEN`, multi-line `SLOP-SWALLOW`) |
 | Single-line regexes miss multi-line Go/Python/Rust bugs and GitHub Actions injection | `go/parser` + `go/ast` checks (`GO-*`), balanced call windows (`PY-*`, `RS-*`), `sql-migrations`, and `github-actions` |
@@ -110,6 +110,15 @@ irm https://raw.githubusercontent.com/LendYourAI/slophound/main/install.ps1 | ie
 go install github.com/LendYourAI/slophound/cmd/slophound@latest
 ```
 
+**Homebrew / Scoop & Self-Update:**
+
+Each GitHub Release publishes a verified Homebrew formula (`slophound.rb` for macOS/Linux) and Scoop manifest (`slophound.json` for Windows). Keep existing installs and repo manifests current with:
+
+```sh
+slophound upgrade --check
+slophound upgrade --sync
+```
+
 Initialize governance rules, install git hooks plus Claude Code (`PreToolUse`/`Stop` + `.mcp.json`) and Cursor (`.cursor/mcp.json`) integration, and verify readiness:
 
 ```sh
@@ -119,7 +128,7 @@ slophound doctor
 slophound check
 ```
 
-Or launch the built-in stdio JSON-RPC 2.0 MCP server directly from any MCP client (`slophound_check`, `slophound_status`, `slophound_doctor`, `slophound_review_pack`, `slophound_review_gate`, `slophound_plan_check`, `slophound_plan_preview`):
+Or launch the built-in stdio JSON-RPC 2.0 MCP server directly from any MCP client (`slophound_check`, `slophound_context`, `slophound_status`, `slophound_doctor`, `slophound_review_pack`, `slophound_review_gate`, `slophound_plan_check`, `slophound_plan_preview`):
 
 ```sh
 slophound mcp
@@ -137,17 +146,19 @@ When opening the PR, fill `## Summary`, `## Verification`, and UI `Screenshots:`
 
 ## From Rough Idea to Parallel Agent Waves
 
-Slophound v0.3.1 separates high-level planning from task slicing into two compact, budget-capped skills (`shape-plan` and `create-tasks`) paired with deterministic DAG compilation:
+Slophound v0.4.0 separates high-level planning from task slicing into two compact, budget-capped skills (`shape-plan` and `create-tasks`) paired with deterministic DAG compilation, local or GitHub boards, and compact resume context:
 
 1. **Shape `PLAN.md` (`shape-plan` skill):** Inspects the repository silently first (`slophound doctor --format json` and manifests), asks at most 3–5 plain-English questions with sensible `(Recommended)` defaults when gaps exist, and writes a crisp `PLAN.md` without creating premature tickets.
-2. **Slice and Validate (`create-tasks` + `slophound plan`):** Turns an approved `PLAN.md` into `slices.json` (`schema/plan-manifest.v1.json`) keeping code and tests together (`3–12` files / `150–600` LOC). `slophound plan check` blocks cycles (`PLAN-CYCLE`), oversized slices (`PLAN-TOO-LARGE`), and transitive parallel `allowed_paths` overlaps (`PLAN-WAVE-COLLISION`), while `slophound plan preview` renders the wave schedule and Mermaid DAG.
-3. **Publish and Auto-Advance Waves:** `slophound plan apply` creates Wave 0 issues as `status:ready` and downstream waves as `status:blocked` with symbolic dependencies rewritten to real `#<issue>` numbers. As prerequisite issues close, `slophound sweep`, `slophound claim`, and `slophound plan unblock` automatically promote eligible downstream slices to `status:ready`. Running bare `slophound`, `slophound status`, or `slophound doctor` prints a context-aware `Next:` hint guiding each session to the right next step.
+2. **Slice and Validate (`create-tasks` + `slophound plan`):** Scaffold a valid manifest with `slophound plan init`, then turn an approved `PLAN.md` into `slices.json` (`schema/plan-manifest.v1.json`) keeping code and tests together (`3–12` files / `150–600` LOC). `slophound plan check` blocks cycles (`PLAN-CYCLE`), oversized slices (`PLAN-TOO-LARGE`), and transitive parallel `allowed_paths` overlaps (`PLAN-WAVE-COLLISION`), while `slophound plan preview` renders the wave schedule and Mermaid DAG.
+3. **Publish, Resume & Auto-Advance Waves:** `slophound plan apply` creates Wave 0 issues as `status:ready` and downstream waves as `status:blocked` with symbolic dependencies rewritten to real `#<issue>` numbers (or pass `--local` to run against `.slophound/board.json` offline and promote later via `slophound board export-github`). As prerequisite issues close, `slophound sweep`, `slophound claim`, and `slophound plan unblock` automatically promote eligible downstream slices to `status:ready`. Run `slophound context` for a `<350`-token resume briefing on the active branch and task, or check `Next:` hints from bare `slophound`, `slophound status`, or `slophound doctor`.
 
 ```sh
+slophound plan init
 slophound plan check slices.json
 slophound plan preview slices.json --format markdown
 slophound plan apply slices.json --dry-run
 slophound plan unblock
+slophound context
 ```
 
 ## Built-In Language Packs
@@ -198,7 +209,7 @@ stateDiagram-v2
 
 - **Zero servers and zero GitHub Actions cron jobs:** Every `slophound claim` runs a client-side `sweep` of `status:in-progress` and `status:paused-quota` issues first.
 - **Dual-signal heartbeat math:** Active leases stay alive via either the latest `Claimed-By:` / `/ping` / `Status: status:paused-quota` issue comment or the newest tip commit across remote `*/<N>-*` branches (`gh api --paginate`).
-- **Bounded 3-round review convergence:** Reviewers classify every item as either blocking `[DEFECT]` (`BUG`, `SECURITY`, `SPEC-DRIFT`, `TEST-GAP`) or tracked optional `[NIT]` (capped at 3). Round 2+ is scope-locked against churn, any `[DEFECT]` remaining after Round 3 trips `status:blocked-human` (`CIRCUIT-BREAKER`), and `slophound review-gate <pr>` blocks merge if `Checked Head` is stale or any `[NIT]` lacks a `Tracked-In: #N` link.
+- **Bounded 3-round review convergence:** Reviewers classify every item as either blocking `[DEFECT]` (`BUG`, `SECURITY`, `SPEC-DRIFT`, `TEST-GAP`) or tracked optional `[NIT]` (capped at 3). Round 2+ is scope-locked against churn, `slophound review submit <pr> --body-file <file>` validates the review body, posts the GitHub review, and syncs labels in one call, any `[DEFECT]` remaining after Round 3 trips `status:blocked-human` (`CIRCUIT-BREAKER`), and `slophound review-gate <pr>` blocks merge if `Checked Head` is stale or any `[NIT]` lacks a `Tracked-In: #N` link.
 
 ## CLI and Configuration Reference
 
@@ -214,19 +225,23 @@ Exit codes across all commands: `0` pass, `1` guardrail or validation failure, `
 | `claim` | `slophound claim <N> [--type feat] [--slug <slug>] [--agent <name>] [--base main] [--no-sweep] [--resume] [--now <ISO8601>] [--repo <owner/repo>]` | Run `sweep` and wave unblock, confirm `<N>` is unassigned and `status:ready`, assign `@me`, post `Claimed-By:`, and create or resume `<type>/<N>-<slug>`. |
 | `ping` | `slophound ping <N> [--repo <owner/repo>] [--] [note...]` | Post a `/ping` heartbeat comment to extend the active lease on `<N>`. |
 | `pause` | `slophound pause <N> --completed <text> --next <text> --verification <text> [--pr <number>] [--branch <name>] [--now <ISO8601>] [--repo <owner/repo>]` | Transition `<N>` to `status:paused-quota` (`6h` hold) with structured WIP handoff notes. |
-| `status` | `slophound status [--repo <owner/repo>] [--format text\|json] [--now <ISO8601>]` | Display open task-board issues (including `status:blocked`), remaining lease TTLs, PRs in review, and a contextual `Next:` hint. |
-| `check` | `slophound check [--repo-dir <dir>] [--staged] [--base <ref>] [--head <ref>] [--range <base..head>] [--skip-paths] [--skip-secrets] [--skip-slop] [--skip-packs] [--pack <name>] [--allowed <glob>] [--protected <glob>] [--held <glob>] [--max-files <N>] [--max-changed-lines <N>] [--format text\|json\|github]` | Run diff, path/symlink/rename, `no_node`, secret, universal anti-slop, `SLOP-CONFIG-WEAKEN`, `custom_rules`, and stack-pack guardrails. |
+| `status` | `slophound status [--local] [--repo <owner/repo>] [--format text\|json] [--now <ISO8601>]` | Display open task-board issues (including `status:blocked`), remaining lease TTLs, PRs in review, and a contextual `Next:` hint. |
+| `board` | `slophound board <done\|export-github\|status\|claim\|ping\|pause\|sweep> [--local] ...` | Manage zero-daemon `.slophound/board.json` tasks offline (`--local` / `done`) and promote them to GitHub Issues via `export-github`. |
+| `check` | `slophound check [--repo-dir <dir>] [--staged] [--base <ref>] [--head <ref>] [--range <base..head>] [--skip-paths] [--skip-secrets] [--skip-slop] [--skip-packs] [--pack <name>] [--allowed <glob>] [--protected <glob>] [--held <glob>] [--max-files <N>] [--max-changed-lines <N>] [--format text\|json\|github]` | Run diff, path/symlink/rename, `no_node`, `min_version`, secret, universal anti-slop, `SLOP-CONFIG-WEAKEN`, `custom_rules`, and stack-pack guardrails. |
+| `context` | `slophound context [--repo-dir <dir>] [--format text\|json]` | Print a concise (`<350`-token) session-resume briefing for the current branch, active task fence, git state, and next action. |
 | `pr-meta` | `slophound pr-meta --title <title> --branch <branch> [--body-file <file> \| --body <text>] [--base <ref>] [--head <ref>] [--range <range>] [--repo-dir <dir>]` | Validate branch name, conventional title, issue link, `## Summary`, `## Verification`, `ui_paths` visual proof (`require_ui_evidence`), and `CODEOWNERS` notices. |
+| `review` | `slophound review <pack\|submit\|gate> ...` | Run blind PR review workflows: `pack`, `submit` (validates body, posts review, syncs labels, enforces gate), and `gate`. |
 | `review-pack` | `slophound review-pack <pr-number> [--repo <owner/repo>] [--repo-dir <dir>] [--out <file>] [--allow-same-user]` | Generate a prompt-injection-fenced blind PR review dossier enforcing separate reviewer and author identity. |
 | `review-gate` | `slophound review-gate <pr-number> [--repo <owner/repo>] [--max-rounds 3] [--format text\|json]` | Enforce `Checked Head == headRefOid`, `APPROVE` verdict, `0` `[DEFECT]`s, tracked `[NIT]`s (`Tracked-In: #N`), and bounded `<= 3` rounds (`CIRCUIT-BREAKER`). |
-| `mcp` | `slophound mcp [--repo-dir <dir>]` | Start the zero-dependency stdio JSON-RPC 2.0 MCP server exposing check, status, doctor, review-pack, review-gate, plan-check, and plan-preview tools. |
+| `mcp` | `slophound mcp [--repo-dir <dir>]` | Start the zero-dependency stdio JSON-RPC 2.0 MCP server exposing check, context, status, doctor, review-pack, review-gate, plan-check, and plan-preview tools. |
 | `contract` | `slophound contract <parse\|validate> <file-or-dash> [--title <title>] [--id <id>] [--out <json>] [--dag <dir-or-json>] [--repo-dir <dir>] [--protected <glob>]` | Parse Issue Form Markdown or JSON task contracts, reject `allowed_paths`/`protected_paths` overlaps, and detect dependency DAG cycles. |
-| `plan` | `slophound plan <check\|preview\|apply\|unblock> [<slices.json>] [--dry-run] [--allow-collisions] [--repo <owner/repo>] [--repo-dir <dir>] [--out-map <file>] [--format text\|markdown\|json]` | Validate plan manifests, detect transitive parallel `allowed_paths` collisions, preview Mermaid wave DAGs, create `status:ready`/`status:blocked` issues, and promote closed-dependency waves. |
+| `plan` | `slophound plan <init\|check\|preview\|apply\|unblock> [<slices.json>] [--local] [--dry-run] [--allow-collisions] [--repo <owner/repo>] [--repo-dir <dir>] [--out-map <file>] [--format text\|markdown\|json]` | Scaffold starter `slices.json` (`init`), validate plan manifests, detect `PLAN-WAVE-COLLISION`, preview Mermaid wave DAGs, create `status:ready`/`status:blocked` issues, and promote closed-dependency waves. |
 | `verify` | `slophound verify <init\|record\|check> [--ledger <file>] [--contract <file>] [--title <title>] [--block <name>] ...` | Maintain `.slophound-ledger.json` mapping the six formal block properties and invariants to passing tests. |
 | `hook` | `slophound hook <install\|uninstall\|status> [--repo-dir <dir>] [--git] [--claude] [--cursor] [--format text\|json]` | Install, uninstall, or inspect managed git hooks plus symlink-confined Claude Code (`Stop`/`PreToolUse` + `.mcp.json`) and Cursor (`.cursor/mcp.json`) configs. |
 | `sync` | `slophound sync [--dry-run] [--pack <name>] [--force] [--] <target-repo>` | Sync embedded canonical `.agents/` skills & personas, `.claude/agents/` shims, `.github/` templates, and symmetric `packs/<stack>/skills/*` into `<target-repo>`. |
-| `doctor` | `slophound doctor [--repo-dir <dir>] [--format text\|json]` | Verify `git`, `gh auth status`, `.slophound.json`, detected stack packs, git hooks, IDE rules, Claude hooks, MCP config, and `Next:` guidance. |
-| `version` / `help` | `slophound version` (`-V`, `--version`), `slophound help` (`-h`, `--help`) | Print CLI version (`0.3.1`) or command help. |
+| `doctor` | `slophound doctor [--repo-dir <dir>] [--format text\|json]` | Verify `git`, `gh auth status`, `.slophound.json`, `min_version`, `.agents/.slophound-manifest.json` drift, detected stack packs, git hooks, IDE rules, Claude hooks, MCP config, and `Next:` guidance. |
+| `upgrade` | `slophound upgrade [--version <tag\|latest>] [--check] [--sync] [--repo-dir <dir>]` | Alias `self-update`. Download release checksums & archive over HTTPS, verify SHA256 before extraction, replace binary atomically, and optionally run `sync`. |
+| `version` / `help` | `slophound version` (`-V`, `--version`), `slophound help` (`-h`, `--help`) | Print CLI version (`0.4.0`) or command help. |
 
 </details>
 
@@ -238,6 +253,8 @@ Created by `slophound init` in the repository root (optional; `slophound check` 
 ```json
 {
   "version": 1,
+  "min_version": "0.4.0",
+  "board_mode": "auto",
   "packs": ["typescript", "python"],
   "lease_ttl_hours": 3,
   "quota_pause_ttl_hours": 6,
@@ -267,7 +284,8 @@ Created by `slophound init` in the repository root (optional; `slophound check` 
 }
 ```
 
-- Set `"no_node": true` (default) in non-Node repositories to reject tracked `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `node_modules/`.
+- Set `"min_version": "0.4.0"` to fail `slophound check` and `slophound doctor` if a contributor runs an older CLI binary (`dev` builds bypass); `doctor` also warns when `.agents/.slophound-manifest.json` `slophound_version` drifts from the running binary.
+- Set `"board_mode": "auto"` (`auto`, `github`, or `local`) to automatically fall back to `.slophound/board.json` when offline, and set `"no_node": true` (default) in non-Node repositories to reject tracked `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `node_modules/`.
 - Omit `"packs"` to auto-detect stacks recursively (`typescript`, `python`, `go`, `rust`, `php-vanilla`, `sql-migrations`, `github-actions`), enable `"require_sha_pins": true` to require 40-char action SHAs, set `"require_ui_evidence": true` with `"ui_paths"` to require visual proof when UI files change, or define regex guardrails in `"custom_rules"`.
 
 </details>
