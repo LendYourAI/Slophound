@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LendYourAI/slophound/internal/board"
 )
 
 type doctorMockRunner struct {
@@ -81,7 +83,7 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 	}
 	allCmds := []string{
 		"init", "sweep", "claim", "ping", "pause", "status",
-		"check", "pr-meta", "review-pack", "review-gate", "contract", "verify",
+		"check", "pr-meta", "review-pack", "review-gate", "mcp", "contract", "verify",
 		"sync", "hook", "doctor",
 	}
 	for _, cmd := range allCmds {
@@ -432,5 +434,148 @@ func TestCheckSurfacePacksConfigTamperAndCustomRules(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %s in check output:\n%s", want, got)
 		}
+	}
+}
+
+func TestCLIMCPServerAndDoctorChecks(t *testing.T) {
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, "go.mod", "module example.com/mcptest\n\ngo 1.21\n")
+	writeFileCLI(t, dir, "src/ok.go", "package src\nfunc OK() int { return 1 }\n")
+	runGitCLI(t, dir, "add", "-A")
+	runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+	// Before hook install: doctor shows warn for claude_hooks and mcp_config.
+	var docOut, docErr bytes.Buffer
+	docApp := &App{Stdout: &docOut, Stderr: &docErr}
+	_ = docApp.Run([]string{"doctor", "--repo-dir", dir, "--format", "json"})
+	if !strings.Contains(docOut.String(), `"claude_hooks"`) || !strings.Contains(docOut.String(), `"mcp_config"`) {
+		t.Fatalf("doctor missing claude_hooks/mcp_config checks:\n%s", docOut.String())
+	}
+
+	// Install --claude --cursor via CLI hook subcommand.
+	var hkOut, hkErr bytes.Buffer
+	hkApp := &App{Stdout: &hkOut, Stderr: &hkErr}
+	if code := hkApp.Run([]string{"hook", "install", "--claude", "--cursor", "--repo-dir", dir}); code != 0 {
+		t.Fatalf("hook install --claude --cursor code=%d err=%s", code, hkErr.String())
+	}
+
+	docOut.Reset()
+	_ = docApp.Run([]string{"doctor", "--repo-dir", dir, "--format", "json"})
+	var rep DoctorReport
+	if err := json.Unmarshal(docOut.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid doctor JSON: %v", err)
+	}
+	seenOK := map[string]bool{}
+	for _, c := range rep.Checks {
+		if c.Status == "ok" {
+			seenOK[c.Name] = true
+		}
+	}
+	if !seenOK["claude_hooks"] || !seenOK["mcp_config"] {
+		t.Fatalf("expected claude_hooks and mcp_config ok after install, got %+v", rep.Checks)
+	}
+
+	// Stage a violating Go change and query via `slophound mcp` stdio loop.
+	writeFileCLI(t, dir, "src/bad.go", "package src\nfunc Bad() { panic(\"boom\") }\n")
+	runGitCLI(t, dir, "add", "src/bad.go")
+
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slophound_check","arguments":{"staged":true,"skip_paths":true,"format":"text"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slophound_doctor","arguments":{"format":"json"}}}`,
+	}, "\n") + "\n"
+
+	var mcpOut, mcpErr bytes.Buffer
+	mcpApp := &App{Stdin: strings.NewReader(reqs), Stdout: &mcpOut, Stderr: &mcpErr}
+	if code := mcpApp.Run([]string{"mcp", "--repo-dir", dir}); code != 0 {
+		t.Fatalf("mcp code=%d err=%s", code, mcpErr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(mcpOut.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 JSON-RPC responses, got %d:\n%s", len(lines), mcpOut.String())
+	}
+	if !strings.Contains(lines[1], `"isError":true`) || !strings.Contains(lines[1], "GO-PROD-PANIC") {
+		t.Fatalf("expected slophound_check MCP tool to surface GO-PROD-PANIC: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `"isError":false`) || !strings.Contains(lines[2], "mcp_config") {
+		t.Fatalf("expected slophound_doctor MCP tool output, got: %s", lines[2])
+	}
+}
+
+type mockCLIBoardRunner struct {
+	dirs []string
+}
+
+func (m *mockCLIBoardRunner) Run(dir string, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
+	if name == "git" {
+		m.dirs = append(m.dirs, dir)
+		return board.ExecRunner{}.Run(dir, stdin, name, args...)
+	}
+	joined := name + " " + strings.Join(args, " ")
+	switch {
+	case strings.Contains(joined, "gh api user"):
+		return []byte(`{"login":"reviewer-bot"}`), nil, nil
+	case strings.Contains(joined, "gh issue list"):
+		return []byte(`[{"number":29,"title":"feat: mcp","labels":[{"name":"status:ready"}]}]`), nil, nil
+	case strings.Contains(joined, "gh pr list"):
+		return []byte(`[]`), nil, nil
+	case strings.Contains(joined, "gh pr view 34") && strings.Contains(joined, "reviews,comments"):
+		return []byte(`{"number":34,"url":"https://github.com/acme/demo/pull/34","headRefOid":"abcdef1234567","labels":[],"reviews":[{"submittedAt":"2026-12-02T01:00:00Z","body":"## Independent AI PR Review\n\n**Review Round:** 1\n**Checked Head:** abcdef1234567\n**Verdict:** ` + "`APPROVE`" + `\n\n### Findings\nNone.\n","commit":{"oid":"abcdef1234567"}}],"comments":[]}`), nil, nil
+	case strings.Contains(joined, "gh pr view 34"):
+		return []byte(`{"number":34,"title":"feat(mcp): test","body":"## Summary\nCloses #29\nAdd MCP.\n\n## Verification\nRAN: go test\nRESULT: pass\nTESTS: pass\nSEEDS: n/a\nNOT RUN: none\n","author":{"login":"author-dev"},"baseRefName":"main","headRefName":"feat/29-mcp","headRefOid":"abcdef1234567","labels":[]}`), nil, nil
+	case strings.Contains(joined, "gh pr diff 34"):
+		return []byte("diff --git a/a.go b/a.go\n+package main\n"), nil, nil
+	default:
+		return nil, []byte("unexpected call: " + joined), nil
+	}
+}
+
+func TestCLIMCPStatusReviewPackAndReviewGateBridge(t *testing.T) {
+	dir := initCLIRepo(t)
+	runGitCLI(t, dir, "remote", "add", "origin", "https://github.com/acme/demo.git")
+
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slophound_status","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slophound_review_pack","arguments":{"pr":34}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slophound_review_gate","arguments":{"pr":34}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"slophound_review_gate","arguments":{"pr":34,"max_rounds":0}}}`,
+	}, "\n") + "\n"
+
+	var out, errBuf bytes.Buffer
+	runner := &mockCLIBoardRunner{}
+	app := &App{
+		Stdin:   strings.NewReader(reqs),
+		Stdout:  &out,
+		Stderr:  &errBuf,
+		Runner:  runner,
+		WorkDir: dir,
+	}
+	if code := app.Run([]string{"mcp"}); code != 0 {
+		t.Fatalf("mcp code=%d err=%s", code, errBuf.String())
+	}
+	if len(runner.dirs) == 0 {
+		t.Fatalf("expected MCP bridge to forward confined WorkDir to git repo resolution")
+	}
+	for _, gotDir := range runner.dirs {
+		if filepath.Clean(gotDir) == "." {
+			t.Fatalf("expected resolved temp dir WorkDir, got %q", gotDir)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("got %d responses, want 4:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"isError":false`) || !strings.Contains(lines[0], "feat: mcp") {
+		t.Fatalf("slophound_status failed via bridge: %s", lines[0])
+	}
+	if !strings.Contains(lines[1], `"isError":false`) || !strings.Contains(lines[1], "acme/demo#34") {
+		t.Fatalf("slophound_review_pack failed via bridge: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `"isError":false`) || !strings.Contains(lines[2], `\"status\": \"PASS\"`) {
+		t.Fatalf("slophound_review_gate failed via bridge: %s", lines[2])
+	}
+	if !strings.Contains(lines[3], `-32602`) || !strings.Contains(lines[3], "max_rounds must be a positive integer") {
+		t.Fatalf("expected -32602 for max_rounds=0, got: %s", lines[3])
 	}
 }

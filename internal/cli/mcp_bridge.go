@@ -1,0 +1,253 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/LendYourAI/slophound/internal/mcp"
+)
+
+func (a *App) runMCP(args []string) int {
+	repoDir := strings.TrimSpace(a.WorkDir)
+	if repoDir == "" {
+		repoDir = "."
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-h" || arg == "--help":
+			printMCPUsage(a.Stdout)
+			return 0
+		case arg == "--repo-dir":
+			if i+1 >= len(args) {
+				fmt.Fprintln(a.Stderr, "slophound mcp: --repo-dir requires a value")
+				return 2
+			}
+			repoDir = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--repo-dir="):
+			repoDir = strings.TrimPrefix(arg, "--repo-dir=")
+		default:
+			fmt.Fprintf(a.Stderr, "slophound mcp: unknown option: %s\n", arg)
+			return 2
+		}
+	}
+
+	if err := mcp.ServeStdio(a.Stdin, a.Stdout, a.Stderr, mcp.Config{
+		Version:  Version,
+		WorkDir:  repoDir,
+		Handlers: a.mcpHandlers(),
+	}); err != nil {
+		return 2
+	}
+	return 0
+}
+
+func (a *App) mcpHandlers() mcp.ToolHandlers {
+	return mcp.ToolHandlers{
+		Check:      a.mcpCallCheck,
+		Status:     a.mcpCallStatus,
+		Doctor:     a.mcpCallDoctor,
+		ReviewPack: a.mcpCallReviewPack,
+		ReviewGate: a.mcpCallReviewGate,
+	}
+}
+
+func (a *App) runSubCommandForMCP(workDir string, args []string) (string, bool) {
+	var outBuf, errBuf bytes.Buffer
+	sub := &App{
+		Stdin:        strings.NewReader(""),
+		Stdout:       &outBuf,
+		Stderr:       &errBuf,
+		Runner:       a.Runner,
+		Now:          a.Now,
+		SelfRoot:     a.SelfRoot,
+		WorkDir:      workDir,
+		ColorEnabled: false,
+	}
+	code := sub.Run(args)
+	var b strings.Builder
+	if outBuf.Len() > 0 {
+		b.WriteString(strings.TrimSpace(outBuf.String()))
+	}
+	if errBuf.Len() > 0 {
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(strings.TrimSpace(errBuf.String()))
+	}
+	return b.String(), code != 0
+}
+
+func (a *App) mcpCallCheck(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		Base      string   `json:"base"`
+		Head      string   `json:"head"`
+		Staged    bool     `json:"staged"`
+		SkipPaths bool     `json:"skip_paths"`
+		Packs     []string `json:"packs"`
+		Format    string   `json:"format"`
+		RepoDir   string   `json:"repo_dir"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid check arguments: %w", err)
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	cliArgs := []string{"check", "--repo-dir", targetDir}
+	if p.Staged {
+		cliArgs = append(cliArgs, "--staged")
+	}
+	if strings.TrimSpace(p.Base) != "" {
+		cliArgs = append(cliArgs, "--base", strings.TrimSpace(p.Base))
+	}
+	if strings.TrimSpace(p.Head) != "" {
+		cliArgs = append(cliArgs, "--head", strings.TrimSpace(p.Head))
+	}
+	if p.SkipPaths {
+		cliArgs = append(cliArgs, "--skip-paths")
+	}
+	for _, pk := range p.Packs {
+		if trimmed := strings.TrimSpace(pk); trimmed != "" {
+			cliArgs = append(cliArgs, "--pack", trimmed)
+		}
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = "text"
+	}
+	cliArgs = append(cliArgs, "--format", format)
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
+	return out, isErr, nil
+}
+
+func (a *App) mcpCallStatus(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		Repo    string `json:"repo"`
+		Format  string `json:"format"`
+		RepoDir string `json:"repo_dir"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid status arguments: %w", err)
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = "json"
+	}
+	cliArgs := []string{"status", "--format", format}
+	if strings.TrimSpace(p.Repo) != "" {
+		cliArgs = append(cliArgs, "--repo", strings.TrimSpace(p.Repo))
+	}
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
+	return out, isErr, nil
+}
+
+func (a *App) mcpCallDoctor(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		RepoDir string `json:"repo_dir"`
+		Format  string `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid doctor arguments: %w", err)
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = "json"
+	}
+	out, isErr := a.runSubCommandForMCP(targetDir, []string{"doctor", "--repo-dir", targetDir, "--format", format})
+	return out, isErr, nil
+}
+
+func (a *App) mcpCallReviewPack(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		PR            int    `json:"pr"`
+		Repo          string `json:"repo"`
+		AllowSameUser bool   `json:"allow_same_user"`
+		RepoDir       string `json:"repo_dir"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid review_pack arguments: %w", err)
+	}
+	if p.PR <= 0 {
+		return "", false, fmt.Errorf("pr must be a positive integer")
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	cliArgs := []string{"review-pack", fmt.Sprintf("%d", p.PR), "--repo-dir", targetDir}
+	if strings.TrimSpace(p.Repo) != "" {
+		cliArgs = append(cliArgs, "--repo", strings.TrimSpace(p.Repo))
+	}
+	if p.AllowSameUser {
+		cliArgs = append(cliArgs, "--allow-same-user")
+	}
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
+	return out, isErr, nil
+}
+
+func (a *App) mcpCallReviewGate(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		PR        int    `json:"pr"`
+		Repo      string `json:"repo"`
+		MaxRounds *int   `json:"max_rounds"`
+		Format    string `json:"format"`
+		RepoDir   string `json:"repo_dir"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid review_gate arguments: %w", err)
+	}
+	if p.PR <= 0 {
+		return "", false, fmt.Errorf("pr must be a positive integer")
+	}
+	if p.MaxRounds != nil && *p.MaxRounds <= 0 {
+		return "", false, fmt.Errorf("max_rounds must be a positive integer")
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = "json"
+	}
+	cliArgs := []string{"review-gate", fmt.Sprintf("%d", p.PR), "--format", format}
+	if strings.TrimSpace(p.Repo) != "" {
+		cliArgs = append(cliArgs, "--repo", strings.TrimSpace(p.Repo))
+	}
+	if p.MaxRounds != nil {
+		cliArgs = append(cliArgs, "--max-rounds", fmt.Sprintf("%d", *p.MaxRounds))
+	}
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
+	return out, isErr, nil
+}
+
+func printMCPUsage(w interface{ Write([]byte) (int, error) }) {
+	fmt.Fprint(w, `Usage: slophound mcp [options]
+
+Starts the zero-dependency JSON-RPC 2.0 MCP server over stdin/stdout.
+
+Tools exposed:
+  slophound_check         Run guardrail check on staged/diff changes
+  slophound_status        Report active issue leases and PR review queue
+  slophound_doctor        Audit local Slophound configuration and hooks
+  slophound_review_pack   Generate fenced PR review dossier
+  slophound_review_gate   Evaluate bounded 3-round PR approval gate
+
+Options:
+  --repo-dir <dir>   Workspace root directory (default '.')
+  -h, --help         Show mcp usage
+`)
+}

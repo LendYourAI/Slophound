@@ -225,6 +225,51 @@ func (a *App) runDoctor(args []string) int {
 		})
 	}
 
+	// 7 & 8. Claude Code hooks & MCP config readiness checks.
+	claudeHooks, mcpJSON, cursorMCP, ideErr := hooks.InspectIDEHooks(repoDir)
+	if ideErr != nil {
+		checks = append(checks,
+			DoctorCheck{Name: "claude_hooks", Status: "warn", Detail: ideErr.Error(), Hint: "Ensure .claude and .mcp.json are not symlinks"},
+			DoctorCheck{Name: "mcp_config", Status: "warn", Detail: ideErr.Error(), Hint: "Ensure .mcp.json and .cursor are not symlinks"},
+		)
+	} else {
+		if claudeHooks {
+			checks = append(checks, DoctorCheck{
+				Name:   "claude_hooks",
+				Status: "ok",
+				Detail: "Claude Stop and PreToolUse hooks configured in .claude/settings.json",
+			})
+		} else {
+			checks = append(checks, DoctorCheck{
+				Name:   "claude_hooks",
+				Status: "warn",
+				Detail: "no managed Claude Code Stop/PreToolUse hooks in .claude/settings.json",
+				Hint:   "Run `slophound hook install --claude`",
+			})
+		}
+		var mcpFiles []string
+		if mcpJSON {
+			mcpFiles = append(mcpFiles, ".mcp.json")
+		}
+		if cursorMCP {
+			mcpFiles = append(mcpFiles, ".cursor/mcp.json")
+		}
+		if len(mcpFiles) > 0 {
+			checks = append(checks, DoctorCheck{
+				Name:   "mcp_config",
+				Status: "ok",
+				Detail: "slophound mcp configured in " + strings.Join(mcpFiles, ", "),
+			})
+		} else {
+			checks = append(checks, DoctorCheck{
+				Name:   "mcp_config",
+				Status: "warn",
+				Detail: "no slophound MCP server config in .mcp.json or .cursor/mcp.json",
+				Hint:   "Run `slophound hook install --claude --cursor`",
+			})
+		}
+	}
+
 	rep := DoctorReport{
 		OK:         !hasFailure,
 		RepoDir:    repoDir,

@@ -24,11 +24,14 @@ type HookState struct {
 	Installed bool   `json:"installed"`
 }
 
-// StatusReport summarizes Slophound git hook status for a repository.
+// StatusReport summarizes Slophound git and IDE hook status for a repository.
 type StatusReport struct {
-	RepoDir   string      `json:"repo_dir"`
-	AllActive bool        `json:"all_active"`
-	Hooks     []HookState `json:"hooks"`
+	RepoDir     string      `json:"repo_dir"`
+	AllActive   bool        `json:"all_active"`
+	Hooks       []HookState `json:"hooks"`
+	ClaudeHooks bool        `json:"claude_hooks,omitempty"`
+	MCPJSON     bool        `json:"mcp_json,omitempty"`
+	CursorMCP   bool        `json:"cursor_mcp,omitempty"`
 }
 
 var managedHooks = []struct {
@@ -63,91 +66,124 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	repoDir, code := parseRepoDirFlag("install", args, stdout, stderr)
+	repoDir, claude, cursor, useGit, code := parseHookFlags("install", args, stdout, stderr)
 	if code != -1 {
 		return code
 	}
 
-	hooksDir, err := resolveConfinedHooksDir(repoDir, true)
-	if err != nil {
-		fmt.Fprintf(stderr, "slophound hook install: %v\n", err)
-		return 2
-	}
-
-	for _, h := range managedHooks {
-		hookPath := filepath.Join(hooksDir, h.name)
-		if err := assertNotSymlinkFile(hookPath); err != nil {
+	if useGit {
+		hooksDir, err := resolveConfinedHooksDir(repoDir, true)
+		if err != nil {
 			fmt.Fprintf(stderr, "slophound hook install: %v\n", err)
 			return 2
 		}
 
-		existing := ""
-		if data, err := os.ReadFile(hookPath); err == nil {
-			existing = string(data)
-		} else if !os.IsNotExist(err) {
-			fmt.Fprintf(stderr, "slophound hook install: read %s: %v\n", hookPath, err)
-			return 2
-		}
+		for _, h := range managedHooks {
+			hookPath := filepath.Join(hooksDir, h.name)
+			if err := assertNotSymlinkFile(hookPath); err != nil {
+				fmt.Fprintf(stderr, "slophound hook install: %v\n", err)
+				return 2
+			}
 
-		block := buildHookBlock(h.cmd)
-		updated := upsertHookBlock(existing, block)
-		if err := contract.WriteFileAtomic(hookPath, []byte(updated), 0o755); err != nil {
-			fmt.Fprintf(stderr, "slophound hook install: write %s: %v\n", hookPath, err)
+			existing := ""
+			if data, err := os.ReadFile(hookPath); err == nil {
+				existing = string(data)
+			} else if !os.IsNotExist(err) {
+				fmt.Fprintf(stderr, "slophound hook install: read %s: %v\n", hookPath, err)
+				return 2
+			}
+
+			block := buildHookBlock(h.cmd)
+			updated := upsertHookBlock(existing, block)
+			if err := contract.WriteFileAtomic(hookPath, []byte(updated), 0o755); err != nil {
+				fmt.Fprintf(stderr, "slophound hook install: write %s: %v\n", hookPath, err)
+				return 2
+			}
+			fmt.Fprintf(stdout, "slophound hook: installed %s (%s)\n", h.name, hookPath)
+		}
+	}
+
+	if claude {
+		if err := InstallClaude(repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook install --claude: %v\n", err)
 			return 2
 		}
-		fmt.Fprintf(stdout, "slophound hook: installed %s (%s)\n", h.name, hookPath)
+		fmt.Fprintln(stdout, "slophound hook: installed Claude Code hooks (.claude/settings.json) and MCP config (.mcp.json)")
+	}
+	if cursor {
+		if err := InstallCursor(repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook install --cursor: %v\n", err)
+			return 2
+		}
+		fmt.Fprintln(stdout, "slophound hook: installed Cursor MCP config (.cursor/mcp.json)")
 	}
 	return 0
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
-	repoDir, code := parseRepoDirFlag("uninstall", args, stdout, stderr)
+	repoDir, claude, cursor, useGit, code := parseHookFlags("uninstall", args, stdout, stderr)
 	if code != -1 {
 		return code
 	}
 
-	hooksDir, err := resolveConfinedHooksDir(repoDir, false)
-	if err != nil {
-		fmt.Fprintf(stderr, "slophound hook uninstall: %v\n", err)
-		return 2
-	}
-	if hooksDir == "" {
-		fmt.Fprintln(stdout, "slophound hook: no .git/hooks directory present")
-		return 0
-	}
-
-	for _, h := range managedHooks {
-		hookPath := filepath.Join(hooksDir, h.name)
-		if err := assertNotSymlinkFile(hookPath); err != nil {
+	if useGit {
+		hooksDir, err := resolveConfinedHooksDir(repoDir, false)
+		if err != nil {
 			fmt.Fprintf(stderr, "slophound hook uninstall: %v\n", err)
 			return 2
 		}
-		data, err := os.ReadFile(hookPath)
-		if os.IsNotExist(err) {
-			continue
+		if hooksDir == "" {
+			fmt.Fprintln(stdout, "slophound hook: no .git/hooks directory present")
+		} else {
+			for _, h := range managedHooks {
+				hookPath := filepath.Join(hooksDir, h.name)
+				if err := assertNotSymlinkFile(hookPath); err != nil {
+					fmt.Fprintf(stderr, "slophound hook uninstall: %v\n", err)
+					return 2
+				}
+				data, err := os.ReadFile(hookPath)
+				if os.IsNotExist(err) {
+					continue
+				}
+				if err != nil {
+					fmt.Fprintf(stderr, "slophound hook uninstall: read %s: %v\n", hookPath, err)
+					return 2
+				}
+
+				cleaned, changed := removeHookBlock(string(data))
+				if !changed {
+					continue
+				}
+				if isEffectivelyEmptyHook(cleaned) {
+					if err := os.Remove(hookPath); err != nil {
+						fmt.Fprintf(stderr, "slophound hook uninstall: remove %s: %v\n", hookPath, err)
+						return 2
+					}
+					fmt.Fprintf(stdout, "slophound hook: removed %s\n", h.name)
+				} else {
+					if err := contract.WriteFileAtomic(hookPath, []byte(cleaned), 0o755); err != nil {
+						fmt.Fprintf(stderr, "slophound hook uninstall: write %s: %v\n", hookPath, err)
+						return 2
+					}
+					fmt.Fprintf(stdout, "slophound hook: removed managed block from %s (preserved user hook)\n", h.name)
+				}
+			}
 		}
-		if err != nil {
-			fmt.Fprintf(stderr, "slophound hook uninstall: read %s: %v\n", hookPath, err)
+	}
+
+	if claude {
+		if err := UninstallClaude(repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook uninstall --claude: %v\n", err)
 			return 2
 		}
-
-		cleaned, changed := removeHookBlock(string(data))
-		if !changed {
-			continue
+		fmt.Fprintln(stdout, "slophound hook: removed managed Claude Code hooks and .mcp.json entry")
+	}
+	if cursor {
+		if err := UninstallCursor(repoDir); err != nil {
+			fmt.Fprintf(stderr, "slophound hook uninstall --cursor: %v\n", err)
+			return 2
 		}
-		if isEffectivelyEmptyHook(cleaned) {
-			if err := os.Remove(hookPath); err != nil {
-				fmt.Fprintf(stderr, "slophound hook uninstall: remove %s: %v\n", hookPath, err)
-				return 2
-			}
-			fmt.Fprintf(stdout, "slophound hook: removed %s\n", h.name)
-		} else {
-			if err := contract.WriteFileAtomic(hookPath, []byte(cleaned), 0o755); err != nil {
-				fmt.Fprintf(stderr, "slophound hook uninstall: write %s: %v\n", hookPath, err)
-				return 2
-			}
-			fmt.Fprintf(stdout, "slophound hook: removed managed block from %s (preserved user hook)\n", h.name)
-		}
+		fmt.Fprintln(stdout, "slophound hook: removed .cursor/mcp.json slophound entry")
 	}
 	return 0
 }
@@ -214,6 +250,15 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 			}
 			fmt.Fprintf(stdout, "%s: %s (%s)\n", h.Name, state, h.Path)
 		}
+		if rep.ClaudeHooks {
+			fmt.Fprintln(stdout, "claude-hooks: installed (.claude/settings.json)")
+		}
+		if rep.MCPJSON {
+			fmt.Fprintln(stdout, "mcp-json: configured (.mcp.json)")
+		}
+		if rep.CursorMCP {
+			fmt.Fprintln(stdout, "cursor-mcp: configured (.cursor/mcp.json)")
+		}
 	}
 
 	if !rep.AllActive {
@@ -265,21 +310,35 @@ func InspectStatus(repoDir string) (StatusReport, error) {
 		}
 		rep.Hooks = append(rep.Hooks, st)
 	}
+	claudeOK, mcpOK, cursorOK, ideErr := InspectIDEHooks(repoDir)
+	if ideErr != nil {
+		return StatusReport{}, ideErr
+	}
+	rep.ClaudeHooks = claudeOK
+	rep.MCPJSON = mcpOK
+	rep.CursorMCP = cursorOK
 	return rep, nil
 }
 
-func parseRepoDirFlag(sub string, args []string, stdout, stderr io.Writer) (string, int) {
-	repoDir := "."
+func parseHookFlags(sub string, args []string, stdout, stderr io.Writer) (repoDir string, claude, cursor, useGit bool, code int) {
+	repoDir = "."
+	var sawGit bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "-h" || arg == "--help":
 			printUsage(stdout)
-			return "", 0
+			return "", false, false, false, 0
+		case arg == "--claude":
+			claude = true
+		case arg == "--cursor":
+			cursor = true
+		case arg == "--git":
+			sawGit = true
 		case arg == "--repo-dir":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "slophound hook %s: --repo-dir requires a value\n", sub)
-				return "", 2
+				return "", false, false, false, 2
 			}
 			repoDir = args[i+1]
 			i++
@@ -287,13 +346,14 @@ func parseRepoDirFlag(sub string, args []string, stdout, stderr io.Writer) (stri
 			repoDir = strings.TrimPrefix(arg, "--repo-dir=")
 		default:
 			fmt.Fprintf(stderr, "slophound hook %s: unknown option: %s\n", sub, arg)
-			return "", 2
+			return "", false, false, false, 2
 		}
 	}
-	return repoDir, -1
+	useGit = sawGit || (!claude && !cursor)
+	return repoDir, claude, cursor, useGit, -1
 }
 
-func resolveConfinedHooksDir(repoDir string, create bool) (string, error) {
+func resolveConfinedRepoRoot(repoDir string) (string, error) {
 	info, err := os.Lstat(repoDir)
 	if err != nil {
 		return "", fmt.Errorf("stat repo dir %s: %w", repoDir, err)
@@ -307,6 +367,14 @@ func resolveConfinedHooksDir(repoDir string, create bool) (string, error) {
 	rootReal, err := filepath.EvalSymlinks(repoDir)
 	if err != nil {
 		return "", fmt.Errorf("resolve repo dir %s: %w", repoDir, err)
+	}
+	return rootReal, nil
+}
+
+func resolveConfinedHooksDir(repoDir string, create bool) (string, error) {
+	rootReal, err := resolveConfinedRepoRoot(repoDir)
+	if err != nil {
+		return "", err
 	}
 
 	gitPath := filepath.Join(repoDir, ".git")
@@ -471,8 +539,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound hook <install|uninstall|status> [options]
 
 Subcommands:
-  install [--repo-dir <dir>]     Install managed pre-commit and pre-push hook blocks
-  uninstall [--repo-dir <dir>]   Remove managed Slophound hook blocks cleanly
+  install [--repo-dir <dir>] [--claude] [--cursor] [--git]
+                                 Install git hooks (default) and/or Claude Code / Cursor MCP hooks
+  uninstall [--repo-dir <dir>] [--claude] [--cursor] [--git]
+                                 Remove managed Slophound hooks cleanly
   status [--repo-dir <dir>] [--format text|json]
                                  Report installation status for managed hooks
 `)
