@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the Go CLI version reported by `slophound version` (overridable via -ldflags -X).
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 // Finding represents a normalized check result across all guardrail engines.
 type Finding struct {

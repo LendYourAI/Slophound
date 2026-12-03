@@ -23,36 +23,52 @@
 
 ---
 
-AI coding agents move fast and cut corners quietly. Left unsupervised, an agent will silence a broken type with `@ts-ignore`, `.skip()` a failing test, wander across 20 unrelated files, collide with another agent's branch, and claim all checks pass. **Slophound** sits between coding agents and `main`—catching slop locally in milliseconds, fencing agents to explicit file paths, coordinating parallel work on GitHub Issues, and requiring an independent blind review before merge.
+AI coding agents move fast and silence failures quietly. Left unsupervised, an agent weakens `tsconfig.json`, adds `@ts-ignore` or `.skip()`, drifts across unrelated modules, or approves its own broken diff. **Slophound** sits between coding agents and `main`—running deterministic diff, AST, secret, and config-tamper guardrails in milliseconds, exposing native `slophound mcp` tools and Claude Code `Stop` hooks, coordinating parallel leases on GitHub Issues, and enforcing bounded 3-round independent PR review before merge.
 
-| Without Slophound | With Slophound |
+| Without Slophound | With Slophound v0.3 |
 |---|---|
-| Silenced errors and skipped tests (`@ts-ignore`, `# type: ignore`, `it.skip()`, empty `catch {}`) slip into commits | Caught in milliseconds (`SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-SWALLOW`) before push or CI |
-| Agents wander across unrelated modules, `.github/workflows/`, or lockfiles | NUL-safe `git diff` fence enforces `allowed_paths`, `protected_paths`, `held_paths`, and blocks symlinks or rename smuggling |
-| Parallel agents collide on the same issue or leave abandoned claims behind | GitHub Issue leases (`3h` active, `6h` quota pause) with client-side stale-lease sweeps on every `claim` |
-| Same AI session reviews its own diff and declares checks green | Blind second-AI `review-pack` (separate reviewer and author) with prompt-injection fencing and invariant ledger verification |
+| Agents silence types/tests (`@ts-ignore`, `.skip()`, `"strict": false`, empty `catch`) | Caught in milliseconds (`SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-CONFIG-WEAKEN`, multi-line `SLOP-SWALLOW`) |
+| Single-line regexes miss multi-line Go/Python/Rust bugs and GitHub Actions injection | `go/parser` + `go/ast` checks (`GO-*`), balanced call windows (`PY-*`, `RS-*`), `sql-migrations`, and `github-actions` |
+| Agents forget to run checks before finishing a turn | Native `slophound mcp` stdio server plus `slophound hook install --claude --cursor` (`Stop` + `PreToolUse` hooks) |
+| Parallel agents collide on issues and leave abandoned claims | Self-healing GitHub Issue leases (`3h` active, `6h` quota pause) swept client-side on every `claim` |
+| Dropped `[MINOR]` findings or infinite review ping-pong | Strict `[DEFECT]` vs tracked `[NIT]` rules, case-resilient XML diff fencing, and `slophound review-gate` (max 3 rounds -> `status:blocked-human`) |
 
 ## How It Works
 
 ```mermaid
 flowchart LR
     A["GitHub Issue Contract"] --> B["slophound claim (3h Lease + Sweep)"]
-    B --> C["Agent Codes Inside Path Fence"]
-    C --> D["slophound check (<50ms Slop + Stack + Secret Gate)"]
-    D --> E["Independent Blind AI Review (author != reviewer)"]
-    E --> F["Clean Squash Merge to main"]
+    B --> C["Agent Codes Inside Path Fence (MCP + Hooks)"]
+    C --> D["slophound check (<50ms AST + Config + Stack Gate)"]
+    D --> E["3-Round Blind Review (author != reviewer)"]
+    E --> F["slophound review-gate + Squash Merge"]
+```
+
+## Engine Architecture
+
+```mermaid
+flowchart TD
+    CLI["CLI & Stdio MCP Server (slophound mcp)"] --> CFG[".slophound.json + Monorepo Stack Detector"]
+    Hooks["Git Pre-Commit/Push + Claude Stop Hooks (.claude/settings.json)"] --> CLI
+    CFG --> Diff["NUL-Safe Diff, Rename & Path Fence"]
+    CFG --> Sec["Secrets & Config-Tamper Engine (SLOP-CONFIG-WEAKEN)"]
+    CFG --> Packs["7 Go-Native Packs (TS, Py, Go AST, Rust, PHP, SQL, GHA)"]
+    Diff --> Gate["PR Meta + Visual Proof + slophound review-gate"]
+    Sec --> Gate
+    Packs --> Gate
 ```
 
 ## What `slophound check` Catches in `<50ms`
 
 ```text
 $ slophound check --staged
-[SLOP-SILENCE]     src/auth/session.ts:18 — @ts-ignore added without justification
-[SLOP-TEST-SKIP]   tests/billing.test.ts:42 — skipped test (it.skip) added
-[protected-path]   .github/workflows/ci.yml — protected_paths (.github/workflows/**): path .github/workflows/ci.yml requires protected-path approval
-[PY-SHELL-INJECT]  scripts/export.py:29 — subprocess.*(..., shell=True) enables shell injection
+[SLOP-SILENCE]        src/auth/session.ts:18 — @ts-ignore added without justification
+[SLOP-CONFIG-WEAKEN]  tsconfig.json:4 — weakening TypeScript compiler check ("strict": false)
+[protected-path]      .github/workflows/ci.yml — protected_paths (.github/workflows/**): path .github/workflows/ci.yml requires protected-path approval
+[GHA-SCRIPT-INJECT]   .github/workflows/ci.yml:14 — untrusted GitHub context interpolated directly inside run:; bind via env: first
+[GO-SQL-SPRINTF]      internal/store/user.go:22 — dynamic SQL constructed with fmt.Sprintf/concatenation; use bound parameters ($1)
 
-slophound check: FAIL | files=3 (+18/-2) | stacks=typescript,python | findings=4 | 12ms
+slophound check: FAIL | files=4 (+29/-3) | stacks=github-actions,go,typescript | findings=5 | 14ms
 ```
 
 ## Adopt in 60 Seconds
@@ -72,7 +88,7 @@ jobs:
       - uses: LendYourAI/slophound@v0
 ```
 
-### Option B: Local CLI + Git Hooks
+### Option B: Local CLI + Git Hooks, Claude/Cursor & Native MCP
 
 Install the single zero-dependency binary (`install.sh` / `install.ps1` verify SHA256 release checksums and fall back to `go install` if needed):
 
@@ -94,12 +110,19 @@ irm https://raw.githubusercontent.com/LendYourAI/slophound/main/install.ps1 | ie
 go install github.com/LendYourAI/slophound/cmd/slophound@latest
 ```
 
-Initialize governance rules, install pre-commit and pre-push git hooks, and run your first check:
+Initialize governance rules, install git hooks plus Claude Code (`PreToolUse`/`Stop` + `.mcp.json`) and Cursor (`.cursor/mcp.json`) integration, and verify readiness:
 
 ```sh
 slophound init
-slophound hook install
+slophound hook install --git --claude --cursor
+slophound doctor
 slophound check
+```
+
+Or launch the built-in stdio JSON-RPC 2.0 MCP server directly from any MCP client (`slophound_check`, `slophound_status`, `slophound_doctor`, `slophound_review_pack`, `slophound_review_gate`):
+
+```sh
+slophound mcp
 ```
 
 ### Option C: Paste One Prompt Into Your Coding Agent
@@ -108,22 +131,24 @@ Drop these three lines into Claude Code, Cursor, Codex, or Antigravity instructi
 
 ```text
 Before editing files, run `slophound claim <issue>` (or read the task contract) and stay strictly inside `allowed_paths`.
-After changes, run `slophound check --staged` and `slophound verify check` until zero findings remain; never use `@ts-ignore`, `.skip()`, or empty catches to silence failures.
-When opening the PR, fill `## Summary` and `## Verification` with exact observed output, then stop for an independent blind review.
+After changes, run `slophound check --staged` and `slophound verify check` until zero findings remain; never weaken configs or add `@ts-ignore`, `.skip()`, or empty catches.
+When opening the PR, fill `## Summary`, `## Verification`, and UI `Screenshots:` if touched, then converge through bounded 3-round blind review (`slophound review-gate <pr>`).
 ```
 
 ## Built-In Language Packs
 
-Every stack pack is compiled directly into the Go binary—no Python, Node, Rust, or PHP runtime is required on the host. `slophound check` auto-detects project markers and can be overridden in `.slophound.json` or with `--pack`.
+Every language and surface pack is compiled directly into the Go binary—no Python, Node, Rust, or PHP runtime is required on the host. `slophound check` detects stacks across repository roots and monorepo directories (`apps/*`, `packages/*`, `services/*`, `crates/*`, `backend`, `frontend`) and loads matching `<stack>` skills during `init` and `sync`.
 
 | Pack | Auto-Detection Triggers | Top Deterministic Checks |
 |---|---|---|
-| **Universal** (`always on`) | Runs on every diff | `SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, NUL-safe path/symlink/rename gates, credential & private-key scanning, optional `no_node` guard |
+| **Universal** (`always on`) | Runs on every diff | `SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, multi-line `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, `SLOP-CONFIG-WEAKEN`, NUL-safe path/symlink/rename gates, credential & private-key scanning, optional `no_node`, `custom_rules` |
 | **TypeScript / JavaScript** (`typescript`) | `tsconfig.json` or `package.json` | `TS-UNPINNED-DEP` (`*` / `latest` in dependencies), `TS-PUBLIC-SECRET` (`NEXT_PUBLIC_` / `VITE_` / `REACT_APP_` secrets), `TS-ANY`, `TS-EVAL`, `TS-DANGEROUS-HTML` (requires inline sanitizer) |
-| **Python** (`python`) | `pyproject.toml`, `setup.py`, or `requirements.txt` | `PY-SHELL-INJECT` (`subprocess.*(..., shell=True)`), `PY-UNSAFE-EVAL` (`eval`, `exec`, `pickle.loads`, unsafe `yaml.load`), `PY-MUTABLE-DEFAULT`, `PY-WILDCARD-IMPORT`, `PY-FSTRING-SQL` |
-| **Go** (`go`) | `go.mod` | `GO-SQL-SPRINTF` (formatted SQL in `database/sql` calls), `GO-PROD-PANIC` (non-`cmd` panics), `GO-TODO-CONTEXT` (`context.TODO()`), `GO-DEFAULT-HTTP` (`http.DefaultClient` without timeout) |
-| **Rust** (`rust`) | `Cargo.toml` | `RS-UNWRAP` (`.unwrap()` in production `src/`), `RS-PLACEHOLDER` (`todo`, `unimplemented`, `dbg` macros), `RS-UNSAFE-SAFETY` (`unsafe` blocks missing adjacent `// SAFETY:` comment) |
-| **PHP (Zero-Framework / Modular Monolith)** (`php-vanilla`) | `composer.json` + (`guardrails.config.php`, `src/Modules/`, or `src/Kernel/`) | 21 Go-native lexer checks: `Domain/` zero I/O, SQL restricted to `Data/`, cross-module contracts, `declare(strict_types=1)`, bound SQL (no `SELECT *` / `OFFSET`), template escaping, CSS tokens, forward-only migrations |
+| **Python** (`python`) | `pyproject.toml`, `setup.py`, or `requirements.txt` | `PY-SHELL-INJECT` (multi-line `subprocess.*(..., shell=True)`), `PY-UNSAFE-EVAL` (`eval`, `exec`, `pickle.loads`, multi-line `yaml.load` without `SafeLoader`), `PY-MUTABLE-DEFAULT`, `PY-WILDCARD-IMPORT`, `PY-FSTRING-SQL` |
+| **Go** (`go`) | `go.mod` | AST-verified (`go/parser` + `go/ast`) function-scoped checks: `GO-SQL-SPRINTF`, `GO-PROD-PANIC`, `GO-TODO-CONTEXT`, `GO-DEFAULT-HTTP` |
+| **Rust** (`rust`) | `Cargo.toml` | `RS-UNWRAP` (`.unwrap()` in production `src/`), `RS-PLACEHOLDER` (`todo`, `unimplemented`, `dbg` macros), single/multi-line `RS-UNSAFE-SAFETY` (`unsafe` missing `// SAFETY:`) |
+| **PHP (Zero-Framework / Modular Monolith)** (`php-vanilla`) | `composer.json` + (`guardrails.config.php`, `src/Modules/`, or `src/Kernel/`) | 21 Go-native lexer checks: `Domain/` zero I/O, SQL restricted to `Data/`, cross-module contracts, `declare(strict_types=1)`, bound SQL, template escaping, CSS tokens, forward-only migrations |
+| **SQL Migrations & Queries** (`sql-migrations`, `sql`) | `.sql` under `migrations/`, `db/migrations/`, `sql/migrations/`, `prisma/migrations/` | `SQL-MIGRATION-IMMUTABLE` (forward-only migrations; blocks modify/delete/rename), `SQL-DESTRUCTIVE-DDL` (`DROP`/`TRUNCATE`), `SQL-SELECT-STAR`, `SQL-OFFSET-PAGINATION` |
+| **GitHub Actions** (`github-actions`, `gha`) | `.github/workflows/*.yml\|yaml` | `GHA-SCRIPT-INJECT` (`${{ github.event.* }}` inside `run:`), `GHA-PR-TARGET` (`pull_request_target` + head checkout), optional `GHA-UNPINNED-ACTION` (`require_sha_pins`) |
 
 ## Multi-Agent Task Board & Self-Healing Leases
 
@@ -136,6 +161,7 @@ stateDiagram-v2
     needs_review: status:needs-review
     changes_requested: status:changes-requested
     approved: status:approved
+    blocked_human: status:blocked-human (Round 3 escalation)
     done: main (status:done)
 
     ready --> in_progress: claim + sweep
@@ -144,17 +170,17 @@ stateDiagram-v2
     paused_quota --> in_progress: claim --resume
     paused_quota --> ready: 6h hold expired
     in_progress --> needs_review: check + pr-meta pass
-    needs_review --> changes_requested: blind review findings
+    needs_review --> changes_requested: DEFECT found (rounds 1..2)
     changes_requested --> in_progress: fix + push
-    needs_review --> approved: blind review APPROVE
-    approved --> done: squash merge
+    needs_review --> approved: 0 DEFECTs (round <= 3)
+    needs_review --> blocked_human: round 3 circuit breaker
+    approved --> done: review-gate PASS + merge
     done --> [*]
 ```
 
-- **Zero servers and zero GitHub Actions cron jobs:** GitHub disables scheduled workflows on idle repositories, so every `slophound claim` runs a client-side `sweep` of `status:in-progress` and `status:paused-quota` issues first.
+- **Zero servers and zero GitHub Actions cron jobs:** Every `slophound claim` runs a client-side `sweep` of `status:in-progress` and `status:paused-quota` issues first.
 - **Dual-signal heartbeat math:** Active leases stay alive via either the latest `Claimed-By:` / `/ping` / `Status: status:paused-quota` issue comment or the newest tip commit across remote `*/<N>-*` branches (`gh api --paginate`).
-- **Clean 5-hour quota handoffs:** When an agent hits a usage window, `slophound pause` records completed invariants, next steps, and last verification state on the issue and moves the hold to `status:paused-quota` for `6h`.
-- **Live board telemetry:** `slophound status` renders open issues, remaining lease TTLs, expired claims, and PRs awaiting blind review in terminal tables or `--format json`.
+- **Bounded 3-round review convergence:** Reviewers classify every item as either blocking `[DEFECT]` (`BUG`, `SECURITY`, `SPEC-DRIFT`, `TEST-GAP`) or tracked optional `[NIT]` (capped at 3). Round 2+ is scope-locked against churn, any `[DEFECT]` remaining after Round 3 trips `status:blocked-human` (`CIRCUIT-BREAKER`), and `slophound review-gate <pr>` blocks merge if `Checked Head` is stale or any `[NIT]` lacks a `Tracked-In: #N` link.
 
 ## CLI and Configuration Reference
 
@@ -165,21 +191,23 @@ Exit codes across all commands: `0` pass, `1` guardrail or validation failure, `
 
 | Command | Usage &amp; Options | Purpose |
 |---|---|---|
-| `init` | `slophound init [--agents auto\|all\|claude,cursor,codex,copilot] [--force] [--no-labels] [--pack <name>] [target-dir]` | Install canonical skills, personas, IDE rule snippets, `.github/` templates, `CODEOWNERS`, `.slophound.json`, and `status:*` labels. |
+| `init` | `slophound init [--agents auto\|all\|claude,cursor,codex,copilot] [--force] [--no-labels] [--pack <name>] [target-dir]` | Install canonical `.agents/` skills & personas, stack skills, IDE rule snippets, `.github/` templates, `CODEOWNERS`, `.slophound.json`, and `status:*` labels. |
 | `sweep` | `slophound sweep [--now <ISO8601>] [--dry-run] [--repo <owner/repo>]` | Expire stale `status:in-progress` (`3h` TTL) and `status:paused-quota` (`6h` TTL) claims back to `status:ready`. |
 | `claim` | `slophound claim <N> [--type feat] [--slug <slug>] [--agent <name>] [--base main] [--no-sweep] [--resume] [--now <ISO8601>] [--repo <owner/repo>]` | Run `sweep`, confirm `<N>` is unassigned and `status:ready`, assign `@me`, post `Claimed-By:`, and create or resume `<type>/<N>-<slug>`. |
 | `ping` | `slophound ping <N> [--repo <owner/repo>] [--] [note...]` | Post a `/ping` heartbeat comment to extend the active lease on `<N>`. |
 | `pause` | `slophound pause <N> --completed <text> --next <text> --verification <text> [--pr <number>] [--branch <name>] [--now <ISO8601>] [--repo <owner/repo>]` | Transition `<N>` to `status:paused-quota` (`6h` hold) with structured WIP handoff notes. |
-| `status` | `slophound status [--repo <owner/repo>] [--format text\|json] [--now <ISO8601>]` | Display open task-board issues, remaining lease TTLs, and PRs awaiting blind review. |
-| `check` | `slophound check [--repo-dir <dir>] [--staged] [--base <ref>] [--head <ref>] [--range <base..head>] [--skip-paths] [--skip-secrets] [--skip-slop] [--skip-packs] [--pack <name>] [--allowed <glob>] [--protected <glob>] [--held <glob>] [--max-files <N>] [--max-changed-lines <N>] [--format text\|json\|github]` | Run diff, path/symlink/rename, `no_node`, secret, universal anti-slop, and language stack-pack guardrails. |
-| `pr-meta` | `slophound pr-meta --title <title> --branch <branch> [--body-file <file> \| --body <text>] [--base <ref>] [--head <ref>] [--range <range>] [--repo-dir <dir>]` | Validate branch name, conventional PR title, `Closes`/`Refs #<N>`, `## Summary`, `## Verification` block, and touched `CODEOWNERS` paths. |
+| `status` | `slophound status [--repo <owner/repo>] [--format text\|json] [--now <ISO8601>]` | Display open task-board issues, remaining lease TTLs, and PRs in review or escalated state. |
+| `check` | `slophound check [--repo-dir <dir>] [--staged] [--base <ref>] [--head <ref>] [--range <base..head>] [--skip-paths] [--skip-secrets] [--skip-slop] [--skip-packs] [--pack <name>] [--allowed <glob>] [--protected <glob>] [--held <glob>] [--max-files <N>] [--max-changed-lines <N>] [--format text\|json\|github]` | Run diff, path/symlink/rename, `no_node`, secret, universal anti-slop, `SLOP-CONFIG-WEAKEN`, `custom_rules`, and stack-pack guardrails. |
+| `pr-meta` | `slophound pr-meta --title <title> --branch <branch> [--body-file <file> \| --body <text>] [--base <ref>] [--head <ref>] [--range <range>] [--repo-dir <dir>]` | Validate branch name, conventional title, issue link, `## Summary`, `## Verification`, `ui_paths` visual proof (`require_ui_evidence`), and `CODEOWNERS` notices. |
 | `review-pack` | `slophound review-pack <pr-number> [--repo <owner/repo>] [--repo-dir <dir>] [--out <file>] [--allow-same-user]` | Generate a prompt-injection-fenced blind PR review dossier enforcing separate reviewer and author identity. |
+| `review-gate` | `slophound review-gate <pr-number> [--repo <owner/repo>] [--max-rounds 3] [--format text\|json]` | Enforce `Checked Head == headRefOid`, `APPROVE` verdict, `0` `[DEFECT]`s, tracked `[NIT]`s (`Tracked-In: #N`), and bounded `<= 3` rounds (`CIRCUIT-BREAKER`). |
+| `mcp` | `slophound mcp [--repo-dir <dir>]` | Start the zero-dependency stdio JSON-RPC 2.0 MCP server exposing check, status, doctor, review-pack, and review-gate tools. |
 | `contract` | `slophound contract <parse\|validate> <file-or-dash> [--title <title>] [--id <id>] [--out <json>] [--dag <dir-or-json>] [--repo-dir <dir>] [--protected <glob>]` | Parse Issue Form Markdown or JSON task contracts, reject `allowed_paths`/`protected_paths` overlaps, and detect dependency DAG cycles. |
 | `verify` | `slophound verify <init\|record\|check> [--ledger <file>] [--contract <file>] [--title <title>] [--block <name>] ...` | Maintain `.slophound-ledger.json` mapping the six formal block properties and invariants to passing tests. |
-| `hook` | `slophound hook <install\|uninstall\|status> [--repo-dir <dir>] [--format text\|json]` | Install, uninstall, or inspect managed `pre-commit` (`check --staged`) and `pre-push` (`check`) git hooks. |
-| `sync` | `slophound sync [--dry-run] [--pack <name>] [--force] [--] <target-repo>` | Sync embedded canonical skills, personas, `.claude/agents/` shims, `.github/` templates, and stack-pack skills into `<target-repo>`. |
-| `doctor` | `slophound doctor [--repo-dir <dir>] [--format text\|json]` | Verify `git`, `gh auth status`, `.slophound.json`, detected stack packs, git hooks, and IDE rules. |
-| `version` / `help` | `slophound version` (`-V`, `--version`), `slophound help` (`-h`, `--help`) | Print CLI version (`0.2.0`) or command help. |
+| `hook` | `slophound hook <install\|uninstall\|status> [--repo-dir <dir>] [--git] [--claude] [--cursor] [--format text\|json]` | Install, uninstall, or inspect managed git hooks plus symlink-confined Claude Code (`Stop`/`PreToolUse` + `.mcp.json`) and Cursor (`.cursor/mcp.json`) configs. |
+| `sync` | `slophound sync [--dry-run] [--pack <name>] [--force] [--] <target-repo>` | Sync embedded canonical `.agents/` skills & personas, `.claude/agents/` shims, `.github/` templates, and symmetric `packs/<stack>/skills/*` into `<target-repo>`. |
+| `doctor` | `slophound doctor [--repo-dir <dir>] [--format text\|json]` | Verify `git`, `gh auth status`, `.slophound.json`, detected stack packs, git hooks, IDE rules, Claude hooks, and MCP config. |
+| `version` / `help` | `slophound version` (`-V`, `--version`), `slophound help` (`-h`, `--help`) | Print CLI version (`0.3.0`) or command help. |
 
 </details>
 
@@ -212,12 +240,16 @@ Created by `slophound init` in the repository root (optional; `slophound check` 
     "**/Cargo.toml",
     ".github/**"
   ],
+  "ui_paths": ["public/**", "src/components/**"],
+  "require_ui_evidence": false,
+  "require_sha_pins": false,
+  "custom_rules": [],
   "no_node": false
 }
 ```
 
 - Set `"no_node": true` (default) in non-Node repositories to reject tracked `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `node_modules/`.
-- Omit `"packs"` to auto-detect stacks (`typescript`, `python`, `go`, `rust`, `php-vanilla`) from repository marker files, or configure `"php_vanilla": { "enabled": true, "config_path": "guardrails.config.php", "exceptions_path": "..." }` for custom modular-monolith PHP rules.
+- Omit `"packs"` to auto-detect stacks recursively (`typescript`, `python`, `go`, `rust`, `php-vanilla`, `sql-migrations`, `github-actions`), enable `"require_sha_pins": true` to require 40-char action SHAs, set `"require_ui_evidence": true` with `"ui_paths"` to require visual proof when UI files change, or define regex guardrails in `"custom_rules"`.
 
 </details>
 

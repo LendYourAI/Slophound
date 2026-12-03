@@ -136,6 +136,8 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 		"PY-SHELL-INJECT": true, "PY-UNSAFE-EVAL": true, "PY-MUTABLE-DEFAULT": true, "PY-WILDCARD-IMPORT": true, "PY-FSTRING-SQL": true,
 		"GO-SQL-SPRINTF": true, "GO-PROD-PANIC": true, "GO-TODO-CONTEXT": true, "GO-DEFAULT-HTTP": true,
 		"RS-UNWRAP": true, "RS-PLACEHOLDER": true, "RS-UNSAFE-SAFETY": true,
+		"SQL-MIGRATION-IMMUTABLE": true, "SQL-DESTRUCTIVE-DDL": true, "SQL-SELECT-STAR": true, "SQL-OFFSET-PAGINATION": true,
+		"GHA-SCRIPT-INJECT": true, "GHA-PR-TARGET": true, "GHA-UNPINNED-ACTION": true,
 	}
 	checkSectionStart := strings.Index(readme, "## What `slophound check` Catches")
 	if checkSectionStart < 0 {
@@ -161,7 +163,7 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	}
 }
 
-func TestV02DocsConsistency(t *testing.T) {
+func TestV03DocsConsistency(t *testing.T) {
 	root := repoRootForDistTests(t)
 	docFiles := []string{
 		"AGENTS.md",
@@ -195,10 +197,20 @@ func TestV02DocsConsistency(t *testing.T) {
 	}
 
 	arch := readRepoFileForDistTests(t, root, "docs/architecture.md")
-	for _, want := range []string{"review-pack", "doctor", "hook", "status", "action.yml"} {
+	for _, want := range []string{"review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml"} {
 		if !strings.Contains(arch, want) {
-			t.Fatalf("docs/architecture.md missing v0.2 component %q", want)
+			t.Fatalf("docs/architecture.md missing v0.3 component %q", want)
 		}
+	}
+
+	readme := readRepoFileForDistTests(t, root, "README.md")
+	for _, want := range []string{"slophound mcp", "review-gate", "--claude", "--cursor", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", "0.3.0"} {
+		if !strings.Contains(readme, want) {
+			t.Fatalf("README.md missing v0.3 reference %q", want)
+		}
+	}
+	if !strings.Contains(readme, "flowchart TD") {
+		t.Fatalf("README.md missing architecture flowchart TD Mermaid diagram")
 	}
 }
 
