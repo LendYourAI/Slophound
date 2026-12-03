@@ -341,3 +341,38 @@ func TestReviewPackAndGateFlexibleRefs(t *testing.T) {
 		t.Fatalf("RunReviewPack repo conflict rc=%d, want 2", rc)
 	}
 }
+
+func TestRunReviewSubmitDryRunAfterPriorRequestChanges(t *testing.T) {
+	oldHead := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	newHead := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	runner := &mockSubmitRunner{
+		currentUser: "reviewer-bot",
+		pr: submitPRView{
+			Number:     32,
+			Author:     board.User{Login: "author-bot"},
+			HeadRefOid: newHead,
+			Labels:     []board.Label{{Name: "status:needs-review"}},
+			Reviews: []gateReview{{
+				Author:      board.User{Login: "reviewer-bot"},
+				SubmittedAt: "2026-12-03T17:00:00Z",
+				Body:        reviewBody(1, "REQUEST_CHANGES", oldHead, "- **[DEFECT]** (`BUG`) `a.go:1` — fix me"),
+			}},
+		},
+	}
+
+	round2Approve := reviewBody(2, "APPROVE", newHead, "None — verified.")
+	var out, errBuf bytes.Buffer
+	rc := RunReviewSubmit([]string{"32", "--repo", "acme/demo", "--body-file", "-", "--dry-run"}, board.Deps{
+		Runner:  runner,
+		Stdin:   strings.NewReader(round2Approve),
+		Stdout:  &out,
+		Stderr:  &errBuf,
+		WorkDir: t.TempDir(),
+	})
+	if rc != 0 {
+		t.Fatalf("Round 2 APPROVE --dry-run after Round 1 REQUEST_CHANGES failed rc=%d err=%s out=%s", rc, errBuf.String(), out.String())
+	}
+	if !strings.Contains(out.String(), "slophound review-gate: PASS") || !strings.Contains(out.String(), "rounds=2/3") {
+		t.Fatalf("expected PASS with rounds=2/3, got:\n%s", out.String())
+	}
+}

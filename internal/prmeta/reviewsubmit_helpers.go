@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
 )
@@ -190,8 +191,9 @@ func handleSubmitDryRun(deps board.Deps, repo string, prNum int, reviewFlag, tar
 		Comments:   append([]gateComment(nil), pr.Comments...),
 	}
 	simPR.Reviews = append(simPR.Reviews, gateReview{
-		Author: board.User{Login: currentUser},
-		Body:   submitBody,
+		Author:      board.User{Login: currentUser},
+		Body:        submitBody,
+		SubmittedAt: simulatedReviewTimestamp(deps, simPR),
 	})
 	rep := EvaluateReviewGate(simPR, maxRounds)
 	rep.Repo = repo
@@ -200,6 +202,28 @@ func handleSubmitDryRun(deps board.Deps, repo string, prNum int, reviewFlag, tar
 		return 1
 	}
 	return 0
+}
+
+func simulatedReviewTimestamp(deps board.Deps, pr gatePR) string {
+	now := time.Now().UTC()
+	if deps.Now != nil {
+		now = deps.Now().UTC()
+	}
+	bumpAfter := func(raw string) {
+		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw)); err == nil {
+			u := t.UTC()
+			if !u.Before(now) {
+				now = u.Add(time.Second)
+			}
+		}
+	}
+	for _, r := range pr.Reviews {
+		bumpAfter(r.SubmittedAt)
+	}
+	for _, c := range pr.Comments {
+		bumpAfter(c.CreatedAt)
+	}
+	return now.UTC().Format(time.RFC3339Nano)
 }
 
 func syncPRLabels(deps board.Deps, repo string, prNum int, existing []board.Label, targetLabel, oppositeLabel string) error {
