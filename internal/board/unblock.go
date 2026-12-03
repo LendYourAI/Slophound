@@ -84,9 +84,9 @@ func ExecUnblock(deps Deps, repo string, dryRun bool) ([]int, error) {
 		if iss.Number <= 0 {
 			continue
 		}
-		depNums := ExtractBlockedDepIssues(iss.Body, iss.Title, iss.Number)
-		// Never auto-unblock manual blocks that list no #N issue dependencies.
-		if len(depNums) == 0 {
+		depNums, hasNonIssueDep := ParseBlockedDepRefs(iss.Body, iss.Title, iss.Number)
+		// Never auto-unblock manual blocks or issues that still carry symbolic/non-#N blockers.
+		if len(depNums) == 0 || hasNonIssueDep {
 			continue
 		}
 
@@ -134,31 +134,46 @@ func ExecUnblock(deps Deps, repo string, dryRun bool) ([]int, error) {
 
 // ExtractBlockedDepIssues parses `### Task Dependencies` from issue Markdown and returns sorted unique `#N` issue numbers.
 func ExtractBlockedDepIssues(body, title string, selfNum int) []int {
+	nums, _ := ParseBlockedDepRefs(body, title, selfNum)
+	return nums
+}
+
+// ParseBlockedDepRefs parses `### Task Dependencies`, returning sorted unique `#N` issue numbers
+// and whether any non-issue (symbolic or manual) dependency token was present.
+func ParseBlockedDepRefs(body, title string, selfNum int) ([]int, bool) {
 	if strings.TrimSpace(body) == "" {
-		return nil
+		return nil, false
 	}
 	parsed := contract.ParseMarkdown(body, title, "")
 	rawDeps, ok := parsed["task_dependencies"].([]any)
 	if !ok || len(rawDeps) == 0 {
-		return nil
+		return nil, false
 	}
 	seen := make(map[int]bool)
 	var nums []int
+	hasNonIssue := false
 	for _, item := range rawDeps {
 		tok := strings.TrimSpace(fmt.Sprintf("%v", item))
+		if tok == "" {
+			continue
+		}
 		m := depIssueNumRe.FindStringSubmatch(tok)
 		if m == nil {
+			hasNonIssue = true
 			continue
 		}
 		n, err := strconv.Atoi(m[1])
-		if err != nil || n <= 0 || n == selfNum || seen[n] {
+		if err != nil || n <= 0 || n == selfNum {
+			hasNonIssue = true
 			continue
 		}
-		seen[n] = true
-		nums = append(nums, n)
+		if !seen[n] {
+			seen[n] = true
+			nums = append(nums, n)
+		}
 	}
 	sort.Ints(nums)
-	return nums
+	return nums, hasNonIssue
 }
 
 // FindOpenDepIssues returns prerequisite `#N` numbers for an issue that are not closed.

@@ -13,13 +13,14 @@ import (
 // and transitive parallel allowed_paths collisions.
 func Check(m Manifest, cfg config.Config, allowCollisions bool) CheckReport {
 	rep := CheckReport{
-		PlanTitle:   strings.TrimSpace(m.PlanTitle),
-		SourcePlan:  strings.TrimSpace(m.SourcePlan),
-		TotalSlices: len(m.Slices),
-		Waves:       []WaveInfo{},
-		WaveBySlice: make(map[string]int),
-		Errors:      []Finding{},
-		Warnings:    []Finding{},
+		PlanTitle:        strings.TrimSpace(m.PlanTitle),
+		SourcePlan:       strings.TrimSpace(m.SourcePlan),
+		TotalSlices:      len(m.Slices),
+		Waves:            []WaveInfo{},
+		TopologicalOrder: []string{},
+		WaveBySlice:      make(map[string]int),
+		Errors:           []Finding{},
+		Warnings:         []Finding{},
 	}
 
 	if m.PlanVersion != 1 {
@@ -83,6 +84,22 @@ func Check(m Manifest, cfg config.Config, allowCollisions bool) CheckReport {
 				Code:     "PLAN-CONTRACT-INVALID",
 				SliceID:  s.ID,
 				Message:  fmt.Sprintf("slice %s: %s", s.ID, msg),
+			})
+		}
+		if len(s.Invariants) == 0 {
+			rep.Errors = append(rep.Errors, Finding{
+				Severity: "error",
+				Code:     "PLAN-CONTRACT-INVALID",
+				SliceID:  s.ID,
+				Message:  fmt.Sprintf("slice %s: invariants must contain at least 1 invariant", s.ID),
+			})
+		}
+		if s.EstimatedFiles < 0 || s.EstimatedLOC < 0 {
+			rep.Errors = append(rep.Errors, Finding{
+				Severity: "error",
+				Code:     "PLAN-ESTIMATE-NEGATIVE",
+				SliceID:  s.ID,
+				Message:  fmt.Sprintf("slice %s: estimated_files (%d) and estimated_loc (%d) must be >= 0", s.ID, s.EstimatedFiles, s.EstimatedLOC),
 			})
 		}
 
@@ -258,7 +275,6 @@ func hasTestAllowedPath(paths []string) bool {
 			strings.Contains(low, "test/") ||
 			strings.Contains(low, "test_") ||
 			strings.Contains(low, "__tests__/") ||
-			strings.HasSuffix(low, "test.php") ||
 			strings.Contains(low, "test.php") {
 			return true
 		}

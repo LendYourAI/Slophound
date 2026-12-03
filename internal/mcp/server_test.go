@@ -156,4 +156,10 @@ func TestConfineFileAcceptsRegularFileAndRejectsEscapesAndDirs(t *testing.T) {
 			t.Fatalf("ConfineFile(%q) expected error, got nil", bad)
 		}
 	}
+	linkFile := filepath.Join(root, "escape-file.json")
+	if err := os.Symlink(outFile, linkFile); err == nil {
+		if _, err := ConfineFile(root, "escape-file.json"); err == nil {
+			t.Fatalf("expected ConfineFile error for symlink escaping root")
+		}
+	}
 }

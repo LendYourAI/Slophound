@@ -88,9 +88,15 @@ func RenderPreviewMarkdown(w io.Writer, m Manifest, rep CheckReport) {
 	}
 	for _, id := range rep.TopologicalOrder {
 		s := byID[id]
+		seen := make(map[string]bool)
 		for _, dep := range s.Dependencies {
-			if _, ok := byID[dep]; ok {
-				fmt.Fprintf(w, "  %s --> %s\n", mermaidID(dep), mermaidID(s.ID))
+			d := strings.TrimSpace(dep)
+			if d == "" || seen[d] {
+				continue
+			}
+			if _, ok := byID[d]; ok {
+				seen[d] = true
+				fmt.Fprintf(w, "  %s --> %s\n", mermaidID(d), mermaidID(s.ID))
 			}
 		}
 	}

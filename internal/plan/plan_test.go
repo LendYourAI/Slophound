@@ -258,3 +258,97 @@ func TestApplyTopologicalOrderLabelsAndOutMap(t *testing.T) {
 		t.Fatalf("invalid outMap JSON: %v\n%s", err, string(rawMap))
 	}
 }
+
+func TestCheckSchemaValidationEdgeCasesAndPreviewDedup(t *testing.T) {
+	cfg := config.Default()
+
+	// Empty invariants, negative estimates, protected path overlap, unknown dep, and coarse estimate.
+	badInvs := baseSlice("S1", "No invariants", []string{"tests/leak.go", "tests/leak_test.go"}, []string{"NOPE"})
+	badInvs.Invariants = []string{}
+	badInvs.EstimatedFiles = -1
+	badInvs.EstimatedLOC = -5
+	coarse := baseSlice("S2", "Coarse slice", []string{"internal/x.go", "internal/x_test.go"}, nil)
+	coarse.EstimatedFiles = 18
+	coarse.EstimatedLOC = 900
+
+	rep := Check(Manifest{PlanVersion: 1, PlanTitle: "Edge Cases", Slices: []Slice{badInvs, coarse}}, cfg, false)
+	if rep.OK {
+		t.Fatalf("expected validation errors")
+	}
+	if rep.TopologicalOrder == nil {
+		t.Fatalf("TopologicalOrder must marshal as [] rather than nil on errors")
+	}
+	var codes = make(map[string]bool)
+	for _, e := range rep.Errors {
+		codes[e.Code] = true
+	}
+	for _, want := range []string{"PLAN-CONTRACT-INVALID", "PLAN-ESTIMATE-NEGATIVE", "PLAN-UNKNOWN-DEP"} {
+		if !codes[want] {
+			t.Fatalf("expected error code %s in %+v", want, rep.Errors)
+		}
+	}
+	var gotCoarse bool
+	for _, w := range rep.Warnings {
+		if w.Code == "PLAN-TOO-COARSE" {
+			gotCoarse = true
+		}
+	}
+	if !gotCoarse {
+		t.Fatalf("expected PLAN-TOO-COARSE warning in %+v", rep.Warnings)
+	}
+
+	// Whitespace-padded and duplicated deps trim cleanly in Mermaid preview.
+	padded := Manifest{
+		PlanVersion: 1,
+		PlanTitle:   "Trimmed Preview",
+		Slices: []Slice{
+			baseSlice("S1", "Spine", []string{"internal/a.go", "internal/a_test.go"}, nil),
+			baseSlice("S2", "Leaf", []string{"internal/b.go", "internal/b_test.go"}, []string{" S1 ", "S1"}),
+		},
+	}
+	pRep := Check(padded, cfg, false)
+	if !pRep.OK {
+		t.Fatalf("expected trimmed deps to pass, got %+v", pRep.Errors)
+	}
+	var md bytes.Buffer
+	RenderPreviewMarkdown(&md, padded, pRep)
+	if count := strings.Count(md.String(), "S1 --> S2"); count != 1 {
+		t.Fatalf("expected exactly 1 deduplicated edge S1 --> S2, got %d:\n%s", count, md.String())
+	}
+}
+
+func TestRunCLISubcommandsCheckPreviewApplyDryRunAndUnblock(t *testing.T) {
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "slices.json")
+	m := Manifest{
+		PlanVersion: 1,
+		PlanTitle:   "CLI Test",
+		Slices: []Slice{
+			baseSlice("S1", "Root", []string{"internal/r.go", "internal/r_test.go"}, nil),
+		},
+	}
+	raw, _ := json.Marshal(m)
+	if err := os.WriteFile(manifestPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	deps := Deps{Stdout: &out, Stderr: &errBuf, Runner: &mockApplyRunner{}, WorkDir: dir}
+	if rc := RunCLI([]string{"check", manifestPath, "--format", "json"}, deps); rc != 0 || !strings.Contains(out.String(), `"ok": true`) {
+		t.Fatalf("plan check rc=%d out=%s err=%s", rc, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	if rc := RunCLI([]string{"preview", manifestPath, "--format", "markdown"}, deps); rc != 0 || !strings.Contains(out.String(), "flowchart LR") {
+		t.Fatalf("plan preview rc=%d out=%s err=%s", rc, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	if rc := RunCLI([]string{"apply", manifestPath, "--dry-run", "--format", "json"}, deps); rc != 0 || !strings.Contains(out.String(), `"dry_run": true`) {
+		t.Fatalf("plan apply --dry-run rc=%d out=%s err=%s", rc, out.String(), errBuf.String())
+	}
+
+	if rc := RunCLI([]string{"bad-cmd"}, deps); rc != 2 {
+		t.Fatalf("expected exit 2 on unknown subcommand, got %d", rc)
+	}
+}

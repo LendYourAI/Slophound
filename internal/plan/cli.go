@@ -330,5 +330,5 @@ func printPreviewUsage(w io.Writer) {
 }
 
 func printApplyUsage(w io.Writer) {
-	fmt.Fprint(w, "Usage: slophound plan apply <slices.json> [--dry-run] [--repo <owner/repo>] [--repo-dir <dir>] [--out-map <file>] [--format text|json]\n")
+	fmt.Fprint(w, "Usage: slophound plan apply <slices.json> [--dry-run] [--allow-collisions] [--repo <owner/repo>] [--repo-dir <dir>] [--out-map <file>] [--format text|json]\n")
 }
