@@ -19,6 +19,7 @@ func RunClaim(args []string, deps Deps) int {
 	baseBranch := "main"
 	noSweep := false
 	resume := false
+	localMode := false
 	endOfOpts := false
 
 	for i := 0; i < len(args); i++ {
@@ -36,6 +37,9 @@ func RunClaim(args []string, deps Deps) int {
 				continue
 			case arg == "--resume":
 				resume = true
+				continue
+			case arg == "--local":
+				localMode = true
 				continue
 			case arg == "--type":
 				if i+1 >= len(args) {
@@ -130,16 +134,26 @@ func RunClaim(args []string, deps Deps) int {
 		fmt.Fprintf(deps.Stderr, "slophound claim: invalid --base branch: %s\n", baseBranch)
 		return 2
 	}
-	if _, _, err := runGit(deps, "check-ref-format", "--branch", baseBranch); err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound claim: invalid --base branch: %s\n", baseBranch)
-		return 2
-	}
 	if explicitSlug != "" {
 		candidate := fmt.Sprintf("%s/%d-%s", branchType, issueNum, explicitSlug)
 		if !IsValidBranchName(candidate) {
 			fmt.Fprintf(deps.Stderr, "slophound claim: invalid branch name %s (must be kebab-case and <=60 chars)\n", candidate)
 			return 2
 		}
+	}
+
+	mode, cfg, err := ResolveBoardMode(deps, localMode)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
+		return 2
+	}
+	if mode == config.BoardModeLocal {
+		return runLocalClaim(deps, cfg, issueNum, branchType, explicitSlug, agentName, baseBranch, nowArg, noSweep, resume)
+	}
+
+	if _, _, err := runGit(deps, "check-ref-format", "--branch", baseBranch); err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound claim: invalid --base branch: %s\n", baseBranch)
+		return 2
 	}
 	if _, _, err := runGit(deps, "rev-parse", "--is-inside-work-tree"); err != nil {
 		fmt.Fprintln(deps.Stderr, "slophound claim: must be run inside a git working tree")
@@ -152,11 +166,6 @@ func RunClaim(args []string, deps Deps) int {
 	repo, err := resolveRepo(deps, resolvedRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
-		return 2
-	}
-	cfg, err := config.Load(deps.WorkDir)
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
 		return 2
 	}
 	nowTime, err := resolveNow(deps.Now, nowArg)
@@ -372,6 +381,7 @@ Options:
   --base <branch>      Base branch to branch from (default main)
   --no-sweep           Skip initial stale-lease sweep
   --resume             Check out existing local/remote branch instead of creating a new one
+  --local              Force local .slophound/board.json mode
   --now <ISO8601>      Override current UTC timestamp
   --repo <owner/repo>  Target GitHub repository (defaults to origin remote)
   -h, --help           Show claim usage

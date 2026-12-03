@@ -12,8 +12,9 @@ import (
 // RunPing parses `slophound ping` arguments and posts a /ping heartbeat comment.
 func RunPing(args []string, deps Deps) int {
 	deps = deps.withDefaults()
-	var issueArg, explicitRepo string
+	var issueArg, explicitRepo, nowArg string
 	var noteParts []string
+	localMode := false
 	endOfOpts := false
 
 	for i := 0; i < len(args); i++ {
@@ -26,6 +27,20 @@ func RunPing(args []string, deps Deps) int {
 			case arg == "-h" || arg == "--help":
 				printPingUsage(deps.Stdout)
 				return 0
+			case arg == "--local":
+				localMode = true
+				continue
+			case arg == "--now":
+				if i+1 >= len(args) {
+					fmt.Fprintln(deps.Stderr, "slophound ping: --now requires a value")
+					return 2
+				}
+				nowArg = args[i+1]
+				i++
+				continue
+			case strings.HasPrefix(arg, "--now="):
+				nowArg = strings.TrimPrefix(arg, "--now=")
+				continue
 			case arg == "--repo" || arg == "-R":
 				if i+1 >= len(args) {
 					fmt.Fprintf(deps.Stderr, "slophound ping: %s requires a value\n", arg)
@@ -55,6 +70,20 @@ func RunPing(args []string, deps Deps) int {
 		fmt.Fprintf(deps.Stderr, "slophound ping: %v\n", err)
 		return 2
 	}
+	note := strings.Join(noteParts, " ")
+	if note == "" {
+		note = fmt.Sprintf("working on issue #%d", issueNum)
+	}
+
+	mode, cfg, err := ResolveBoardMode(deps, localMode)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound ping: %v\n", err)
+		return 2
+	}
+	if mode == config.BoardModeLocal {
+		return runLocalPing(deps, cfg, issueNum, note, nowArg)
+	}
+
 	if err := requireGH(deps); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
@@ -65,10 +94,6 @@ func RunPing(args []string, deps Deps) int {
 		return 2
 	}
 
-	note := strings.Join(noteParts, " ")
-	if note == "" {
-		note = fmt.Sprintf("working on issue #%d", issueNum)
-	}
 	pingBody := "/ping — active: " + note
 	if err := postIssueComment(deps, repo, issueNum, pingBody); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound ping: %v\n", err)
@@ -83,6 +108,7 @@ func RunPing(args []string, deps Deps) int {
 func RunPause(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var issueArg, completed, nextStep, verification, prArg, branchName, nowArg, explicitRepo string
+	localMode := false
 	endOfOpts := false
 
 	for i := 0; i < len(args); i++ {
@@ -95,6 +121,9 @@ func RunPause(args []string, deps Deps) int {
 			case arg == "-h" || arg == "--help":
 				printPauseUsage(deps.Stdout)
 				return 0
+			case arg == "--local":
+				localMode = true
+				continue
 			case arg == "--completed":
 				if i+1 >= len(args) {
 					fmt.Fprintln(deps.Stderr, "slophound pause: --completed requires a value")
@@ -208,6 +237,15 @@ func RunPause(args []string, deps Deps) int {
 		}
 	}
 
+	mode, cfg, err := ResolveBoardMode(deps, localMode)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound pause: %v\n", err)
+		return 2
+	}
+	if mode == config.BoardModeLocal {
+		return runLocalPause(deps, cfg, issueNum, completed, nextStep, verification, branchName, prNum, nowArg)
+	}
+
 	if err := requireGH(deps); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
@@ -215,11 +253,6 @@ func RunPause(args []string, deps Deps) int {
 	repo, err := resolveRepo(deps, resolvedRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
-		return 2
-	}
-	cfg, err := config.Load(deps.WorkDir)
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound pause: %v\n", err)
 		return 2
 	}
 	nowTime, err := resolveNow(deps.Now, nowArg)
@@ -283,6 +316,8 @@ func printPingUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound ping <N> [--repo <owner/repo>] [--] [note...]
 
 Options:
+  --local              Force local .slophound/board.json mode
+  --now <ISO8601>      Override current UTC timestamp
   --repo <owner/repo>  Target GitHub repository (defaults to origin remote)
   -h, --help           Show ping usage
 `)
@@ -298,6 +333,7 @@ Options:
   --pr <number>          Linked Draft PR number (optional)
   --branch <name>        Branch name (defaults to current git branch)
   --now <ISO8601>        Override current UTC timestamp
+  --local                Force local .slophound/board.json mode
   --repo <owner/repo>    Target GitHub repository (defaults to origin remote)
   -h, --help             Show pause usage
 `)

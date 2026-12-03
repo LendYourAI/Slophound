@@ -110,6 +110,7 @@ func (a *App) planDeps() plan.Deps {
 		Stderr:  bd.Stderr,
 		Runner:  bd.Runner,
 		WorkDir: bd.WorkDir,
+		Now:     bd.Now,
 	}
 }
 
@@ -161,6 +162,8 @@ func (a *App) Run(args []string) int {
 		return board.RunPause(rest, a.boardDeps())
 	case "status":
 		return board.RunStatus(rest, a.boardDeps())
+	case "board":
+		return board.RunCLI(rest, a.boardDeps())
 	case "check":
 		return a.runCheck(rest)
 	case "context":
@@ -208,6 +211,7 @@ Commands:
   ping         Post a /ping heartbeat comment to extend the active lease on issue <N>
   pause        Transition issue <N> to status:paused-quota (6h hold) with handoff notes
   status       Display open task-board issues, remaining TTLs, and PRs awaiting review
+  board        Manage local board items (done, export-github)
   check        Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
   context      Print concise (<350-token) session-resume briefing for current branch and active task
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS

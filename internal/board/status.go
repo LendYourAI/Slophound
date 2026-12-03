@@ -82,6 +82,7 @@ func RunStatus(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var explicitRepo, nowArg string
 	format := "text"
+	localMode := false
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -89,6 +90,8 @@ func RunStatus(args []string, deps Deps) int {
 		case arg == "-h" || arg == "--help":
 			printStatusUsage(deps.Stdout)
 			return 0
+		case arg == "--local":
+			localMode = true
 		case arg == "--repo" || arg == "-R":
 			if i+1 >= len(args) {
 				fmt.Fprintf(deps.Stderr, "slophound status: %s requires a value\n", arg)
@@ -126,6 +129,14 @@ func RunStatus(args []string, deps Deps) int {
 		fmt.Fprintf(deps.Stderr, "slophound status: invalid --format %q (expected text or json)\n", format)
 		return 2
 	}
+	mode, cfg, err := ResolveBoardMode(deps, localMode)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound status: %v\n", err)
+		return 2
+	}
+	if mode == config.BoardModeLocal {
+		return runLocalStatus(deps, cfg, explicitRepo, nowArg, format)
+	}
 	if err := requireGH(deps); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
@@ -133,11 +144,6 @@ func RunStatus(args []string, deps Deps) int {
 	repo, err := resolveRepo(deps, explicitRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
-		return 2
-	}
-	cfg, err := config.Load(deps.WorkDir)
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound status: %v\n", err)
 		return 2
 	}
 	nowTime, err := resolveNow(deps.Now, nowArg)
@@ -398,6 +404,7 @@ func printStatusUsage(w io.Writer) {
 Options:
   --repo <owner/repo>  Target GitHub repository (defaults to origin remote)
   --format <text|json> Output format (default 'text')
+  --local              Force local .slophound/board.json mode
   --now <ISO8601>      Override current UTC timestamp for TTL calculation
   -h, --help           Show status usage
 `)

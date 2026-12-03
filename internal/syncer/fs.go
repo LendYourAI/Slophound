@@ -230,21 +230,54 @@ func ensureGitignoreEntry(targetDir, rootReal, entry string) error {
 	}
 
 	existing := strings.ReplaceAll(string(existingBytes), "\r\n", "\n")
-	for _, line := range strings.Split(existing, "\n") {
+	lines := strings.Split(existing, "\n")
+	seen := make(map[string]bool, len(lines))
+	hasDirIgnore := false
+	hasGlobIgnore := false
+	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		seen[trimmed] = true
 		switch trimmed {
-		case entry, "/" + entry, ".slophound/", "/.slophound/", ".slophound", "/.slophound":
-			return nil
+		case ".slophound/", "/.slophound/", ".slophound", "/.slophound":
+			hasDirIgnore = true
+		case ".slophound/*", "/.slophound/*":
+			hasGlobIgnore = true
 		}
 	}
 
+	var toAppend []string
+	if hasDirIgnore {
+		if !seen["!.slophound/"] && !seen["!/.slophound/"] {
+			toAppend = append(toAppend, "!.slophound/")
+		}
+		if !seen[entry] && !seen["/"+entry] {
+			toAppend = append(toAppend, entry)
+		}
+		if !seen["!.slophound/board.json"] && !seen["!/.slophound/board.json"] {
+			toAppend = append(toAppend, "!.slophound/board.json")
+		}
+	} else if hasGlobIgnore {
+		if !seen[entry] && !seen["/"+entry] {
+			toAppend = append(toAppend, entry)
+		}
+		if !seen["!.slophound/board.json"] && !seen["!/.slophound/board.json"] {
+			toAppend = append(toAppend, "!.slophound/board.json")
+		}
+	} else if !seen[entry] && !seen["/"+entry] {
+		toAppend = append(toAppend, entry)
+	}
+	if len(toAppend) == 0 {
+		return nil
+	}
+
+	addition := strings.Join(toAppend, "\n") + "\n"
 	var updated string
 	if existing == "" {
-		updated = entry + "\n"
+		updated = addition
 	} else if strings.HasSuffix(existing, "\n") {
-		updated = existing + entry + "\n"
+		updated = existing + addition
 	} else {
-		updated = existing + "\n" + entry + "\n"
+		updated = existing + "\n" + addition
 	}
 	return contract.WriteFileAtomic(dst, []byte(updated), 0o644)
 }

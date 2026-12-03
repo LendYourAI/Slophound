@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
 )
@@ -76,6 +77,7 @@ type ApplyOptions struct {
 	Repo    string
 	RepoDir string
 	DryRun  bool
+	Local   bool
 	OutMap  string
 }
 
@@ -106,6 +108,7 @@ type Deps struct {
 	Stderr  io.Writer
 	Runner  board.Runner
 	WorkDir string
+	Now     func() time.Time
 }
 
 var (

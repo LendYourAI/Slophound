@@ -419,4 +419,28 @@ func TestInitGitignoreActiveTaskManagement(t *testing.T) {
 			t.Fatalf("expected rc=2 for symlinked .gitignore, got %d", rc)
 		}
 	}
+
+	// If .slophound/ is ignored, init keeps active-task.json ignored and unignores board.json.
+	dirIgnore := t.TempDir()
+	giDirPath := filepath.Join(dirIgnore, ".gitignore")
+	if err := os.WriteFile(giDirPath, []byte(".slophound/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := RunInit([]string{"--no-labels", dirIgnore}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("init dirIgnore rc=%d err=%s", rc, errBuf.String())
+	}
+	if rc := RunInit([]string{"--no-labels", dirIgnore}, Options{Stdout: &out, Stderr: &errBuf}); rc != 0 {
+		t.Fatalf("re-init dirIgnore rc=%d err=%s", rc, errBuf.String())
+	}
+	dirIgnoreAfter, _ := os.ReadFile(giDirPath)
+	s := string(dirIgnoreAfter)
+	lineCounts := make(map[string]int)
+	for _, ln := range strings.Split(strings.TrimSpace(s), "\n") {
+		lineCounts[strings.TrimSpace(ln)]++
+	}
+	for _, want := range []string{"!.slophound/", ".slophound/active-task.json", "!.slophound/board.json"} {
+		if lineCounts[want] != 1 {
+			t.Fatalf("expected exactly 1 line %q in .gitignore (got %d):\n%s", want, lineCounts[want], s)
+		}
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LendYourAI/slophound/internal/config"
 	"github.com/LendYourAI/slophound/internal/contract"
 )
 
@@ -20,6 +21,7 @@ func RunUnblock(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var explicitRepo string
 	dryRun := false
+	localMode := false
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -29,6 +31,8 @@ func RunUnblock(args []string, deps Deps) int {
 			return 0
 		case arg == "--dry-run":
 			dryRun = true
+		case arg == "--local":
+			localMode = true
 		case arg == "--repo" || arg == "-R":
 			if i+1 >= len(args) {
 				fmt.Fprintf(deps.Stderr, "slophound plan unblock: %s requires a value\n", arg)
@@ -42,6 +46,23 @@ func RunUnblock(args []string, deps Deps) int {
 			fmt.Fprintf(deps.Stderr, "slophound plan unblock: unknown argument: %s\n", arg)
 			return 2
 		}
+	}
+
+	mode, _, err := ResolveBoardMode(deps, localMode)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound plan unblock: %v\n", err)
+		return 2
+	}
+	if mode == config.BoardModeLocal {
+		unblocked, err := execLocalUnblock(deps, dryRun)
+		if err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound plan unblock: %v\n", err)
+			return 1
+		}
+		if len(unblocked) == 0 && !dryRun {
+			fmt.Fprintln(deps.Stdout, "slophound plan unblock: no status:blocked issues ready to promote")
+		}
+		return 0
 	}
 
 	if err := requireGH(deps); err != nil {
@@ -249,5 +270,5 @@ func formatIssueTags(nums []int) string {
 }
 
 func printUnblockUsage(w io.Writer) {
-	fmt.Fprint(w, "Usage: slophound plan unblock [--repo <owner/repo>] [--dry-run]\n")
+	fmt.Fprint(w, "Usage: slophound plan unblock [--local] [--repo <owner/repo>] [--dry-run]\n")
 }

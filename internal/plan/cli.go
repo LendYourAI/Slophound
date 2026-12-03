@@ -136,6 +136,7 @@ func runApply(args []string, deps Deps) int {
 	var manifestPath, explicitRepo, outMap string
 	repoDir := deps.WorkDir
 	dryRun := false
+	localMode := false
 	allowCollisions := false
 	format := "text"
 
@@ -147,6 +148,8 @@ func runApply(args []string, deps Deps) int {
 			return 0
 		case arg == "--dry-run":
 			dryRun = true
+		case arg == "--local":
+			localMode = true
 		case arg == "--allow-collisions":
 			allowCollisions = true
 		case arg == "--repo" || arg == "-R":
@@ -230,6 +233,7 @@ func runApply(args []string, deps Deps) int {
 		Repo:    explicitRepo,
 		RepoDir: repoDir,
 		DryRun:  dryRun,
+		Local:   localMode,
 		OutMap:  outMap,
 	})
 	if err != nil {
@@ -309,6 +313,7 @@ func toBoardDeps(deps Deps) board.Deps {
 		Stderr:  deps.Stderr,
 		Runner:  deps.Runner,
 		WorkDir: deps.WorkDir,
+		Now:     deps.Now,
 	}
 }
 
@@ -333,5 +338,5 @@ func printPreviewUsage(w io.Writer) {
 }
 
 func printApplyUsage(w io.Writer) {
-	fmt.Fprint(w, "Usage: slophound plan apply <slices.json> [--dry-run] [--allow-collisions] [--repo <owner/repo>] [--repo-dir <dir>] [--out-map <file>] [--format text|json]\n")
+	fmt.Fprint(w, "Usage: slophound plan apply <slices.json> [--local] [--dry-run] [--allow-collisions] [--repo <owner/repo>] [--repo-dir <dir>] [--out-map <file>] [--format text|json]\n")
 }
