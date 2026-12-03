@@ -228,6 +228,13 @@ func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
 	if !bytes.Equal(canonClaim, gotClaim) {
 		t.Fatalf("task-board-claim SKILL.md was not updated")
 	}
+	for _, skillName := range []string{"shape-plan", "create-tasks"} {
+		canonSkill, _ := assets.ReadFile(".agents/skills/" + skillName + "/SKILL.md")
+		gotSkill, err := os.ReadFile(filepath.Join(downDir, ".agents", "skills", skillName, "SKILL.md"))
+		if err != nil || !bytes.Equal(canonSkill, gotSkill) {
+			t.Fatalf("synced skill %s mismatch (err=%v)", skillName, err)
+		}
+	}
 
 	packBackend, _ := assets.ReadFile("packs/php-vanilla/skills/backend-slice/SKILL.md")
 	gotPackBackend, _ := os.ReadFile(filepath.Join(downDir, "packs", "php-vanilla", "skills", "backend-slice", "SKILL.md"))
@@ -256,6 +263,9 @@ func TestSyncDryRunPreservePackAndSymlinkRejection(t *testing.T) {
 	var man syncManifest
 	if err := json.Unmarshal(manBytes, &man); err != nil {
 		t.Fatalf("invalid manifest JSON: %v", err)
+	}
+	if man.SlophoundVersion != "0.3.1" {
+		t.Fatalf("manifest SlophoundVersion = %q, want 0.3.1", man.SlophoundVersion)
 	}
 	if len(man.SyncedFiles) == 0 || len(man.PreservedFiles) == 0 {
 		t.Fatalf("unexpected manifest contents: %+v", man)

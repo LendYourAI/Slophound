@@ -25,7 +25,7 @@
 
 AI coding agents move fast and silence failures quietly. Left unsupervised, an agent weakens `tsconfig.json`, adds `@ts-ignore` or `.skip()`, drifts across unrelated modules, or approves its own broken diff. **Slophound** sits between coding agents and `main`—running deterministic diff, AST, secret, and config-tamper guardrails in milliseconds, exposing native `slophound mcp` tools and Claude Code `Stop` hooks, coordinating parallel leases on GitHub Issues, and enforcing bounded 3-round independent PR review before merge.
 
-| Without Slophound | With Slophound v0.3 |
+| Without Slophound | With Slophound v0.3.1 |
 |---|---|
 | Agents silence types/tests (`@ts-ignore`, `.skip()`, `"strict": false`, empty `catch`) | Caught in milliseconds (`SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-CONFIG-WEAKEN`, multi-line `SLOP-SWALLOW`) |
 | Single-line regexes miss multi-line Go/Python/Rust bugs and GitHub Actions injection | `go/parser` + `go/ast` checks (`GO-*`), balanced call windows (`PY-*`, `RS-*`), `sql-migrations`, and `github-actions` |
@@ -169,7 +169,9 @@ Every language and surface pack is compiled directly into the Go binary—no Pyt
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ready
+    [*] --> blocked: downstream wave
+    [*] --> ready: Wave 0 root
+    blocked: status:blocked (open prereqs)
     ready: status:ready
     in_progress: status:in-progress (3h TTL)
     paused_quota: status:paused-quota (6h hold)
@@ -179,6 +181,7 @@ stateDiagram-v2
     blocked_human: status:blocked-human (Round 3 escalation)
     done: main (status:done)
 
+    blocked --> ready: prereqs closed (auto-unblock)
     ready --> in_progress: claim + sweep
     in_progress --> ready: 3h lease expired
     in_progress --> paused_quota: pause (5h quota cap)
@@ -279,7 +282,7 @@ slophound sync --dry-run /path/to/downstream-repo
 slophound sync --pack php-vanilla /path/to/downstream-repo
 ```
 
-- `sync` computes SHA256 manifests in `.agents/.slophound-manifest.json` and updates core skills (`task-board-claim`, `slice-spec-and-verify`, `independent-pr-review`), core personas, `.claude/agents/*`, `.github/ISSUE_TEMPLATE/*`, `.github/pull_request_template.md`, and `schema/task-contract.v1.json`.
+- `sync` computes SHA256 manifests in `.agents/.slophound-manifest.json` and updates core skills (`shape-plan`, `create-tasks`, `task-board-claim`, `slice-spec-and-verify`, `independent-pr-review`), core personas, `.claude/agents/*`, `.github/ISSUE_TEMPLATE/*`, and `.github/pull_request_template.md`.
 - By default, `sync` preserves repo-local custom skills (such as `backend-slice` and `frontend-ui`), `.github/CODEOWNERS`, custom `.claude/agents/*`, and `guardrails.config.php` (`guardrails.config.php` is always preserved; other preserved files update only with `--force`).
 
 </details>
