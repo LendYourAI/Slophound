@@ -138,6 +138,22 @@ func runLocalPause(
 }
 
 func execLocalSweep(deps Deps, cfg config.Config, nowTime time.Time, dryRun bool) int {
+	return execLocalSweepWithCooldown(deps, cfg, nowTime, dryRun, 0)
+}
+
+func execLocalSweepWithCooldown(deps Deps, cfg config.Config, nowTime time.Time, dryRun bool, cooldown time.Duration) int {
+	if cooldown > 0 {
+		skip, cErr := ShouldSkipSweepCooldown(deps.WorkDir, "local", nowTime, cooldown)
+		if cErr != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", cErr)
+			return 2
+		}
+		if skip {
+			fmt.Fprintf(deps.Stdout, "slophound sweep: skipped (within %s cooldown)\n", cooldown)
+			return 0
+		}
+	}
+
 	lb, found, err := LoadLocalBoard(deps.WorkDir)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
@@ -145,6 +161,12 @@ func execLocalSweep(deps Deps, cfg config.Config, nowTime time.Time, dryRun bool
 	}
 	if !found {
 		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
+		if !dryRun {
+			if err := SaveSweepCache(deps.WorkDir, "local", nowTime); err != nil {
+				fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+				return 1
+			}
+		}
 		return 0
 	}
 
@@ -199,6 +221,12 @@ func execLocalSweep(deps Deps, cfg config.Config, nowTime time.Time, dryRun bool
 	if _, err := execLocalUnblock(deps, dryRun); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound sweep: unblock check failed: %v\n", err)
 		return 1
+	}
+	if !dryRun {
+		if err := SaveSweepCache(deps.WorkDir, "local", nowTime); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+			return 1
+		}
 	}
 	return 0
 }

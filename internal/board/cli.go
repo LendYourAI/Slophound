@@ -35,6 +35,8 @@ func RunCLI(args []string, deps Deps) int {
 		return RunPause(rest, deps)
 	case "sweep":
 		return RunSweep(rest, deps)
+	case "cleanup-worktrees":
+		return RunCleanupWorktrees(rest, deps)
 	default:
 		fmt.Fprintf(deps.Stderr, "slophound board: unknown subcommand %q\n", sub)
 		printBoardCLIUsage(deps.Stderr)
@@ -131,11 +133,12 @@ func RunLocalDone(args []string, deps Deps) int {
 }
 
 func printBoardCLIUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: slophound board <done|export-github> [options]
+	fmt.Fprint(w, `Usage: slophound board <done|export-github|cleanup-worktrees> [options]
 
 Subcommands:
-  done <N>         Mark local board item <N> as done in .slophound/board.json
-  export-github    Promote unexported local board items to GitHub Issues
+  done <N>           Mark local board item <N> as done in .slophound/board.json
+  export-github      Promote unexported local board items to GitHub Issues
+  cleanup-worktrees  Prune git worktrees whose linked issue is closed/done
 `)
 }
 

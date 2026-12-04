@@ -94,27 +94,29 @@ func runLocalStatus(deps Deps, cfg config.Config, explicitRepo, nowArg, format s
 func runLocalClaim(
 	deps Deps,
 	cfg config.Config,
+	opts claimOptions,
 	issueNum int,
-	branchType, explicitSlug, agentName, baseBranch, nowArg string,
-	noSweep, resume bool,
 ) int {
-	nowTime, err := resolveNow(deps.Now, nowArg)
+	nowTime, err := resolveNow(deps.Now, opts.nowArg)
 	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound claim: invalid --now timestamp: %s\n", nowArg)
+		fmt.Fprintf(deps.Stderr, "slophound claim: invalid --now timestamp: %s\n", opts.nowArg)
 		return 2
 	}
 
 	inGitRepo := false
 	if _, _, gitErr := runGit(deps, "rev-parse", "--is-inside-work-tree"); gitErr == nil {
 		inGitRepo = true
-		if _, _, err := runGit(deps, "check-ref-format", "--branch", baseBranch); err != nil {
-			fmt.Fprintf(deps.Stderr, "slophound claim: invalid --base branch: %s\n", baseBranch)
+		if _, _, err := runGit(deps, "check-ref-format", "--branch", opts.baseBranch); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound claim: invalid --base branch: %s\n", opts.baseBranch)
 			return 2
 		}
+	} else if opts.useWorktree {
+		fmt.Fprintln(deps.Stderr, "slophound claim: --worktree must be run inside a git working tree")
+		return 2
 	}
 
-	if !noSweep {
-		if rc := execLocalSweep(deps, cfg, nowTime, false); rc != 0 {
+	if !opts.noSweep {
+		if rc := execLocalSweepWithCooldown(deps, cfg, nowTime, false, opts.sweepCooldown); rc != 0 {
 			return rc
 		}
 	} else {
@@ -132,6 +134,10 @@ func runLocalClaim(
 	if !found {
 		fmt.Fprintf(deps.Stderr, "slophound claim: no local board found at %s\n", LocalBoardRelPath)
 		return 1
+	}
+
+	if opts.nextMode {
+		return claimLocalNext(deps, cfg, &lb, opts, nowTime, inGitRepo)
 	}
 
 	_, it := lb.FindItem(issueNum)
@@ -156,24 +162,95 @@ func runLocalClaim(
 		return 1
 	}
 
-	var branchName string
-	if explicitSlug != "" {
-		branchName = fmt.Sprintf("%s/%d-%s", branchType, issueNum, explicitSlug)
+	return claimLocalItem(deps, cfg, &lb, it, opts, nowTime, inGitRepo)
+}
+
+func claimLocalNext(
+	deps Deps,
+	cfg config.Config,
+	lb *LocalBoard,
+	opts claimOptions,
+	nowTime time.Time,
+	inGitRepo bool,
+) int {
+	var ready []LocalBoardItem
+	for _, it := range lb.Items {
+		if it.Status == LocalStatusReady && strings.TrimSpace(it.Assignee) == "" {
+			ready = append(ready, it)
+		}
+	}
+	if len(ready) == 0 {
+		fmt.Fprintln(deps.Stderr, "slophound claim: no claimable status:ready issues available")
+		return 1
+	}
+
+	candidates, err := SortAndShuffleLocalByPriority(ready)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
+		return 2
+	}
+	for _, cand := range candidates {
+		_, ptr := lb.FindItem(cand.Number)
+		if ptr == nil {
+			continue
+		}
+		if rc := claimLocalItem(deps, cfg, lb, ptr, opts, nowTime, inGitRepo); rc == 0 {
+			return 0
+		}
+	}
+	fmt.Fprintln(deps.Stderr, "slophound claim: no claimable status:ready issues available")
+	return 1
+}
+
+func claimLocalItem(
+	deps Deps,
+	cfg config.Config,
+	lb *LocalBoard,
+	it *LocalBoardItem,
+	opts claimOptions,
+	nowTime time.Time,
+	inGitRepo bool,
+) int {
+	var slug, branchName string
+	if opts.explicitSlug != "" {
+		slug = opts.explicitSlug
+		branchName = fmt.Sprintf("%s/%d-%s", opts.branchType, it.Number, slug)
 	} else {
-		slug, err := deriveSlug(it.Title, branchType, issueNum)
+		var err error
+		slug, err = deriveSlug(it.Title, opts.branchType, it.Number)
 		if err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
 			return 2
 		}
-		branchName = fmt.Sprintf("%s/%d-%s", branchType, issueNum, slug)
+		branchName = fmt.Sprintf("%s/%d-%s", opts.branchType, it.Number, slug)
 	}
 	if !IsValidBranchName(branchName) {
 		fmt.Fprintf(deps.Stderr, "slophound claim: derived invalid branch name: %s\n", branchName)
 		return 2
 	}
 
-	if inGitRepo {
-		if err := checkoutLocalClaimBranch(deps, branchName, baseBranch, resume); err != nil {
+	activeTaskTarget := deps.WorkDir
+	var wtPath string
+	if opts.useWorktree {
+		if !opts.resume {
+			if _, _, err := runGit(deps, "show-ref", "--verify", "--quiet", "refs/heads/"+branchName); err == nil {
+				fmt.Fprintf(deps.Stderr, "slophound claim: local branch %s already exists (pass --resume to check it out)\n", branchName)
+				return 1
+			}
+		}
+		var err error
+		wtPath, err = ResolveWorktreePath(deps.WorkDir, opts.worktreeDir, it.Number, slug, opts.resume)
+		if err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
+			return 2
+		}
+		if err := CreateClaimWorktree(deps, wtPath, branchName, opts.baseBranch, false, opts.resume); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
+			return 1
+		}
+		activeTaskTarget = wtPath
+	} else if inGitRepo {
+		if err := checkoutLocalClaimBranch(deps, branchName, opts.baseBranch, opts.resume); err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
 			return 1
 		}
@@ -183,7 +260,7 @@ func runLocalClaim(
 	leaseExpires := nowTime.UTC().Add(time.Duration(cfg.LeaseTTLHours) * time.Hour).Format(time.RFC3339)
 	it.Status = LocalStatusInProgress
 	it.Labels = SetStatusLabel(it.Labels, LocalStatusInProgress)
-	it.Assignee = agentName
+	it.Assignee = opts.agentName
 	it.ClaimedAt = ts
 	it.LastHeartbeat = ts
 	it.LeaseExpiresAt = leaseExpires
@@ -192,11 +269,11 @@ func runLocalClaim(
 	it.UpdatedAt = ts
 	it.Comments = append(it.Comments, Comment{
 		CreatedAt: ts,
-		Body:      fmt.Sprintf("Claimed-By: @%s (%s)\nBranch: %s\nLease-Expires: %s", agentName, agentName, branchName, leaseExpires),
+		Body:      fmt.Sprintf("Claimed-By: @%s (%s)\nBranch: %s\nLease-Expires: %s", opts.agentName, opts.agentName, branchName, leaseExpires),
 	})
 	lb.UpdatedAt = ts
 
-	if err := SaveLocalBoard(deps.WorkDir, lb); err != nil {
+	if err := SaveLocalBoard(deps.WorkDir, *lb); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound claim: %v\n", err)
 		return 1
 	}
@@ -217,7 +294,7 @@ func runLocalClaim(
 			criteria = append([]string(nil), it.Contract.AcceptanceCriteria...)
 		}
 	}
-	if err := WriteActiveTask(deps.WorkDir, ActiveTask{
+	if err := WriteActiveTask(activeTaskTarget, ActiveTask{
 		Version:            ActiveTaskVersion,
 		Issue:              it.Number,
 		Title:              it.Title,
@@ -233,7 +310,11 @@ func runLocalClaim(
 		return 1
 	}
 
-	fmt.Fprintf(deps.Stdout, "slophound claim: claimed #%d on branch %s (expires %s)\n", issueNum, branchName, leaseExpires)
+	if wtPath != "" {
+		fmt.Fprintf(deps.Stdout, "slophound claim: claimed #%d on branch %s in worktree %s (expires %s)\n", it.Number, branchName, wtPath, leaseExpires)
+	} else {
+		fmt.Fprintf(deps.Stdout, "slophound claim: claimed #%d on branch %s (expires %s)\n", it.Number, branchName, leaseExpires)
+	}
 	return 0
 }
 

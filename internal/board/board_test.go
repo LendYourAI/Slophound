@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -20,16 +21,19 @@ type ghCall struct {
 }
 
 type mockRunner struct {
-	realGit       ExecRunner
-	issues        []Issue
-	prs           []ghPR
-	branchPages   [][]apiBranch
-	commitDates   map[string]string
-	currentUser   string
-	repoName      string
-	calls         []ghCall
-	comments      []string
-	failOnIssueOp bool
+	realGit         ExecRunner
+	issues          []Issue
+	prs             []ghPR
+	branchPages     [][]apiBranch
+	commitDates     map[string]string
+	currentUser     string
+	repoName        string
+	calls           []ghCall
+	comments        []string
+	apiComments     map[int][]APIComment
+	nextCommentID   int64
+	deletedComments []int64
+	failOnIssueOp   bool
 }
 
 func (m *mockRunner) Run(dir string, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
@@ -47,12 +51,22 @@ func (m *mockRunner) Run(dir string, stdin []byte, name string, args ...string) 
 
 	if len(args) >= 2 && args[0] == "api" {
 		paginate := false
+		method := "GET"
 		jqExpr := ""
 		endpoint := ""
 		for i := 1; i < len(args); i++ {
 			switch args[i] {
 			case "--paginate":
 				paginate = true
+			case "-X", "--method":
+				if i+1 < len(args) {
+					method = strings.ToUpper(args[i+1])
+					i++
+				}
+			case "--input":
+				if i+1 < len(args) {
+					i++
+				}
 			case "--jq":
 				if i+1 < len(args) {
 					jqExpr = args[i+1]
@@ -75,6 +89,93 @@ func (m *mockRunner) Run(dir string, stdin []byte, name string, args ...string) 
 			}
 			b, _ := json.Marshal(map[string]string{"login": login})
 			return b, nil, nil
+		}
+
+		if method == "DELETE" {
+			if idx := strings.Index(endpoint, "/issues/comments/"); idx >= 0 {
+				idStr := endpoint[idx+len("/issues/comments/"):]
+				cid, err := strconv.ParseInt(idStr, 10, 64)
+				if err != nil {
+					return nil, []byte("bad comment id"), err
+				}
+				m.deletedComments = append(m.deletedComments, cid)
+				for issNum, list := range m.apiComments {
+					filtered := list[:0]
+					for _, c := range list {
+						if c.ID != cid {
+							filtered = append(filtered, c)
+						}
+					}
+					m.apiComments[issNum] = filtered
+				}
+				return []byte("{}"), nil, nil
+			}
+		}
+
+		if strings.Contains(endpoint, "/issues/") && strings.Contains(endpoint, "/comments") {
+			basePath := endpoint
+			queryStr := ""
+			if qIdx := strings.Index(endpoint, "?"); qIdx >= 0 {
+				basePath = endpoint[:qIdx]
+				queryStr = endpoint[qIdx+1:]
+			}
+			parts := strings.Split(strings.Trim(basePath, "/"), "/")
+			if len(parts) >= 6 && parts[3] == "issues" && parts[5] == "comments" {
+				issNum, err := strconv.Atoi(parts[4])
+				if err == nil {
+					if method == "POST" {
+						if m.failOnIssueOp {
+							return nil, []byte("comment failed"), errors.New("exit status 1")
+						}
+						var bodyPayload struct {
+							Body string `json:"body"`
+						}
+						if err := json.Unmarshal(stdin, &bodyPayload); err != nil {
+							return nil, []byte(err.Error()), err
+						}
+						if m.nextCommentID < 1000 {
+							m.nextCommentID = 1000
+						}
+						m.nextCommentID++
+						if m.apiComments == nil {
+							m.apiComments = make(map[int][]APIComment)
+						}
+						c := APIComment{
+							ID:   m.nextCommentID,
+							Body: bodyPayload.Body,
+							User: User{Login: m.currentUser},
+						}
+						m.apiComments[issNum] = append(m.apiComments[issNum], c)
+						m.comments = append(m.comments, fmt.Sprintf("=== ISSUE #%d ===\n%s", issNum, bodyPayload.Body))
+						b, _ := json.Marshal(c)
+						return b, nil, nil
+					}
+					vals, _ := url.ParseQuery(queryStr)
+					page := 1
+					if pStr := vals.Get("page"); pStr != "" {
+						if p, pErr := strconv.Atoi(pStr); pErr == nil && p > 0 {
+							page = p
+						}
+					}
+					perPage := 100
+					if ppStr := vals.Get("per_page"); ppStr != "" {
+						if pp, ppErr := strconv.Atoi(ppStr); ppErr == nil && pp > 0 {
+							perPage = pp
+						}
+					}
+					all := m.apiComments[issNum]
+					start := (page - 1) * perPage
+					if start >= len(all) {
+						return []byte("[]"), nil, nil
+					}
+					end := start + perPage
+					if end > len(all) {
+						end = len(all)
+					}
+					b, _ := json.Marshal(all[start:end])
+					return b, nil, nil
+				}
+			}
 		}
 
 		if strings.HasSuffix(endpoint, "/branches") {
@@ -537,6 +638,7 @@ func TestClaimConflictsHappyPathTruncationResumeAndGitAbort(t *testing.T) {
 	runGitTest(t, work, "push", "-q", "-u", "origin", "feat/23-resume-test")
 	runGitTest(t, work, "checkout", "-q", "main")
 	runGitTest(t, work, "branch", "-D", "-q", "feat/23-resume-test")
+	delete(m.apiComments, 23)
 
 	deps, _, errBuf = makeDeps(work, m)
 	if rc := RunClaim([]string{"23", "--repo", "acme/demo", "--slug", "resume-test", "--resume", "--no-sweep", "--now", "2026-01-10T12:00:00Z"}, deps); rc != 0 {

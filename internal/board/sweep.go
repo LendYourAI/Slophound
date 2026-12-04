@@ -15,6 +15,7 @@ func RunSweep(args []string, deps Deps) int {
 	deps = deps.withDefaults()
 	var nowArg, explicitRepo string
 	var dryRun, localMode bool
+	var cooldown time.Duration
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -26,6 +27,25 @@ func RunSweep(args []string, deps Deps) int {
 			dryRun = true
 		case arg == "--local":
 			localMode = true
+		case arg == "--sweep-cooldown":
+			if i+1 >= len(args) {
+				fmt.Fprintln(deps.Stderr, "slophound sweep: --sweep-cooldown requires a value")
+				return 2
+			}
+			d, err := parseSweepCooldown(args[i+1])
+			if err != nil {
+				fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+				return 2
+			}
+			cooldown = d
+			i++
+		case strings.HasPrefix(arg, "--sweep-cooldown="):
+			d, err := parseSweepCooldown(strings.TrimPrefix(arg, "--sweep-cooldown="))
+			if err != nil {
+				fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+				return 2
+			}
+			cooldown = d
 		case arg == "--now":
 			if i+1 >= len(args) {
 				fmt.Fprintln(deps.Stderr, "slophound sweep: --now requires a value")
@@ -61,12 +81,24 @@ func RunSweep(args []string, deps Deps) int {
 			fmt.Fprintf(deps.Stderr, "slophound sweep: invalid --now timestamp: %s\n", nowArg)
 			return 2
 		}
-		return execLocalSweep(deps, cfg, nowTime, dryRun)
+		return execLocalSweepWithCooldown(deps, cfg, nowTime, dryRun, cooldown)
 	}
-	return execSweep(deps, explicitRepo, nowArg, dryRun)
+	return execSweepWithCooldown(deps, explicitRepo, nowArg, dryRun, cooldown)
+}
+
+func parseSweepCooldown(raw string) (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("invalid --sweep-cooldown duration %q (expected e.g. 5m, 30s, 0s)", raw)
+	}
+	return d, nil
 }
 
 func execSweep(deps Deps, explicitRepo, nowArg string, dryRun bool) int {
+	return execSweepWithCooldown(deps, explicitRepo, nowArg, dryRun, 0)
+}
+
+func execSweepWithCooldown(deps Deps, explicitRepo, nowArg string, dryRun bool, cooldown time.Duration) int {
 	if err := requireGH(deps); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound: %v\n", err)
 		return 2
@@ -87,6 +119,18 @@ func execSweep(deps Deps, explicitRepo, nowArg string, dryRun bool) int {
 		return 2
 	}
 
+	if cooldown > 0 {
+		skip, cErr := ShouldSkipSweepCooldown(deps.WorkDir, repo, nowTime, cooldown)
+		if cErr != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", cErr)
+			return 2
+		}
+		if skip {
+			fmt.Fprintf(deps.Stdout, "slophound sweep: skipped (within %s cooldown)\n", cooldown)
+			return 0
+		}
+	}
+
 	inProg, err := fetchIssuesByLabel(deps, repo, "status:in-progress")
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
@@ -98,10 +142,10 @@ func execSweep(deps Deps, explicitRepo, nowArg string, dryRun bool) int {
 		return 1
 	}
 
-	activeNums := collectIssueNumbers(inProg, paused)
+	staleNums := filterStaleIssuesByComments(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused)
 	expiredCount := 0
-	if len(activeNums) > 0 {
-		branchDates, err := fetchActiveBranchDates(deps, repo, activeNums)
+	if len(staleNums) > 0 {
+		branchDates, err := fetchActiveBranchDates(deps, repo, staleNums)
 		if err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
 			return 1
@@ -166,6 +210,12 @@ func execSweep(deps Deps, explicitRepo, nowArg string, dryRun bool) int {
 	if _, err := ExecUnblock(deps, repo, dryRun); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound sweep: unblock check failed: %v\n", err)
 		return 1
+	}
+	if !dryRun {
+		if err := SaveSweepCache(deps.WorkDir, repo, nowTime); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+			return 1
+		}
 	}
 	return 0
 }
@@ -280,13 +330,14 @@ func isHeartbeatComment(body string) bool {
 }
 
 func printSweepUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: slophound sweep [--now <ISO8601>] [--dry-run] [--repo <owner/repo>]
+	fmt.Fprint(w, `Usage: slophound sweep [--now <ISO8601>] [--dry-run] [--sweep-cooldown <duration>] [--repo <owner/repo>]
 
 Options:
-  --now <ISO8601>      Override current UTC timestamp (for deterministic sweeps)
-  --dry-run            Report expired claims without modifying GitHub issues
-  --local              Force local .slophound/board.json mode
-  --repo <owner/repo>  Target GitHub repository (defaults to origin remote)
-  -h, --help           Show sweep usage
+  --now <ISO8601>              Override current UTC timestamp (for deterministic sweeps)
+  --dry-run                    Report expired claims without modifying GitHub issues
+  --sweep-cooldown <duration>  Skip sweep if last sweep is newer than duration (e.g. 5m)
+  --local                      Force local .slophound/board.json mode
+  --repo <owner/repo>          Target GitHub repository (defaults to origin remote)
+  -h, --help                   Show sweep usage
 `)
 }
