@@ -171,7 +171,7 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 	releaseYML := readRepoFileForDistTests(t, root, ".github/workflows/release.yml")
 	for _, required := range []string{
 		"tags:",
-		"'v*'",
+		"'v*.*.*'",
 		"contents: write",
 		"RELEASE_TAG: ${{ github.ref_name }}",
 		"^[A-Za-z0-9._+-]+$",
@@ -192,6 +192,8 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 		"linux_arm64",
 		"linux_amd64",
 		"windows_amd64",
+		"windows_arm64",
+		"prerelease: ${{ contains(github.ref_name, '-') }}",
 		"actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
 		"actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
 		"softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65",
@@ -199,6 +201,9 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 		if !strings.Contains(releaseYML, required) {
 			t.Errorf(".github/workflows/release.yml missing required element %q", required)
 		}
+	}
+	if strings.Contains(releaseYML, "- 'v*'") {
+		t.Errorf(".github/workflows/release.yml must narrow tag trigger from 'v*' to 'v*.*.*'")
 	}
 	if strings.Contains(releaseYML, "pull_request_target") {
 		t.Errorf(".github/workflows/release.yml must not use pull_request_target")
@@ -368,6 +373,16 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 	root := repoRootForDistTests(t)
 	releaseYML := readRepoFileForDistTests(t, root, ".github/workflows/release.yml")
 
+	for _, want := range []string{
+		"- 'v*.*.*'",
+		"linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64",
+		"prerelease: ${{ contains(github.ref_name, '-') }}",
+	} {
+		if !strings.Contains(releaseYML, want) {
+			t.Fatalf("release.yml missing %q", want)
+		}
+	}
+
 	marker := "          (cd -- \"$dist_abs\" && sha256sum slophound_* > checksums.txt)"
 	startIdx := strings.Index(releaseYML, marker)
 	if startIdx < 0 {
@@ -403,6 +418,7 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 			"3333333333333333333333333333333333333333333333333333333333333333  slophound_0.4.1_linux_arm64.tar.gz",
 			"4444444444444444444444444444444444444444444444444444444444444444  slophound_0.4.1_linux_amd64.tar.gz",
 			"5555555555555555555555555555555555555555555555555555555555555555 *slophound_0.4.1_windows_amd64.zip",
+			"6666666666666666666666666666666666666666666666666666666666666666 *slophound_0.4.1_windows_arm64.zip",
 		}, "\n") + "\n"
 		if err := os.WriteFile(filepath.Join(tmpDir, "checksums.txt"), []byte(checksums), 0o644); err != nil {
 			t.Fatal(err)
@@ -436,19 +452,41 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 		}
 
 		jsonData := readRepoFileForDistTests(t, tmpDir, "slophound.json")
-		if !strings.Contains(jsonData, `"hash": "5555555555555555555555555555555555555555555555555555555555555555"`) {
-			t.Fatalf("generated slophound.json missing windows sha256:\n%s", jsonData)
-		}
 		if !strings.Contains(jsonData, `"$baseurl/checksums.txt"`) {
 			t.Fatalf("generated slophound.json autoupdate url was unexpectedly expanded:\n%s", jsonData)
 		}
 		if !bytes.HasPrefix(bytes.TrimSpace([]byte(jsonData)), []byte("{")) {
 			t.Fatalf("unexpected slophound.json: %s", jsonData)
 		}
-		// Verify valid JSON syntax via encoding/json.
-		var parsed any
-		if err := json.Unmarshal([]byte(jsonData), &parsed); err != nil {
+		// Verify valid JSON syntax and 64bit + arm64 Scoop entries via encoding/json.
+		var scoop struct {
+			Architecture map[string]struct {
+				URL  string `json:"url"`
+				Hash string `json:"hash"`
+			} `json:"architecture"`
+			Autoupdate struct {
+				Architecture map[string]struct {
+					URL string `json:"url"`
+				} `json:"architecture"`
+				Hash struct {
+					URL string `json:"url"`
+				} `json:"hash"`
+			} `json:"autoupdate"`
+		}
+		if err := json.Unmarshal([]byte(jsonData), &scoop); err != nil {
 			t.Fatalf("generated slophound.json is invalid JSON: %v\n%s", err, jsonData)
+		}
+		if scoop.Architecture["64bit"].Hash != "5555555555555555555555555555555555555555555555555555555555555555" ||
+			!strings.HasSuffix(scoop.Architecture["64bit"].URL, "slophound_0.4.1_windows_amd64.zip") {
+			t.Fatalf("unexpected 64bit scoop architecture: %+v", scoop.Architecture["64bit"])
+		}
+		if scoop.Architecture["arm64"].Hash != "6666666666666666666666666666666666666666666666666666666666666666" ||
+			!strings.HasSuffix(scoop.Architecture["arm64"].URL, "slophound_0.4.1_windows_arm64.zip") {
+			t.Fatalf("unexpected arm64 scoop architecture: %+v", scoop.Architecture["arm64"])
+		}
+		if !strings.HasSuffix(scoop.Autoupdate.Architecture["64bit"].URL, "slophound_$version_windows_amd64.zip") ||
+			!strings.HasSuffix(scoop.Autoupdate.Architecture["arm64"].URL, "slophound_$version_windows_arm64.zip") {
+			t.Fatalf("unexpected autoupdate architecture: %+v", scoop.Autoupdate.Architecture)
 		}
 	}
 }

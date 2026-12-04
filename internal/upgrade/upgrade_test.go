@@ -394,3 +394,94 @@ func TestUpgradeRejectsSHA256MismatchAndTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradePrereleaseSelectionAndWindowsArm64(t *testing.T) {
+	newExe := []byte("MZ-slophound-0.5.0-alpha-arm64")
+	archive := buildTestZip(t, []zipEntry{
+		{name: "slophound.exe", data: newExe},
+		{name: "LICENSE", data: []byte("MIT")},
+	})
+	checksums := fmt.Sprintf("%s  slophound_0.5.0-alpha_windows_arm64.zip\n", sha256Hex(archive))
+
+	releasesCalls := 0
+	latestCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/LendYourAI/slophound/releases/latest":
+			latestCalls++
+			_, _ = w.Write([]byte(`{"tag_name":"v0.4.1"}`))
+		case "/repos/LendYourAI/slophound/releases":
+			releasesCalls++
+			if r.URL.Query().Get("per_page") != "20" {
+				t.Errorf("expected per_page=20, got %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[
+				{"tag_name":"v0.6.0-draft","draft":true,"prerelease":true},
+				{"tag_name":"v0.4.1","draft":false,"prerelease":false},
+				{"tag_name":"v0.5.0-alpha","draft":false,"prerelease":true}
+			]`))
+		case "/LendYourAI/slophound/releases/download/v0.5.0-alpha/checksums.txt":
+			_, _ = w.Write([]byte(checksums))
+		case "/LendYourAI/slophound/releases/download/v0.5.0-alpha/slophound_0.5.0-alpha_windows_arm64.zip":
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Default IncludePrerelease=false stays on /releases/latest (v0.4.1).
+	var out bytes.Buffer
+	res, err := Run(Options{
+		CurrentVersion:  "0.4.1",
+		TargetVersion:   "latest",
+		CheckOnly:       true,
+		HTTPClient:      srv.Client(),
+		APIBaseURL:      srv.URL,
+		DownloadBaseURL: srv.URL,
+		Stdout:          &out,
+	})
+	if err != nil {
+		t.Fatalf("stable check failed: %v", err)
+	}
+	if !res.UpToDate || res.TargetVersion != "0.4.1" || latestCalls != 1 || releasesCalls != 0 {
+		t.Fatalf("expected stable v0.4.1 up-to-date, got res=%+v latest=%d releases=%d", res, latestCalls, releasesCalls)
+	}
+
+	// IncludePrerelease=true skips draft v0.6.0-draft and picks v0.5.0-alpha over v0.4.1,
+	// downloading and swapping windows/arm64 binary.
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "slophound.exe")
+	if err := os.WriteFile(exePath, []byte("MZ-old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	res, err = Run(Options{
+		CurrentVersion:    "0.4.1",
+		TargetVersion:     "latest",
+		IncludePrerelease: true,
+		GOOS:              "windows",
+		GOARCH:            "arm64",
+		ExecPath:          exePath,
+		HTTPClient:        srv.Client(),
+		APIBaseURL:        srv.URL,
+		DownloadBaseURL:   srv.URL,
+		Stdout:            &out,
+	})
+	if err != nil {
+		t.Fatalf("prerelease upgrade failed: %v", err)
+	}
+	if !res.Updated || res.TargetTag != "v0.5.0-alpha" || res.TargetVersion != "0.5.0-alpha" {
+		t.Fatalf("unexpected prerelease upgrade result: %+v", res)
+	}
+	if releasesCalls != 1 {
+		t.Fatalf("expected 1 /releases call, got %d", releasesCalls)
+	}
+	got, err := os.ReadFile(exePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, newExe) {
+		t.Fatalf("windows/arm64 exe mismatch: got %q, want %q", got, newExe)
+	}
+}

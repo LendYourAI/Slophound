@@ -21,6 +21,7 @@ governance when .slophound.json or .agents/.slophound-manifest.json is present.
 Options:
   --check                  Check if a binary update is available without modifying files
   --no-sync                Skip syncing repository skills, personas, and IDE rules
+  --pre, --prerelease      Include pre-release versions when resolving 'latest'
   --repo-dir <dir>         Target repository directory for sync (default '.')
   --version <tag|latest>   Target release tag (default 'latest')
   -h, --help               Show update usage
@@ -33,6 +34,7 @@ func (a *App) runUpdate(args []string) int {
 
 func (a *App) runUpdateWithOptions(args []string, opts upgrade.Options) int {
 	targetVersion := "latest"
+	includePrerelease := opts.IncludePrerelease
 	checkOnly := false
 	noSync := false
 	repoDir := "."
@@ -43,6 +45,8 @@ func (a *App) runUpdateWithOptions(args []string, opts upgrade.Options) int {
 		case arg == "-h" || arg == "--help":
 			a.printUpdateUsage(a.Stdout)
 			return 0
+		case arg == "--pre" || arg == "--prerelease":
+			includePrerelease = true
 		case arg == "--check":
 			checkOnly = true
 		case arg == "--no-sync":
@@ -103,6 +107,7 @@ func (a *App) runUpdateWithOptions(args []string, opts upgrade.Options) int {
 	}
 
 	opts.TargetVersion = targetVersion
+	opts.IncludePrerelease = includePrerelease
 	opts.CheckOnly = checkOnly
 	opts.Sync = shouldSync
 	opts.RepoDir = resolvedRepo

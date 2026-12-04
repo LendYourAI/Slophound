@@ -17,6 +17,7 @@ Alias: self-update
 
 Options:
   --version <tag|latest>   Target release tag (default 'latest')
+  --pre, --prerelease      Include pre-release versions when resolving 'latest'
   --check                  Check if an update is available without modifying the binary
   --sync                   Run slophound sync after upgrading or confirming up-to-date
   --repo-dir <dir>         Target repository directory for --sync (default '.')
@@ -30,6 +31,7 @@ func (a *App) runUpgrade(args []string) int {
 
 func (a *App) runUpgradeWithOptions(args []string, opts upgrade.Options) int {
 	targetVersion := "latest"
+	includePrerelease := opts.IncludePrerelease
 	checkOnly := false
 	doSync := false
 	repoDir := "."
@@ -40,6 +42,8 @@ func (a *App) runUpgradeWithOptions(args []string, opts upgrade.Options) int {
 		case arg == "-h" || arg == "--help":
 			a.printUpgradeUsage(a.Stdout)
 			return 0
+		case arg == "--pre" || arg == "--prerelease":
+			includePrerelease = true
 		case arg == "--check":
 			checkOnly = true
 		case arg == "--sync":
@@ -78,6 +82,7 @@ func (a *App) runUpgradeWithOptions(args []string, opts upgrade.Options) int {
 		opts.CurrentVersion = Version
 	}
 	opts.TargetVersion = targetVersion
+	opts.IncludePrerelease = includePrerelease
 	opts.CheckOnly = checkOnly
 	opts.Sync = doSync
 	opts.RepoDir = resolvedRepo
