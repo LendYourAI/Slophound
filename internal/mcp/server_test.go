@@ -92,7 +92,7 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 	if parsed[7].Error != nil || string(parsed[7].ID) != "2" {
 		t.Fatalf("expected ping response id=2 (notification must be silent), got %s", rawResps[7])
 	}
-	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_context") || !strings.Contains(rawResps[8], "slophound_review_gate") || !strings.Contains(rawResps[8], "slophound_plan_check") || !strings.Contains(rawResps[8], "slophound_plan_preview") || !strings.Contains(rawResps[8], "slophound_explain") {
+	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_context") || !strings.Contains(rawResps[8], "slophound_review_gate") || !strings.Contains(rawResps[8], "slophound_plan_check") || !strings.Contains(rawResps[8], "slophound_plan_preview") || !strings.Contains(rawResps[8], "slophound_explain") || !strings.Contains(rawResps[8], "slophound_audit") {
 		t.Fatalf("tools/list missing expected tools: %s", rawResps[8])
 	}
 	if !strings.Contains(rawResps[9], "slophound check: PASS") || !strings.Contains(rawResps[9], `"isError":false`) {
@@ -133,6 +133,36 @@ func TestServeStdioExplainToolDispatch(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, `"isError":false`) || !strings.Contains(got, "explained:GO-PROD-PANIC") {
 		t.Fatalf("unexpected slophound_explain response: %s", got)
+	}
+}
+
+func TestServeStdioAuditToolDispatch(t *testing.T) {
+	inLines := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slophound_audit","arguments":{"no_baseline":true}}}`,
+	}
+	var out, errBuf bytes.Buffer
+	err := ServeStdio(strings.NewReader(strings.Join(inLines, "\n")+"\n"), &out, &errBuf, Config{
+		Version: "0.4.1-test",
+		WorkDir: t.TempDir(),
+		Handlers: ToolHandlers{
+			Audit: func(args json.RawMessage, _ string) (string, bool, error) {
+				var p struct {
+					NoBaseline bool `json:"no_baseline"`
+				}
+				_ = json.Unmarshal(args, &p)
+				if !p.NoBaseline {
+					return "missing no_baseline", true, nil
+				}
+				return `{"score":100,"ok":true}`, false, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ServeStdio returned error: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, `"isError":false`) || !strings.Contains(got, "100") {
+		t.Fatalf("unexpected slophound_audit response: %s", got)
 	}
 }
 

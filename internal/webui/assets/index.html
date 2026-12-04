@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slophound — Local Repository Dashboard</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+        <rect x="2" y="2" width="24" height="24" rx="5" fill="#151311" stroke="#D4956A" stroke-width="1.5"/>
+        <path d="M8 14.5 L12 18.5 L20 9.5" fill="none" stroke="#D4956A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <div class="brand-title">Slophound</div>
+        <div class="brand-sub" id="repo-label">Read-only local dashboard (127.0.0.1)</div>
+      </div>
+    </div>
+
+    <nav class="tabs" aria-label="Dashboard sections">
+      <button type="button" class="tab-btn is-active" data-tab="health">Health</button>
+      <button type="button" class="tab-btn" data-tab="board">Task Board</button>
+      <button type="button" class="tab-btn" data-tab="reviews">PR Reviews</button>
+      <button type="button" class="tab-btn" data-tab="rules">Rules &amp; Config</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <span class="readonly-pill">READ-ONLY</span>
+      <button type="button" class="refresh-btn" id="refresh-btn">Refresh</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="banner" id="error-banner" hidden></div>
+
+    <section class="panel" id="panel-health" data-panel="health">
+      <div class="health-hero">
+        <div class="gauge-card">
+          <svg class="gauge-svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Repository health score">
+            <circle cx="80" cy="80" r="64" fill="none" stroke="#2D2823" stroke-width="12"/>
+            <circle id="score-arc" cx="80" cy="80" r="64" fill="none" stroke="#D4956A" stroke-width="12" stroke-linecap="round" stroke-dasharray="402.12" stroke-dashoffset="402.12" transform="rotate(-90 80 80)"/>
+            <text id="score-value" x="80" y="78" text-anchor="middle" fill="#EDE4D3" font-size="36" font-weight="700">--</text>
+            <text x="80" y="102" text-anchor="middle" fill="#A3998B" font-size="11" letter-spacing="1.5">HEALTH / 100</text>
+          </svg>
+          <div class="gauge-meta">
+            <span class="status-pill" id="health-status-pill">LOADING</span>
+            <span class="muted" id="baseline-note"></span>
+          </div>
+        </div>
+
+        <div class="metrics-grid" id="health-metrics"></div>
+      </div>
+
+      <div class="section-header">
+        <h2>Uncommitted Working-Tree Check (<code>--dirty</code>)</h2>
+        <span class="muted" id="dirty-summary"></span>
+      </div>
+      <div class="findings-list" id="dirty-findings"></div>
+
+      <div class="section-header">
+        <h2>Full-Repo Audit Findings</h2>
+        <span class="muted" id="audit-summary"></span>
+      </div>
+      <div class="findings-list" id="audit-findings"></div>
+    </section>
+
+    <section class="panel" id="panel-board" data-panel="board" hidden>
+      <div class="section-header">
+        <h2>Task Board &amp; Leases</h2>
+        <span class="muted" id="board-meta"></span>
+      </div>
+      <div class="wave-stats" id="board-stats"></div>
+      <div class="notice-box" id="board-notice" hidden></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Issue</th>
+              <th>Status</th>
+              <th>Wave</th>
+              <th>Agent</th>
+              <th>Lease / TTL</th>
+              <th>Branch</th>
+              <th>Title</th>
+            </tr>
+          </thead>
+          <tbody id="board-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="section-header">
+        <h2>Git Worktrees (<code>.slophound/worktrees/</code>)</h2>
+        <span class="muted" id="worktrees-count"></span>
+      </div>
+      <div class="findings-list" id="worktrees-list"></div>
+    </section>
+
+    <section class="panel" id="panel-reviews" data-panel="reviews" hidden>
+      <div class="section-header">
+        <h2>Open PR Review Gate Status</h2>
+        <span class="muted" id="reviews-meta"></span>
+      </div>
+      <div class="notice-box" id="reviews-notice" hidden></div>
+      <div class="findings-list" id="reviews-list"></div>
+    </section>
+
+    <section class="panel" id="panel-rules" data-panel="rules" hidden>
+      <div class="section-header">
+        <h2>Active Boundaries (<code>.slophound.json</code>)</h2>
+        <span class="muted" id="config-meta"></span>
+      </div>
+      <div class="config-grid" id="config-grid"></div>
+
+      <div class="section-header">
+        <h2>Guardrail Rule Catalog</h2>
+        <span class="muted" id="rules-count"></span>
+      </div>
+      <div class="filter-bar">
+        <input type="search" id="rules-search" class="input-field" placeholder="Search rules by ID, title, rationale..." aria-label="Search rules">
+        <select id="rules-pack" class="input-field" aria-label="Filter by pack">
+          <option value="">All packs</option>
+        </select>
+        <select id="rules-category" class="input-field" aria-label="Filter by category">
+          <option value="">All categories</option>
+        </select>
+      </div>
+      <div class="findings-list" id="rules-list"></div>
+    </section>
+  </main>
+</body>
+</html>
