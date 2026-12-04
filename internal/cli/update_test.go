@@ -68,7 +68,7 @@ func TestUpdateCommandDevAndReleaseSyncBehavior(t *testing.T) {
 	downloads := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/LendYourAI/slophound/releases/latest" {
-			_, _ = w.Write([]byte(`{"tag_name":"v0.4.1"}`))
+			_, _ = w.Write([]byte(`{"tag_name":"v0.5.0-alpha"}`))
 			return
 		}
 		downloads++
@@ -81,7 +81,7 @@ func TestUpdateCommandDevAndReleaseSyncBehavior(t *testing.T) {
 	out.Reset()
 	errBuf.Reset()
 	rc = app.runUpdateWithOptions([]string{"--repo-dir", manifestOnlyRepo}, upgrade.Options{
-		CurrentVersion:  "0.4.1",
+		CurrentVersion:  "0.5.0-alpha",
 		ExecPath:        filepath.Join(t.TempDir(), "slophound"),
 		HTTPClient:      srv.Client(),
 		APIBaseURL:      srv.URL,
@@ -97,8 +97,8 @@ func TestUpdateCommandDevAndReleaseSyncBehavior(t *testing.T) {
 		t.Fatalf("expected already up to date output:\n%s", out.String())
 	}
 	manBytes, err := os.ReadFile(filepath.Join(manifestOnlyRepo, ".agents", ".slophound-manifest.json"))
-	if err != nil || !strings.Contains(string(manBytes), `"slophound_version": "0.4.1"`) {
-		t.Fatalf("expected manifest synced to 0.4.1 (err=%v):\n%s", err, string(manBytes))
+	if err != nil || !strings.Contains(string(manBytes), `"slophound_version": "0.5.0-alpha"`) {
+		t.Fatalf("expected manifest synced to 0.5.0-alpha (err=%v):\n%s", err, string(manBytes))
 	}
 
 	// 5. --check skips sync even when initialized.
@@ -107,7 +107,7 @@ func TestUpdateCommandDevAndReleaseSyncBehavior(t *testing.T) {
 	out.Reset()
 	errBuf.Reset()
 	rc = app.runUpdateWithOptions([]string{"--check", "--repo-dir", checkRepo}, upgrade.Options{
-		CurrentVersion:  "0.4.1",
+		CurrentVersion:  "0.5.0-alpha",
 		HTTPClient:      srv.Client(),
 		APIBaseURL:      srv.URL,
 		DownloadBaseURL: srv.URL,

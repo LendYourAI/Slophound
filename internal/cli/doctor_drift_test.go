@@ -14,7 +14,7 @@ func TestCheckMinVersionEnforcement(t *testing.T) {
 	defer func() { Version = origVersion }()
 
 	repo := initCLIRepo(t)
-	writeFileCLI(t, repo, ".slophound.json", `{"version":1,"min_version":"0.4.1","allowed_paths":["src/**"]}`)
+	writeFileCLI(t, repo, ".slophound.json", `{"version":1,"min_version":"0.5.0-alpha","allowed_paths":["src/**"]}`)
 	writeFileCLI(t, repo, "src/main.go", "package main\n")
 	runGitCLI(t, repo, "add", "--", ".slophound.json", "src/main.go")
 	runGitCLI(t, repo, "commit", "-m", "chore: seed")
@@ -39,7 +39,7 @@ func TestCheckMinVersionEnforcement(t *testing.T) {
 	}
 
 	// Satisfying min_version passes check.
-	Version = "0.4.1"
+	Version = "0.5.0-alpha"
 	out.Reset()
 	errBuf.Reset()
 	code = app.Run([]string{"check", "--repo-dir", repo, "--staged", "--format", "json"})
@@ -62,7 +62,7 @@ func TestDoctorMinVersionAndManifestDrift(t *testing.T) {
 	defer func() { Version = origVersion }()
 
 	repo := initCLIRepo(t)
-	writeFileCLI(t, repo, ".slophound.json", `{"version":1,"min_version":"0.4.1"}`)
+	writeFileCLI(t, repo, ".slophound.json", `{"version":1,"min_version":"0.5.0-alpha"}`)
 	writeFileCLI(t, repo, ".agents/.slophound-manifest.json", `{"version":1,"slophound_version":"0.3.1"}`)
 
 	// Below min_version -> doctor fails (exit 1) with upgrade hint, and manifest drift warns with sync hint.
@@ -101,7 +101,7 @@ func TestDoctorMinVersionAndManifestDrift(t *testing.T) {
 	}
 
 	// Matching min_version with stale manifest -> doctor passes (exit 0) with manifest_drift warn.
-	Version = "0.4.1"
+	Version = "0.5.0-alpha"
 	out.Reset()
 	errBuf.Reset()
 	code = app.Run([]string{"doctor", "--repo-dir", repo, "--format", "json"})
@@ -126,7 +126,7 @@ func TestDoctorMinVersionAndManifestDrift(t *testing.T) {
 	}
 
 	// Matching manifest -> manifest_drift ok.
-	if err := os.WriteFile(filepath.Join(repo, ".agents", ".slophound-manifest.json"), []byte(`{"version":1,"slophound_version":"0.4.1"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".agents", ".slophound-manifest.json"), []byte(`{"version":1,"slophound_version":"0.5.0-alpha"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()

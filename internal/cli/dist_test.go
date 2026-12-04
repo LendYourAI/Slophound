@@ -413,18 +413,18 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 		tmpDir := t.TempDir()
 		distAbs := filepath.ToSlash(tmpDir)
 		checksums := strings.Join([]string{
-			"1111111111111111111111111111111111111111111111111111111111111111  slophound_0.4.1_darwin_arm64.tar.gz",
-			"2222222222222222222222222222222222222222222222222222222222222222  slophound_0.4.1_darwin_amd64.tar.gz",
-			"3333333333333333333333333333333333333333333333333333333333333333  slophound_0.4.1_linux_arm64.tar.gz",
-			"4444444444444444444444444444444444444444444444444444444444444444  slophound_0.4.1_linux_amd64.tar.gz",
-			"5555555555555555555555555555555555555555555555555555555555555555 *slophound_0.4.1_windows_amd64.zip",
-			"6666666666666666666666666666666666666666666666666666666666666666 *slophound_0.4.1_windows_arm64.zip",
+			"1111111111111111111111111111111111111111111111111111111111111111  slophound_0.5.0-alpha_darwin_arm64.tar.gz",
+			"2222222222222222222222222222222222222222222222222222222222222222  slophound_0.5.0-alpha_darwin_amd64.tar.gz",
+			"3333333333333333333333333333333333333333333333333333333333333333  slophound_0.5.0-alpha_linux_arm64.tar.gz",
+			"4444444444444444444444444444444444444444444444444444444444444444  slophound_0.5.0-alpha_linux_amd64.tar.gz",
+			"5555555555555555555555555555555555555555555555555555555555555555 *slophound_0.5.0-alpha_windows_amd64.zip",
+			"6666666666666666666666666666666666666666666666666666666666666666 *slophound_0.5.0-alpha_windows_arm64.zip",
 		}, "\n") + "\n"
 		if err := os.WriteFile(filepath.Join(tmpDir, "checksums.txt"), []byte(checksums), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
-		fullScript := "set -eu\nversion=0.4.1\ndist_abs=" + distAbs + "\n" + manifestScript
+		fullScript := "set -eu\nversion=0.5.0-alpha\ndist_abs=" + distAbs + "\n" + manifestScript
 		scriptPath := filepath.Join(tmpDir, "gen.sh")
 		if err := os.WriteFile(scriptPath, []byte(fullScript), 0o755); err != nil {
 			t.Fatal(err)
@@ -439,7 +439,7 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 		rbData := readRepoFileForDistTests(t, tmpDir, "slophound.rb")
 		for _, want := range []string{
 			`class Slophound < Formula`,
-			`version "0.4.1"`,
+			`version "0.5.0-alpha"`,
 			`sha256 "1111111111111111111111111111111111111111111111111111111111111111"`,
 			`sha256 "2222222222222222222222222222222222222222222222222222222222222222"`,
 			`sha256 "3333333333333333333333333333333333333333333333333333333333333333"`,
@@ -477,11 +477,11 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 			t.Fatalf("generated slophound.json is invalid JSON: %v\n%s", err, jsonData)
 		}
 		if scoop.Architecture["64bit"].Hash != "5555555555555555555555555555555555555555555555555555555555555555" ||
-			!strings.HasSuffix(scoop.Architecture["64bit"].URL, "slophound_0.4.1_windows_amd64.zip") {
+			!strings.HasSuffix(scoop.Architecture["64bit"].URL, "slophound_0.5.0-alpha_windows_amd64.zip") {
 			t.Fatalf("unexpected 64bit scoop architecture: %+v", scoop.Architecture["64bit"])
 		}
 		if scoop.Architecture["arm64"].Hash != "6666666666666666666666666666666666666666666666666666666666666666" ||
-			!strings.HasSuffix(scoop.Architecture["arm64"].URL, "slophound_0.4.1_windows_arm64.zip") {
+			!strings.HasSuffix(scoop.Architecture["arm64"].URL, "slophound_0.5.0-alpha_windows_arm64.zip") {
 			t.Fatalf("unexpected arm64 scoop architecture: %+v", scoop.Architecture["arm64"])
 		}
 		if !strings.HasSuffix(scoop.Autoupdate.Architecture["64bit"].URL, "slophound_$version_windows_amd64.zip") ||

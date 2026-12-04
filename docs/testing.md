@@ -1,6 +1,6 @@
 # Testing
 
-> Scope: Verification layers, smoke checks, release distribution tests, and documentation parity gates for Slophound v0.4.1. Related: [AGENTS.md](../AGENTS.md), [architecture.md](architecture.md).
+> Scope: Verification layers, smoke checks, release distribution tests, and documentation parity gates for Slophound v0.5.0-alpha. Related: [AGENTS.md](../AGENTS.md), [architecture.md](architecture.md).
 
 ## Running the Test Suite
 
@@ -17,10 +17,10 @@
 2. POSIX shell syntax checks (`sh -n`) on `.sh` scripts.
 3. Zero banned Node/PHP/namespace artifact checks across the Go codebase.
 4. `go vet ./...`
-5. `go test ./...` across all tested Go packages (`internal/plan`, `internal/mcp`, `internal/hooks`, `internal/upgrade`, `internal/packs/sqlmigrations`, `internal/packs/githubactions`, `internal/packs/golang`, `internal/prmeta`, `internal/cli`, etc.).
+5. `go test ./...` across all tested Go packages (`internal/rules`, `internal/audit`, `internal/webui`, `internal/board`, `internal/slop`, `internal/plan`, `internal/mcp`, `internal/hooks`, `internal/upgrade`, `internal/packs/sqlmigrations`, `internal/packs/githubactions`, `internal/packs/golang`, `internal/prmeta`, `internal/cli`, etc.).
 6. Compiled Go binary smoke tests (`--version`, `doctor --repo-dir ...`, `check --repo-dir ... --staged`).
 
 ## Release & Docs Parity Tests
 
-- `internal/cli/docs_test.go`: Validates `README.md` header logos, Mermaid diagram syntax (`flowchart LR` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, timeless version/changelog-free prose, zero banned marketing clichés, zero `!` in prose, Go 1.21+ docs parity (`docs/architecture.md` rule IDs), `AGENTS.md` size/line caps, and `0.4.1` consistency across `cli.Version`, `internal/syncer/types.go`, `internal/mcp/server.go`, `action.yml`, `install.sh`, and `install.ps1`.
-- `internal/cli/dist_test.go`: Validates `install.sh` POSIX syntax and `--version` path-traversal rejection, checksum line parsing, `install.ps1` PowerShell `$PWD`-aware path resolution, `action.yml` / `.github/workflows/release.yml` safety, Homebrew/Scoop manifest generation (`slophound.rb`, `slophound.json`), and `-ldflags` `Version` overridability.
+- `internal/cli/docs_test.go`: Validates `README.md` header logos, `<= 140`-line above-`<details>` overview, Mermaid diagram syntax (`flowchart LR` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, timeless version/changelog-free prose, zero banned marketing clichés, zero `!` in prose, Go 1.21+ docs parity (`docs/architecture.md` rule IDs), `AGENTS.md` size/line caps, `<= 500`-line / `<= 18,000`-byte Go source caps, and `0.5.0-alpha` consistency across `cli.Version`, `internal/syncer/types.go`, `internal/mcp/server.go`, `action.yml`, `install.sh`, and `install.ps1`.
+- `internal/cli/dist_test.go`: Validates `install.sh` POSIX syntax and `--version` path-traversal rejection, checksum line parsing, `install.ps1` PowerShell `$PWD`-aware path resolution, `action.yml` / `.github/workflows/release.yml` safety (`windows/arm64`, `sarif`, `--pre` prerelease routing), Homebrew/Scoop manifest generation (`slophound.rb`, `slophound.json`), and `-ldflags` `Version` overridability.

@@ -73,17 +73,32 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	root := repoRootForDistTests(t)
 	readme := readRepoFileForDistTests(t, root, "README.md")
 
+	detailsIdx := strings.Index(readme, "<details>")
+	if detailsIdx < 0 {
+		t.Fatalf("README.md missing <details> accordions")
+	}
+	aboveDetails := strings.ReplaceAll(readme[:detailsIdx], "\r\n", "\n")
+	aboveLines := strings.Count(aboveDetails, "\n")
+	if aboveLines > 140 {
+		t.Fatalf("README.md has %d lines above first <details> (limit 140)", aboveLines)
+	}
+
 	requiredSnippets := []string{
+		"## Try It in 30 Seconds",
 		"## Why Slophound",
 		"Without Slophound",
 		"With Slophound",
-		"## Install, Update & Uninstall in Seconds",
-		"## Zero Commands Required",
-		"Supported Agents, IDEs & Models",
-		"## How Work Flows",
-		"## Built-In Language & Surface Packs",
-		"## CLI and Configuration Reference",
+		"### Model & Harness Agnostic (Zero Commands Required)",
+		"### Scale From 1 Dev to 500 Concurrent Agents",
+		"### Instant Legacy Adoption & Code Scanning",
+		"### Built-In Visual Dashboard",
+		"## How It Works",
+		"## Reference",
 		"<details>",
+		"GitHub Action &amp; SARIF 2.1.0 Code Scanning",
+		"Supported IDEs, Agent Harnesses &amp; Models",
+		"Built-In Language, Surface &amp; Supply-Chain Packs",
+		"Multi-Agent Task Board Lifecycle &amp; .slophound.json Reference",
 		"Full CLI Reference",
 		"LendYourAI",
 		"MIT License",
@@ -98,8 +113,8 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	if m := regexp.MustCompile(`v0\.[0-9]+`).FindString(readmeWithoutActionRef); m != "" {
 		t.Fatalf("README.md must remain timeless (found version tag %q outside LendYourAI/slophound@v0)", m)
 	}
-	if m := regexp.MustCompile(`\b0\.[0-9]+\.[0-9]+\b`).FindString(readme); m != "" {
-		t.Fatalf("README.md must not hardcode release version %q", m)
+	if m := regexp.MustCompile(`(?:^|[^0-9.])(0\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)\b`).FindStringSubmatch(readme); len(m) > 1 {
+		t.Fatalf("README.md must not hardcode release version %q", m[1])
 	}
 	for _, changelogPhrase := range []string{
 		"Single-line regexes miss",
@@ -110,6 +125,11 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 		if strings.Contains(readme, changelogPhrase) {
 			t.Fatalf("README.md must not contain changelog narration %q", changelogPhrase)
 		}
+	}
+
+	jargonRe := regexp.MustCompile(`(?i)\b(4-lane|NUL-safe|call-window|dual-signal)\b`)
+	if m := jargonRe.FindString(readme); m != "" {
+		t.Fatalf("README.md must not contain internal jargon nickname %q", m)
 	}
 
 	if strings.Contains(readme, "↗") {
@@ -168,9 +188,9 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	if checkSectionStart < 0 {
 		t.Fatalf("missing Why Slophound section in README.md")
 	}
-	checkSectionEnd := strings.Index(readme[checkSectionStart:], "## Install, Update & Uninstall in Seconds")
+	checkSectionEnd := strings.Index(readme[checkSectionStart:], "### Model & Harness Agnostic")
 	if checkSectionEnd < 0 {
-		t.Fatalf("missing Install section after sample output")
+		t.Fatalf("missing Model & Harness Agnostic section after sample output")
 	}
 	sample := readme[checkSectionStart : checkSectionStart+checkSectionEnd]
 	if !strings.Contains(sample, "slophound check --dirty") {
@@ -191,7 +211,7 @@ func TestReadmeStructureCopyBansAndMermaid(t *testing.T) {
 	}
 }
 
-func TestV04DocsConsistency(t *testing.T) {
+func TestV05DocsConsistency(t *testing.T) {
 	root := repoRootForDistTests(t)
 	docFiles := []string{
 		"AGENTS.md",
@@ -234,12 +254,21 @@ func TestV04DocsConsistency(t *testing.T) {
 	}
 
 	arch := readRepoFileForDistTests(t, root, "docs/architecture.md")
-	for _, want := range []string{"plan", "PLAN-WAVE-COLLISION", "ConfineFile", "review-pack", "review-gate", "mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml", "internal/upgrade/", "min_version", "context", "review submit", "slophound.rb", "slophound.json"} {
+	for _, want := range []string{
+		"plan", "PLAN-WAVE-COLLISION", "ConfineFile", "review-pack", "review-gate",
+		"mcp", "sqlmigrations", "githubactions", "doctor", "hook", "status", "action.yml",
+		"internal/upgrade/", "min_version", "context", "review submit", "slophound.rb",
+		"slophound.json", "internal/rules/", "internal/audit/", "internal/webui/",
+		"CAS", "sarif", "SLOP-DUP-BLOCK", "SLOP-MEGA-FUNC", "DEP-LOCKFILE-DRIFT",
+		"DEP-UNTRUSTED-SOURCE", "--pre", "windows/arm64", "max_function_lines",
+		"audit", "baseline", "ui", "rules", "explain", "cleanup-worktrees",
+		"--next", "--worktree", "--claim",
+	} {
 		if !strings.Contains(arch, want) {
-			t.Fatalf("docs/architecture.md missing v0.4.1 component %q", want)
+			t.Fatalf("docs/architecture.md missing v0.5.0-alpha component %q", want)
 		}
 	}
-	archRuleRe := regexp.MustCompile("`((?:SLOP|TS|PY|GO|RS|SQL|GHA|PLAN)-[A-Z0-9-]+)`")
+	archRuleRe := regexp.MustCompile("`((?:SLOP|DEP|TS|PY|GO|RS|SQL|GHA|PLAN)-[A-Z0-9-]+)`")
 	for _, m := range archRuleRe.FindAllStringSubmatch(arch, -1) {
 		if !isKnownRuleID(m[1]) {
 			t.Fatalf("docs/architecture.md references unknown/stale rule ID [%s]", m[1])
@@ -247,13 +276,27 @@ func TestV04DocsConsistency(t *testing.T) {
 	}
 
 	readme := readRepoFileForDistTests(t, root, "README.md")
-	for _, want := range []string{"slophound mcp", "slophound plan", "shape-plan", "create-tasks", "PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview", "review-gate", "slophound review submit", "slophound context", "slophound board export-github", "min_version", "slophound update", "slophound deinit", "slophound uninstall", "slophound quick", "slophound check --dirty", "slophound.rb", "slophound.json", "sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules", "ui_paths", "blocked_human", "LendYourAI/slophound@v0"} {
+	for _, want := range []string{
+		"slophound mcp", "slophound plan", "shape-plan", "create-tasks",
+		"PLAN-WAVE-COLLISION", "slophound_plan_check", "slophound_plan_preview",
+		"review-gate", "slophound review submit", "slophound context",
+		"slophound board export-github", "min_version", "slophound update",
+		"slophound deinit", "slophound uninstall", "slophound quick",
+		"slophound check --dirty", "slophound.rb", "slophound.json",
+		"sql-migrations", "github-actions", "SLOP-CONFIG-WEAKEN", "custom_rules",
+		"ui_paths", "blocked_human", "LendYourAI/slophound@v0",
+		"slophound audit", "slophound baseline", "slophound ui",
+		"slophound rules", "slophound explain", "upload-sarif", "sarif-file",
+		"max_function_lines", "SLOP-DUP-BLOCK", "SLOP-MEGA-FUNC",
+		"DEP-LOCKFILE-DRIFT", "DEP-UNTRUSTED-SOURCE", "cleanup-worktrees",
+		"review-pack", "--claim", "--next", "--worktree", "--pre",
+	} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("README.md missing timeless feature reference %q", want)
 		}
 	}
-	if Version != "0.4.1" {
-		t.Fatalf("cli.Version = %q, want 0.4.1", Version)
+	if Version != "0.5.0-alpha" {
+		t.Fatalf("cli.Version = %q, want 0.5.0-alpha", Version)
 	}
 	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh", "install.ps1", "AGENTS.md", "docs/architecture.md", "docs/testing.md"} {
 		body := readRepoFileForDistTests(t, root, verFile)
@@ -267,9 +310,12 @@ func isKnownRuleID(id string) bool {
 	known := map[string]bool{
 		"no-node": true, "git-symlink": true, "git-submodule": true, "path-safety": true,
 		"protected-path": true, "held-path": true, "allowed-path": true, "max-files": true, "max-changed-lines": true,
+		"min-version": true,
 		"SECRET-PATTERN": true, "SENSITIVE-FILE": true,
 		"SLOP-CONFLICT": true, "SLOP-STUB": true, "SLOP-SILENCE": true, "SLOP-TEST-SKIP": true,
 		"SLOP-SWALLOW": true, "SLOP-DEBUG": true, "SLOP-NARRATION": true, "SLOP-CONFIG-WEAKEN": true,
+		"SLOP-DUP-BLOCK": true, "SLOP-MEGA-FUNC": true,
+		"DEP-LOCKFILE-DRIFT": true, "DEP-UNTRUSTED-SOURCE": true,
 		"TS-UNPINNED-DEP": true, "TS-PUBLIC-SECRET": true, "TS-ANY": true, "TS-EVAL": true, "TS-DANGEROUS-HTML": true,
 		"PY-SHELL-INJECT": true, "PY-UNSAFE-EVAL": true, "PY-MUTABLE-DEFAULT": true, "PY-WILDCARD-IMPORT": true, "PY-FSTRING-SQL": true,
 		"GO-SQL-SPRINTF": true, "GO-PROD-PANIC": true, "GO-TODO-CONTEXT": true, "GO-DEFAULT-HTTP": true,
