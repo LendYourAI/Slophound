@@ -282,7 +282,7 @@ func (a *App) mcpCallExplain(raw json.RawMessage, workDir string) (string, bool,
 	if format == "" {
 		format = "text"
 	}
-	out, isErr := a.runSubCommandForMCP(workDir, []string{"explain", ruleID, "--format", format})
+	out, isErr := a.runSubCommandForMCP(workDir, []string{"explain", "--format", format, "--", ruleID})
 	return out, isErr, nil
 }
 

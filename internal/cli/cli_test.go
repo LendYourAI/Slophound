@@ -856,6 +856,7 @@ func TestCLIMCPExplainBridge(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"GO-PROD-PANIC","format":"json"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"slophound_explain","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"NO-SUCH-RULE"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"--help"}}}`,
 	}, "\n") + "\n"
 
 	var out, errBuf bytes.Buffer
@@ -864,8 +865,8 @@ func TestCLIMCPExplainBridge(t *testing.T) {
 		t.Fatalf("mcp code=%d err=%s", code, errBuf.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 5 {
-		t.Fatalf("got %d responses, want 5:\n%s", len(lines), out.String())
+	if len(lines) != 6 {
+		t.Fatalf("got %d responses, want 6:\n%s", len(lines), out.String())
 	}
 	if !strings.Contains(lines[0], "slophound_explain") {
 		t.Fatalf("tools/list missing slophound_explain: %s", lines[0])
@@ -881,5 +882,8 @@ func TestCLIMCPExplainBridge(t *testing.T) {
 	}
 	if !strings.Contains(lines[4], `"isError":true`) || !strings.Contains(lines[4], "unknown rule") {
 		t.Fatalf("expected isError:true for unknown rule_id, got: %s", lines[4])
+	}
+	if !strings.Contains(lines[5], `"isError":true`) || !strings.Contains(lines[5], "unknown rule") || strings.Contains(lines[5], "Usage: slophound explain") {
+		t.Fatalf("expected isError:true unknown rule (not usage text) for --help rule_id, got: %s", lines[5])
 	}
 }
