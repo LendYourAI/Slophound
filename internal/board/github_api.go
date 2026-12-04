@@ -66,6 +66,79 @@ func postIssueComment(deps Deps, repo string, issueNum int, body string) error {
 	return nil
 }
 
+// APIComment models a GitHub REST issue or pull-request comment.
+type APIComment struct {
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	User      User   `json:"user"`
+}
+
+// PostIssueCommentREST creates an issue/PR comment via GitHub REST and returns the created comment with its numeric ID.
+func PostIssueCommentREST(deps Deps, repo string, issueNum int, body string) (APIComment, error) {
+	deps = deps.withDefaults()
+	payload, err := json.Marshal(map[string]string{"body": body})
+	if err != nil {
+		return APIComment{}, fmt.Errorf("encode comment payload: %w", err)
+	}
+	endpoint := fmt.Sprintf("repos/%s/issues/%d/comments", repo, issueNum)
+	out, errOut, err := deps.Runner.Run(deps.WorkDir, payload, "gh", "api", "-X", "POST", endpoint, "--input", "-")
+	if err != nil {
+		return APIComment{}, fmt.Errorf("failed to post REST comment on #%d: %s", issueNum, errMsg(err, errOut))
+	}
+	var created APIComment
+	if err := json.Unmarshal(out, &created); err != nil {
+		return APIComment{}, fmt.Errorf("parse created comment JSON on #%d: %w", issueNum, err)
+	}
+	if created.ID <= 0 {
+		return APIComment{}, fmt.Errorf("created comment on #%d returned invalid ID %d", issueNum, created.ID)
+	}
+	return created, nil
+}
+
+// FetchIssueCommentsPaginated fetches all comments on an issue/PR via REST pagination (100 per page).
+func FetchIssueCommentsPaginated(deps Deps, repo string, issueNum int) ([]APIComment, error) {
+	deps = deps.withDefaults()
+	var all []APIComment
+	const maxPages = 200
+	for page := 1; page <= maxPages; page++ {
+		endpoint := fmt.Sprintf("repos/%s/issues/%d/comments?per_page=100", repo, issueNum)
+		if page > 1 {
+			endpoint += "&page=" + strconv.Itoa(page)
+		}
+		out, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", "api", endpoint)
+		if err != nil {
+			return nil, fmt.Errorf("fetch comments on #%d (page %d): %s", issueNum, page, errMsg(err, errOut))
+		}
+		if len(bytes.TrimSpace(out)) == 0 {
+			break
+		}
+		var pageItems []APIComment
+		if err := json.Unmarshal(out, &pageItems); err != nil {
+			return nil, fmt.Errorf("parse comments on #%d (page %d): %w", issueNum, page, err)
+		}
+		all = append(all, pageItems...)
+		if len(pageItems) < 100 {
+			break
+		}
+	}
+	return all, nil
+}
+
+// DeleteIssueCommentREST deletes an issue/PR comment by its numeric REST ID.
+func DeleteIssueCommentREST(deps Deps, repo string, commentID int64) error {
+	deps = deps.withDefaults()
+	if commentID <= 0 {
+		return fmt.Errorf("invalid comment ID %d", commentID)
+	}
+	endpoint := fmt.Sprintf("repos/%s/issues/comments/%d", repo, commentID)
+	_, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", "api", "-X", "DELETE", endpoint)
+	if err != nil {
+		return fmt.Errorf("delete comment %d: %s", commentID, errMsg(err, errOut))
+	}
+	return nil
+}
+
 func fetchIssuesByLabel(deps Deps, repo, label string) ([]Issue, error) {
 	out, errOut, err := deps.Runner.Run(
 		deps.WorkDir, nil, "gh",

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
 	"github.com/LendYourAI/slophound/internal/config"
@@ -51,7 +52,9 @@ func RunReviewPack(args []string, deps board.Deps) int {
 		deps.WorkDir = "."
 	}
 
-	var prArg, explicitRepo, outFile string
+	var prArg, explicitRepo, outFile, nowArg string
+	agentName := "slophound"
+	claimReview := false
 	allowSameUser := false
 	repoDir := deps.WorkDir
 
@@ -63,6 +66,26 @@ func RunReviewPack(args []string, deps board.Deps) int {
 			return 0
 		case arg == "--allow-same-user":
 			allowSameUser = true
+		case arg == "--claim":
+			claimReview = true
+		case arg == "--agent":
+			if i+1 >= len(args) {
+				fmt.Fprintln(deps.Stderr, "slophound review-pack: --agent requires a value")
+				return 2
+			}
+			agentName = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--agent="):
+			agentName = strings.TrimPrefix(arg, "--agent=")
+		case arg == "--now":
+			if i+1 >= len(args) {
+				fmt.Fprintln(deps.Stderr, "slophound review-pack: --now requires a value")
+				return 2
+			}
+			nowArg = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--now="):
+			nowArg = strings.TrimPrefix(arg, "--now=")
 		case arg == "--repo" || arg == "-R":
 			if i+1 >= len(args) {
 				fmt.Fprintf(deps.Stderr, "slophound review-pack: %s requires a value\n", arg)
@@ -108,6 +131,19 @@ func RunReviewPack(args []string, deps board.Deps) int {
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound review-pack: %v\n", err)
 		return 2
+	}
+
+	nowTime := time.Now().UTC()
+	if deps.Now != nil {
+		nowTime = deps.Now().UTC()
+	}
+	if strings.TrimSpace(nowArg) != "" {
+		parsed, pErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(nowArg))
+		if pErr != nil {
+			fmt.Fprintf(deps.Stderr, "slophound review-pack: invalid --now timestamp: %s\n", nowArg)
+			return 2
+		}
+		nowTime = parsed.UTC()
 	}
 
 	if _, isExec := deps.Runner.(board.ExecRunner); isExec {
@@ -157,6 +193,13 @@ func RunReviewPack(args []string, deps board.Deps) int {
 			pr.Number, pr.Author.Login, currentUser,
 		)
 		return 1
+	}
+
+	if claimReview {
+		if _, err := AcquireReviewCASClaim(deps, repo, prNum, currentUser, agentName, nowTime); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound review-pack: %v\n", err)
+			return 1
+		}
 	}
 
 	diffBytes, diffErr, err := deps.Runner.Run(
@@ -376,6 +419,9 @@ func printReviewPackUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: slophound review-pack <pr-number> [options]
 
 Options:
+  --claim              Acquire a 1h CAS review lease before generating the dossier
+  --agent <name>       Agent label recorded in Review-Claimed-By comment (default slophound)
+  --now <ISO8601>      Override current UTC timestamp
   --repo <owner/repo>  Target GitHub repository (defaults to origin remote)
   --repo-dir <dir>     Local repository directory for guardrail check (default '.')
   --out <file>         Write dossier markdown to file instead of stdout

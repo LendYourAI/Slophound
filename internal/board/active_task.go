@@ -259,9 +259,13 @@ func LoadActiveTask(repoDir string) (ActiveTask, bool, error) {
 }
 
 func writeClaimedActiveTask(deps Deps, repo string, iss Issue, branchName string, now time.Time) error {
+	return writeClaimedActiveTaskAt(deps.WorkDir, repo, iss, branchName, now)
+}
+
+func writeClaimedActiveTaskAt(targetDir, repo string, iss Issue, branchName string, now time.Time) error {
 	allowed, protected, criteria := ParseIssueContract(iss.Body)
 	ts := now.UTC().Format(time.RFC3339)
-	return WriteActiveTask(deps.WorkDir, ActiveTask{
+	return WriteActiveTask(targetDir, ActiveTask{
 		Version:            ActiveTaskVersion,
 		Issue:              iss.Number,
 		Title:              iss.Title,

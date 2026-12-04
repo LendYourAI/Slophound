@@ -8,6 +8,8 @@
 .backups/
 .slophound-ledger.json
 .slophound/active-task.json
+.slophound/last-sweep.json
+.slophound/worktrees/
 .phpunit.cache/
 .phpstan-cache/
 
