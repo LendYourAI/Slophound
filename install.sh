@@ -14,7 +14,7 @@ Install the slophound CLI binary from GitHub Releases (with SHA256 verification)
 or fall back to `go install` when no release is published yet.
 
 Options:
-  --version <ver>   Release tag to install (e.g. v0.4.1 or latest; default: latest)
+  --version <ver>   Release tag to install (e.g. v0.5.0-alpha or latest; default: latest)
   --dir <path>      Installation directory (default: $HOME/.local/bin)
   --uninstall       Remove the installed slophound binary from --dir
   -h, --help        Show this help message
