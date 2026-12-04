@@ -168,6 +168,12 @@ func (a *App) Run(args []string) int {
 		return board.RunCLI(rest, a.boardDeps())
 	case "check":
 		return a.runCheck(rest)
+	case "audit":
+		return a.runAudit(rest)
+	case "baseline":
+		return a.runBaseline(rest)
+	case "ui":
+		return a.runUI(rest)
 	case "rules":
 		return a.runRules(rest)
 	case "explain":
@@ -228,6 +234,9 @@ Commands:
   status       Display open task-board issues, remaining TTLs, and PRs awaiting review
   board        Manage local board items (done, export-github)
   check        Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
+  audit        Scan all tracked non-binary files and output a deterministic 0-100 health score
+  baseline     Freeze legacy findings via SHA256 fingerprints (<create|check|status>)
+  ui           Start the read-only local web dashboard bound strictly to 127.0.0.1
   rules        List built-in guardrail rules from the central catalog (--pack, --category, --format)
   explain      Show rationale and Bad-vs-Good examples for a rule ID
   context      Print concise (<350-token) session-resume briefing for current branch and active task

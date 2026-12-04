@@ -38,6 +38,8 @@ Options:
   --format <text|json|github|sarif>
                              Output format (default 'text')
   --sarif-out <path>         Write SARIF 2.1.0 output to confined repo path
+  --baseline <file>          Baseline ratchet file (default '.slophound-baseline.json' if present)
+  --no-baseline              Ignore .slophound-baseline.json and report all findings
   -h, --help                 Show check usage
 `)
 }
@@ -56,6 +58,8 @@ func (a *App) runCheck(args []string) int {
 	ignoreActiveTask := false
 	format := "text"
 	sarifOut := ""
+	baselinePath := ""
+	noBaseline := false
 
 	var allowedSet, protectedSet, heldSet bool
 	var cliAllowed, cliProtected, cliHeld, cliPacks []string
@@ -203,6 +207,15 @@ func (a *App) runCheck(args []string) int {
 			}
 			sarifOut = val
 			i = next
+		case "--baseline":
+			val, next, ok := requireVal(i, arg)
+			if !ok {
+				return 2
+			}
+			baselinePath = val
+			i = next
+		case "--no-baseline":
+			noBaseline = true
 		default:
 			fmt.Fprintf(a.Stderr, "slophound check: unknown option: %s\n", arg)
 			return 2
@@ -318,9 +331,11 @@ func (a *App) runCheck(args []string) int {
 			})
 		}
 		for _, sf := range slop.ScanWithOptions(diffRes, slop.Options{
-			RepoDir:     repoDir,
-			CustomRules: customRules,
-			GlobMatcher: gitdiff.MatchGlob,
+			RepoDir:                 repoDir,
+			CustomRules:             customRules,
+			GlobMatcher:             gitdiff.MatchGlob,
+			MaxFunctionLines:        cfg.MaxFunctionLines,
+			DisableMaxFunctionLines: cfg.MaxFunctionLines == 0,
 		}) {
 			findings = append(findings, Finding{
 				RuleID:   sf.RuleID,
@@ -400,6 +415,12 @@ func (a *App) runCheck(args []string) int {
 				})
 			}
 		}
+	}
+	var bErr error
+	findings, bErr = applyCheckBaseline(repoDir, findings, diffRes, baselinePath, noBaseline)
+	if bErr != nil {
+		fmt.Fprintf(a.Stderr, "slophound check: %v\n", bErr)
+		return 2
 	}
 	ok := len(findings) == 0
 	report := Report{

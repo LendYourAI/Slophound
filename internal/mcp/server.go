@@ -25,6 +25,7 @@ type ToolHandlers struct {
 	PlanCheck   func(args json.RawMessage, workDir string) (string, bool, error)
 	PlanPreview func(args json.RawMessage, workDir string) (string, bool, error)
 	Explain     func(args json.RawMessage, workDir string) (string, bool, error)
+	Audit       func(args json.RawMessage, workDir string) (string, bool, error)
 }
 
 // Config configures the stdio JSON-RPC 2.0 MCP server.
@@ -329,6 +330,8 @@ func dispatchToolCall(name string, args json.RawMessage, cfg Config) (string, bo
 		handler = cfg.Handlers.PlanPreview
 	case "slophound_explain":
 		handler = cfg.Handlers.Explain
+	case "slophound_audit":
+		handler = cfg.Handlers.Audit
 	default:
 		return "", false, fmt.Errorf("unknown tool %q", name)
 	}

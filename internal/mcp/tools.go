@@ -121,5 +121,19 @@ func toolDefinitions() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        "slophound_audit",
+			"description": "Scan all tracked non-binary repository files for secrets, slop, and stack hazards and return a 0-100 health score.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"packs":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Explicit language/surface packs"},
+					"baseline":    map[string]any{"type": "string", "description": "Optional baseline ratchet file path"},
+					"no_baseline": map[string]any{"type": "boolean", "description": "Ignore .slophound-baseline.json"},
+					"format":      map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default json)"},
+					"repo_dir":    map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
+				},
+			},
+		},
 	}
 }

@@ -56,6 +56,7 @@ func (a *App) mcpHandlers() mcp.ToolHandlers {
 		PlanCheck:   a.mcpCallPlanCheck,
 		PlanPreview: a.mcpCallPlanPreview,
 		Explain:     a.mcpCallExplain,
+		Audit:       a.mcpCallAudit,
 	}
 }
 
@@ -286,6 +287,42 @@ func (a *App) mcpCallExplain(raw json.RawMessage, workDir string) (string, bool,
 	return out, isErr, nil
 }
 
+func (a *App) mcpCallAudit(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		Packs      []string `json:"packs"`
+		Baseline   string   `json:"baseline"`
+		NoBaseline bool     `json:"no_baseline"`
+		Format     string   `json:"format"`
+		RepoDir    string   `json:"repo_dir"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid audit arguments: %w", err)
+	}
+	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
+	if err != nil {
+		return "", false, err
+	}
+	cliArgs := []string{"audit", "--repo-dir", targetDir}
+	for _, pk := range p.Packs {
+		if trimmed := strings.TrimSpace(pk); trimmed != "" {
+			cliArgs = append(cliArgs, "--pack", trimmed)
+		}
+	}
+	if strings.TrimSpace(p.Baseline) != "" {
+		cliArgs = append(cliArgs, "--baseline", strings.TrimSpace(p.Baseline))
+	}
+	if p.NoBaseline {
+		cliArgs = append(cliArgs, "--no-baseline")
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = "json"
+	}
+	cliArgs = append(cliArgs, "--format", format)
+	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
+	return out, isErr, nil
+}
+
 func (a *App) mcpCallPlanSubcommand(sub, defaultFormat string, raw json.RawMessage, workDir string) (string, bool, error) {
 	var p struct {
 		File            string `json:"file"`
@@ -331,6 +368,7 @@ Tools exposed:
   slophound_plan_check    Validate a slices.json DAG, sizing, and parallel collisions
   slophound_plan_preview  Render wave schedule table and Mermaid DAG for slices.json
   slophound_explain       Return rationale and Bad-vs-Good examples for a rule ID
+  slophound_audit         Run full-repo audit and return 0-100 health score
 
 Options:
   --repo-dir <dir>   Workspace root directory (default '.')
