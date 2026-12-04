@@ -25,11 +25,25 @@ func (c Config) Validate() error {
 	if _, err := NormalizeBoardMode(c.BoardMode); err != nil {
 		return err
 	}
+	if c.MaxFunctionLines < 0 {
+		return fmt.Errorf("config: max_function_lines must be a non-negative integer")
+	}
 	if strings.TrimSpace(c.MinVersion) != "" {
 		if _, err := ParseSemver(c.MinVersion); err != nil {
 			return fmt.Errorf("config: min_version %w", err)
 		}
 	}
+	return nil
+}
+
+func applyMaxFunctionLines(cfg *Config, raw *int) error {
+	if raw == nil {
+		return nil
+	}
+	if *raw < 0 {
+		return fmt.Errorf("config: max_function_lines must be a non-negative integer")
+	}
+	cfg.MaxFunctionLines = *raw
 	return nil
 }
 
