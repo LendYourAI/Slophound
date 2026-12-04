@@ -1,7 +1,12 @@
 package cli
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -138,5 +143,152 @@ func TestCLIUninstallDryRunAndValidation(t *testing.T) {
 	}
 	if _, err := os.Stat(dummy); err != nil {
 		t.Fatalf("dry-run deleted dummy binary: %v", err)
+	}
+}
+
+func buildCLITestTarGz(t *testing.T, name string, data []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gzw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gzw)
+	hdr := &tar.Header{
+		Name:     name,
+		Mode:     0o755,
+		Size:     int64(len(data)),
+		Typeflag: tar.TypeReg,
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestUpdateAndUpgradePrereleaseFlags(t *testing.T) {
+	newBin := []byte("#!/bin/sh\necho slophound 0.5.0-alpha\n")
+	archive := buildCLITestTarGz(t, "slophound", newBin)
+	sum := sha256.Sum256(archive)
+	checksums := fmt.Sprintf("%s  slophound_0.5.0-alpha_linux_amd64.tar.gz\n", hex.EncodeToString(sum[:]))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/LendYourAI/slophound/releases/latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v0.4.1"}`))
+		case "/repos/LendYourAI/slophound/releases":
+			if r.URL.Query().Get("per_page") != "20" {
+				t.Errorf("expected per_page=20, got %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[
+				{"tag_name":"v0.6.0-draft","draft":true,"prerelease":true},
+				{"tag_name":"v0.5.0-alpha","draft":false,"prerelease":true},
+				{"tag_name":"v0.4.1","draft":false,"prerelease":false}
+			]`))
+		case "/LendYourAI/slophound/releases/download/v0.5.0-alpha/checksums.txt":
+			_, _ = w.Write([]byte(checksums))
+		case "/LendYourAI/slophound/releases/download/v0.5.0-alpha/slophound_0.5.0-alpha_linux_amd64.tar.gz":
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Default upgrade --check stays on stable v0.4.1.
+	var out, errBuf bytes.Buffer
+	app := NewApp(&out, &errBuf)
+	rc := app.runUpgradeWithOptions([]string{"--check"}, upgrade.Options{
+		CurrentVersion:  "0.4.1",
+		HTTPClient:      srv.Client(),
+		APIBaseURL:      srv.URL,
+		DownloadBaseURL: srv.URL,
+	})
+	if rc != 0 || !strings.Contains(out.String(), "up to date (latest 0.4.1)") {
+		t.Fatalf("upgrade --check rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+
+	// 2. upgrade --pre --check resolves v0.5.0-alpha (skipping draft).
+	out.Reset()
+	errBuf.Reset()
+	rc = app.runUpgradeWithOptions([]string{"--pre", "--check"}, upgrade.Options{
+		CurrentVersion:  "0.4.1",
+		HTTPClient:      srv.Client(),
+		APIBaseURL:      srv.URL,
+		DownloadBaseURL: srv.URL,
+	})
+	if rc != 0 || !strings.Contains(out.String(), "0.4.1 -> 0.5.0-alpha (v0.5.0-alpha)") {
+		t.Fatalf("upgrade --pre --check rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+
+	// 3. upgrade --prerelease upgrades binary to 0.5.0-alpha.
+	exePath := filepath.Join(t.TempDir(), "slophound")
+	if err := os.WriteFile(exePath, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	rc = app.runUpgradeWithOptions([]string{"--prerelease"}, upgrade.Options{
+		CurrentVersion:  "0.4.1",
+		GOOS:            "linux",
+		GOARCH:          "amd64",
+		ExecPath:        exePath,
+		HTTPClient:      srv.Client(),
+		APIBaseURL:      srv.URL,
+		DownloadBaseURL: srv.URL,
+	})
+	if rc != 0 || !strings.Contains(out.String(), "Upgraded slophound 0.4.1 -> 0.5.0-alpha") {
+		t.Fatalf("upgrade --prerelease rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+
+	// 4. update --pre --check resolves v0.5.0-alpha without modifying repo.
+	repo := initCLIRepo(t)
+	writeFileCLI(t, repo, ".slophound.json", `{"version":1}`)
+	out.Reset()
+	errBuf.Reset()
+	rc = app.runUpdateWithOptions([]string{"--pre", "--check", "--repo-dir", repo}, upgrade.Options{
+		CurrentVersion:  "0.4.1",
+		HTTPClient:      srv.Client(),
+		APIBaseURL:      srv.URL,
+		DownloadBaseURL: srv.URL,
+	})
+	if rc != 0 || !strings.Contains(out.String(), "0.4.1 -> 0.5.0-alpha") {
+		t.Fatalf("update --pre --check rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".agents", ".slophound-manifest.json")); !os.IsNotExist(err) {
+		t.Fatalf("update --pre --check must not sync repo")
+	}
+
+	// 5. update --prerelease upgrades binary and invokes sync callback with updated=true.
+	exePath2 := filepath.Join(t.TempDir(), "slophound")
+	if err := os.WriteFile(exePath2, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	syncCalled := false
+	syncUpdated := false
+	out.Reset()
+	errBuf.Reset()
+	rc = app.runUpdateWithOptions([]string{"--prerelease", "--repo-dir", repo}, upgrade.Options{
+		CurrentVersion:  "0.4.1",
+		GOOS:            "linux",
+		GOARCH:          "amd64",
+		ExecPath:        exePath2,
+		HTTPClient:      srv.Client(),
+		APIBaseURL:      srv.URL,
+		DownloadBaseURL: srv.URL,
+		RunSync: func(dir string, updated bool, path string) int {
+			syncCalled = true
+			syncUpdated = updated
+			return 0
+		},
+	})
+	if rc != 0 || !syncCalled || !syncUpdated {
+		t.Fatalf("update --prerelease rc=%d syncCalled=%v syncUpdated=%v out=%q err=%q", rc, syncCalled, syncUpdated, out.String(), errBuf.String())
 	}
 }

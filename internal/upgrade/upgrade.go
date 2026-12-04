@@ -29,9 +29,10 @@ var validTagRe = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 
 // Options configures `slophound upgrade` behavior and injectable test hooks.
 type Options struct {
-	CurrentVersion  string
-	TargetVersion   string
-	CheckOnly       bool
+	CurrentVersion    string
+	TargetVersion     string
+	IncludePrerelease bool
+	CheckOnly         bool
 	Sync            bool
 	RepoDir         string
 	GOOS            string
@@ -239,7 +240,12 @@ func resolveReleaseTag(opts Options) (tag string, cleanVer string, pinned bool, 
 		return "v" + clean, clean, true, nil
 	}
 
-	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(opts.APIBaseURL, "/"), opts.Repo)
+	baseAPI := strings.TrimRight(opts.APIBaseURL, "/")
+	if opts.IncludePrerelease {
+		return resolvePrereleaseTag(opts.HTTPClient, baseAPI, opts.Repo)
+	}
+
+	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", baseAPI, opts.Repo)
 	raw, err := httpGetBytes(opts.HTTPClient, apiURL, "application/vnd.github+json", maxMetadataBytes)
 	if err != nil {
 		return "", "", false, fmt.Errorf("query latest release: %w", err)
@@ -259,6 +265,47 @@ func resolveReleaseTag(opts Options) (tag string, cleanVer string, pinned bool, 
 	}
 	clean := sv.String()
 	return payload.TagName, clean, false, nil
+}
+
+func resolvePrereleaseTag(client *http.Client, baseAPI, repo string) (tag string, cleanVer string, pinned bool, err error) {
+	apiURL := fmt.Sprintf("%s/repos/%s/releases?per_page=20", baseAPI, repo)
+	raw, err := httpGetBytes(client, apiURL, "application/vnd.github+json", maxMetadataBytes)
+	if err != nil {
+		return "", "", false, fmt.Errorf("query releases: %w", err)
+	}
+	var releases []struct {
+		TagName string `json:"tag_name"`
+		Draft   bool   `json:"draft"`
+	}
+	if err := json.Unmarshal(raw, &releases); err != nil {
+		return "", "", false, fmt.Errorf("parse releases response: %w", err)
+	}
+
+	bestTag := ""
+	var bestSV config.Semver
+	found := false
+	for _, rel := range releases {
+		if rel.Draft {
+			continue
+		}
+		candidate := strings.TrimSpace(rel.TagName)
+		if candidate == "" || ValidateVersionSpec(candidate) != nil {
+			continue
+		}
+		sv, parseErr := config.ParseSemver(candidate)
+		if parseErr != nil {
+			continue
+		}
+		if !found || config.CompareSemver(sv, bestSV) > 0 {
+			bestTag = candidate
+			bestSV = sv
+			found = true
+		}
+	}
+	if !found {
+		return "", "", false, fmt.Errorf("no valid non-draft releases found")
+	}
+	return bestTag, bestSV.String(), false, nil
 }
 
 func isUpToDate(current, targetClean string, pinned bool) bool {
