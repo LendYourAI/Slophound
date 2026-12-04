@@ -118,16 +118,16 @@ jobs:
 <details>
 <summary><strong>Supported IDEs, Agent Harnesses &amp; Models</strong></summary>
 
-All adapters share the universal `AGENTS.md` contract, `.agents/skills/` playbooks (`shape-plan`, `create-tasks`, `task-board-claim`, `slice-spec-and-verify`, `independent-pr-review`), `.agents/personas/`, and `slophound mcp` stdio JSON-RPC 2.0 tools (`slophound_check`, `slophound_context`, `slophound_status`, `slophound_doctor`, `slophound_review_pack`, `slophound_review_gate`, `slophound_plan_check`, `slophound_plan_preview`).
+All adapters share the universal `AGENTS.md` contract, `.agents/skills/` playbooks (`shape-plan`, `create-tasks`, `task-board-claim`, `slice-spec-and-verify`, `independent-pr-review`), `.agents/personas/`, and `slophound mcp` stdio JSON-RPC 2.0 tools (`slophound_check`, `slophound_status`, `slophound_doctor`, `slophound_context`, `slophound_review_pack`, `slophound_review_gate`, `slophound_plan_check`, `slophound_plan_preview`, `slophound_explain`, `slophound_audit`).
 
 | Agent / IDE / Runtime | Auto-Generated Adapters &amp; Hooks | Supported Models &amp; Transports |
 |---|---|---|
 | **Claude Code** | `CLAUDE.md`, `.claude/agents/*`, `.claude/settings.json` (`--dirty` hooks), `.mcp.json` | Claude models via CLI, desktop, or MCP stdio |
-| **Cursor** | `.cursor/rules/slophound.mdc`, `.cursor/mcp.json`, `.cursor/hooks.json` | Any Cursor-hosted or BYO model + MCP stdio |
+| **Cursor** | `.cursor/rules/slophound.mdc`, `.cursor/mcp.json` | Any Cursor-hosted or BYO model + MCP stdio |
 | **Windsurf** | `.windsurf/rules/slophound.md`, `AGENTS.md`, `.agents/skills/` | Any Windsurf Cascade model + MCP stdio |
 | **GitHub Copilot / VS Code** | `.github/copilot-instructions.md`, `.vscode/mcp.json`, `AGENTS.md` | VS Code / JetBrains Copilot models + MCP stdio |
 | **Google Antigravity** | `AGENTS.md`, `.agents/skills/`, `.agents/personas/`, MCP stdio | Multi-model agent sessions via MCP stdio |
-| **Gemini CLI** | `GEMINI.md`, `.gemini/settings.json` (`slophound check --dirty` + MCP) | Gemini models via terminal CLI |
+| **Gemini CLI** | `GEMINI.md`, `mcpServers.slophound` in `.gemini/settings.json` | Gemini models via terminal CLI |
 | **OpenAI Codex** | `AGENTS.md`, `.agents/skills/`, `.agents/personas/` | Codex CLI, cloud, or IDE sandboxes |
 | **Cline / Roo / Kilo** | `.clinerules/slophound.md`, `.roo/rules/slophound.md`, `.kilocode/rules/slophound.md` | Hosted APIs or local open-weight endpoints |
 | **Continue.dev (Ollama / LM Studio / vLLM)** | `.continue/rules/slophound.md`, `AGENTS.md`, MCP stdio | Self-hosted open-weight models + APIs |
@@ -240,7 +240,7 @@ Exit codes across all commands: `0` pass, `1` guardrail or validation failure, `
 | `check` | `slophound check [--dirty] [--staged] [--base <ref>] [--head <ref>] [--range <a..b>] [--pack <name>] [--format text\|json\|github\|sarif] [--sarif-out <path>]` | Run diff, path/symlink/rename, `no_node`, `min_version`, secret, anti-slop, supply-chain, `SLOP-CONFIG-WEAKEN`, `custom_rules`, and pack checks. |
 | `claim` / `sweep` | `slophound claim (<N> \| --next) [--worktree [<dir>]] [--resume] [--local]` / `slophound sweep [--dry-run]` | Sweep expired leases, promote unblocked waves, acquire CAS claim locks, and check out `&lt;type&gt;/&lt;N&gt;-&lt;slug&gt;` or an isolated worktree. |
 | `board` | `slophound board <done\|export-github\|cleanup-worktrees> [--dry-run] [--local]` | Complete local tasks, export `.slophound/board.json` to GitHub, or prune closed-issue git worktrees (`cleanup-worktrees`). |
-| `quick` / `context` | `slophound quick <title> [--type feat\|fix\|...] [--slug <slug>] [--local]` / `slophound context [--repo-dir <dir>] [--format text\|json]` | Create and claim a quick task (`quick`) or print a `&lt;350`-token resume briefing (`context`). |
+| `quick` / `context` | `slophound quick "<title>" [--type feat\|fix\|...] [--allow <glob>] [--local]` / `slophound context [--repo-dir <dir>] [--format text\|json]` | Create and claim a quick task (`quick`) or print a `&lt;350`-token resume briefing (`context`). |
 | `ping` / `pause` / `status` | `slophound ping <N> [note...]` / `slophound pause <N> --completed ... --next ... --verification ...` / `slophound status [--local]` | Extend active `3h` leases, pause for `6h` with handoff notes, or inspect active issues, TTLs, and PRs. |
 | `plan` | `slophound plan <init\|check\|preview\|apply\|unblock> [<slices.json>] [--local] [--dry-run] [--out-map <file>]` | Scaffold `slices.json`, detect `PLAN-WAVE-COLLISION` and cycles, render Mermaid DAGs, publish issues, and promote waves. |
 | `pr-meta` | `slophound pr-meta --title <title> --branch <branch> [--body-file <file>]` | Validate branch name, conventional title, issue link, `## Summary`, `## Verification`, `ui_paths` evidence, and `CODEOWNERS`. |
@@ -249,7 +249,7 @@ Exit codes across all commands: `0` pass, `1` guardrail or validation failure, `
 | `contract` / `verify` | `slophound contract <parse\|validate>` / `slophound verify <init\|record\|check>` | Validate task contracts/DAGs and track invariant-to-test verification ledgers. |
 | `hook` / `sync` / `doctor` | `slophound hook <install\|uninstall\|status> [--all]` / `slophound sync [--dry-run] [--force] <dir>` / `slophound doctor` | Manage git/IDE hooks, sync embedded skills/adapters, or diagnose git, `gh`, config, hooks, and manifest drift. |
 | `update` / `upgrade` | `slophound update [--check] [--pre\|--prerelease] [--no-sync] [--version <tag\|latest>]` / `slophound upgrade [--check] [--pre\|--prerelease] [--sync]` | SHA256-verified binary upgrade (including `--pre` prereleases) and repository sync (`update`). |
-| `deinit` / `uninstall` / `version` | `slophound deinit [--dry-run] [--purge]` / `slophound uninstall [--dry-run] [--no-path]` / `slophound version` | Remove Slophound files/hooks cleanly, uninstall the binary, or print CLI version (`-V`, `-h`). |
+| `deinit` / `uninstall` / `version` | `slophound deinit [--dry-run] [--purge]` / `slophound uninstall [--yes\|-y] [--dry-run]` / `slophound version` | Remove Slophound files/hooks cleanly, uninstall the binary, or print CLI version (`-V`, `-h`). |
 
 </details>
 
