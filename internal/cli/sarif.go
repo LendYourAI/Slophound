@@ -286,7 +286,7 @@ func sarifFallbackURI(repoDir string) string {
 }
 
 func normalizeSARIFURI(pathStr, fallback string) string {
-	norm := strings.TrimSpace(filepath.ToSlash(pathStr))
+	norm := strings.ReplaceAll(strings.TrimSpace(pathStr), "\\", "/")
 	for strings.HasPrefix(norm, "./") {
 		norm = strings.TrimPrefix(norm, "./")
 	}
