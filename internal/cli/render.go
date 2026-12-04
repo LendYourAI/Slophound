@@ -10,6 +10,18 @@ import (
 	"strings"
 )
 
+func (a *App) renderCheckReport(repoDir string, report Report, format, sarifOut string) error {
+	if sarifOut != "" {
+		if err := writeSARIFFile(repoDir, sarifOut, report); err != nil {
+			return err
+		}
+	}
+	if format == "sarif" {
+		return a.renderSARIF(report, repoDir)
+	}
+	return a.renderReport(report, format)
+}
+
 func (a *App) renderReport(report Report, format string) error {
 	switch format {
 	case "text":
@@ -19,6 +31,8 @@ func (a *App) renderReport(report Report, format string) error {
 		return a.renderJSON(report)
 	case "github":
 		return a.renderGitHub(report)
+	case "sarif":
+		return a.renderSARIF(report, a.WorkDir)
 	default:
 		return fmt.Errorf("unsupported format %q", format)
 	}

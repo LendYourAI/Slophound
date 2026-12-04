@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -885,5 +886,123 @@ func TestCLIMCPExplainBridge(t *testing.T) {
 	}
 	if !strings.Contains(lines[5], `"isError":true`) || !strings.Contains(lines[5], "unknown rule") || strings.Contains(lines[5], "Usage: slophound explain") {
 		t.Fatalf("expected isError:true unknown rule (not usage text) for --help rule_id, got: %s", lines[5])
+	}
+}
+
+func TestCheckFormatSARIFAndSarifOut(t *testing.T) {
+	dir := initCLIRepo(t)
+	writeFileCLI(t, dir, "go.mod", "module example.com/sarif\n\ngo 1.21\n")
+	writeFileCLI(t, dir, "src/main.go", "package main\n")
+	runGitCLI(t, dir, "add", "-A")
+	runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+	secretTok := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+	writeFileCLI(t, dir, "src/leak.go", "package main\nvar tok = \""+secretTok+"\"\n")
+	runGitCLI(t, dir, "add", "--", "src/leak.go")
+
+	t.Run("format_sarif_stdout_no_secret_leak", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errBuf}
+		code := app.Run([]string{"check", "--repo-dir", dir, "--staged", "--format", "sarif"})
+		if code != 1 {
+			t.Fatalf("code = %d, want 1 (stderr=%s)", code, errBuf.String())
+		}
+		got := out.String()
+		if strings.Contains(got, secretTok) {
+			t.Fatalf("SARIF stdout leaked raw secret!")
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("invalid SARIF JSON: %v\n%s", err, got)
+		}
+		if doc["version"] != "2.1.0" {
+			t.Fatalf("version = %v, want 2.1.0", doc["version"])
+		}
+	})
+
+	t.Run("format_github_plus_sarif_out_simultaneous", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errBuf}
+		code := app.Run([]string{
+			"check",
+			"--repo-dir", dir,
+			"--staged",
+			"--format", "github",
+			"--sarif-out", "reports/slophound.sarif",
+		})
+		if code != 1 {
+			t.Fatalf("code = %d, want 1 (stderr=%s)", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "::error file=src/leak.go,line=2,title=[github-token]::") {
+			t.Fatalf("expected github annotation on stdout, got: %s", out.String())
+		}
+		sarifBytes, err := os.ReadFile(filepath.Join(dir, "reports", "slophound.sarif"))
+		if err != nil {
+			t.Fatalf("read sarif-out file: %v", err)
+		}
+		if strings.Contains(string(sarifBytes), secretTok) {
+			t.Fatalf("sarif-out file leaked raw secret!")
+		}
+		if !strings.Contains(string(sarifBytes), `"security-severity": "9.5"`) {
+			t.Fatalf("expected security-severity in sarif-out file:\n%s", string(sarifBytes))
+		}
+	})
+
+	t.Run("sarif_out_rejects_traversal_and_symlinks", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errBuf}
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--staged", "--sarif-out", "../escape.sarif"}); code != 2 {
+			t.Fatalf("traversal code = %d, want 2 (stderr=%s)", code, errBuf.String())
+		}
+		outside := t.TempDir()
+		linkPath := filepath.Join(dir, "bad-link.sarif")
+		if err := os.Symlink(filepath.Join(outside, "victim.sarif"), linkPath); err == nil {
+			out.Reset()
+			errBuf.Reset()
+			if code := app.Run([]string{"check", "--repo-dir", dir, "--staged", "--sarif-out", "bad-link.sarif"}); code != 2 {
+				t.Fatalf("symlink --sarif-out code = %d, want 2 (stderr=%s)", code, errBuf.String())
+			}
+		}
+	})
+}
+
+func TestActionYMLUploadSARIFContract(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "action.yml"))
+	if err != nil {
+		t.Fatalf("read action.yml: %v", err)
+	}
+	body := string(raw)
+	for _, want := range []string{
+		"upload-sarif:",
+		"default: 'false'",
+		"sarif-file:",
+		"default: 'slophound.sarif'",
+		"INPUT_UPLOAD_SARIF:",
+		"INPUT_SARIF_FILE:",
+		"--sarif-out",
+		"id: upload_sarif",
+		"always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-file) != ''",
+		"github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6",
+		"actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("action.yml missing %q", want)
+		}
+	}
+
+	usesRe := regexp.MustCompile(`(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)`)
+	shaRe := regexp.MustCompile(`@[0-9a-f]{40}$`)
+	matches := usesRe.FindAllStringSubmatch(body, -1)
+	if len(matches) < 2 {
+		t.Fatalf("expected at least 2 SHA-pinned uses: entries in action.yml, got %d", len(matches))
+	}
+	for _, m := range matches {
+		if !shaRe.MatchString(m[1]) {
+			t.Fatalf("action.yml uses unpinned action %q", m[1])
+		}
 	}
 }
