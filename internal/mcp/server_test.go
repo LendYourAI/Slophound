@@ -54,6 +54,9 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 			ReviewGate: func(args json.RawMessage, workDir string) (string, bool, error) {
 				return "gate ok", true, nil
 			},
+			Explain: func(args json.RawMessage, workDir string) (string, bool, error) {
+				return "Rule: GO-PROD-PANIC", false, nil
+			},
 		},
 	})
 	if err != nil {
@@ -89,7 +92,7 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 	if parsed[7].Error != nil || string(parsed[7].ID) != "2" {
 		t.Fatalf("expected ping response id=2 (notification must be silent), got %s", rawResps[7])
 	}
-	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_context") || !strings.Contains(rawResps[8], "slophound_review_gate") || !strings.Contains(rawResps[8], "slophound_plan_check") || !strings.Contains(rawResps[8], "slophound_plan_preview") {
+	if !strings.Contains(rawResps[8], "slophound_check") || !strings.Contains(rawResps[8], "slophound_context") || !strings.Contains(rawResps[8], "slophound_review_gate") || !strings.Contains(rawResps[8], "slophound_plan_check") || !strings.Contains(rawResps[8], "slophound_plan_preview") || !strings.Contains(rawResps[8], "slophound_explain") {
 		t.Fatalf("tools/list missing expected tools: %s", rawResps[8])
 	}
 	if !strings.Contains(rawResps[9], "slophound check: PASS") || !strings.Contains(rawResps[9], `"isError":false`) {
@@ -103,6 +106,33 @@ func TestServeStdioProtocolLifecycleAndErrors(t *testing.T) {
 	}
 	if parsed[12].Error == nil || parsed[12].Error.Code != -32601 {
 		t.Fatalf("expected -32601 for unknown method, got %+v", parsed[12].Error)
+	}
+}
+
+func TestServeStdioExplainToolDispatch(t *testing.T) {
+	inLines := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"GO-PROD-PANIC"}}}`,
+	}
+	var out, errBuf bytes.Buffer
+	err := ServeStdio(strings.NewReader(strings.Join(inLines, "\n")+"\n"), &out, &errBuf, Config{
+		Version: "0.4.1-test",
+		WorkDir: t.TempDir(),
+		Handlers: ToolHandlers{
+			Explain: func(args json.RawMessage, _ string) (string, bool, error) {
+				var p struct {
+					RuleID string `json:"rule_id"`
+				}
+				_ = json.Unmarshal(args, &p)
+				return "explained:" + p.RuleID, false, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ServeStdio returned error: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, `"isError":false`) || !strings.Contains(got, "explained:GO-PROD-PANIC") {
+		t.Fatalf("unexpected slophound_explain response: %s", got)
 	}
 }
 

@@ -109,5 +109,17 @@ func toolDefinitions() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        "slophound_explain",
+			"description": "Return rationale, severity, pack, and Bad-vs-Good examples for a Slophound rule ID.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"rule_id"},
+				"properties": map[string]any{
+					"rule_id": map[string]any{"type": "string", "description": "Slophound rule ID (e.g. GO-PROD-PANIC, SLOP-STUB, path-safety)"},
+					"format":  map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Output format (default text)"},
+				},
+			},
+		},
 	}
 }

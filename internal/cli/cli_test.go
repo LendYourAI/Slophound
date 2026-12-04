@@ -83,7 +83,7 @@ func TestVersionHelpAndAllCommandsWired(t *testing.T) {
 	}
 	allCmds := []string{
 		"init", "sweep", "claim", "quick", "ping", "pause", "status", "board",
-		"check", "context", "pr-meta", "review", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
+		"check", "rules", "explain", "context", "pr-meta", "review", "review-pack", "review-gate", "mcp", "contract", "plan", "verify",
 		"sync", "deinit", "remove", "hook", "doctor", "update", "upgrade", "self-update", "uninstall", "self-uninstall",
 	}
 	for _, cmd := range allCmds {
@@ -766,4 +766,124 @@ func TestCheckZeroConfigNextJSGoAndDirtyFlags(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRulesAndExplainCLI(t *testing.T) {
+	t.Run("rules_text_and_filters", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errBuf}
+		if code := app.Run([]string{"rules"}); code != 0 {
+			t.Fatalf("rules code = %d, want 0 (err=%s)", code, errBuf.String())
+		}
+		got := out.String()
+		for _, want := range []string{"GO-PROD-PANIC", "SLOP-DUP-BLOCK", "DEP-LOCKFILE-DRIFT", "Showing "} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("rules output missing %q:\n%s", want, got)
+			}
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		if code := app.Run([]string{"rules", "--pack", "go", "--format", "json"}); code != 0 {
+			t.Fatalf("rules --pack go json code = %d, want 0 (err=%s)", code, errBuf.String())
+		}
+		var rep rulesReport
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid rules JSON: %v\n%s", err, out.String())
+		}
+		if rep.Count != 4 || len(rep.Rules) != 4 {
+			t.Fatalf("expected 4 go rules, got count=%d len=%d", rep.Count, len(rep.Rules))
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		if code := app.Run([]string{"rules", "--pack", "none", "--format", "json"}); code != 0 {
+			t.Fatalf("rules empty json code = %d, want 0", code)
+		}
+		if !strings.Contains(out.String(), `"rules": []`) {
+			t.Fatalf("expected non-null empty rules slice, got: %s", out.String())
+		}
+	})
+
+	t.Run("explain_text_json_and_errors", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errBuf}
+		if code := app.Run([]string{"explain", "GO-PROD-PANIC"}); code != 0 {
+			t.Fatalf("explain code = %d, want 0 (err=%s)", code, errBuf.String())
+		}
+		got := out.String()
+		for _, want := range []string{"Rule:", "GO-PROD-PANIC", "Rationale:", "Bad Example:", "Good Example:"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("explain output missing %q:\n%s", want, got)
+			}
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		if code := app.Run([]string{"explain", "slop-dup-block", "--format", "json"}); code != 0 {
+			t.Fatalf("explain json code = %d, want 0 (err=%s)", code, errBuf.String())
+		}
+		var rulePayload map[string]any
+		if err := json.Unmarshal(out.Bytes(), &rulePayload); err != nil {
+			t.Fatalf("invalid explain JSON: %v\n%s", err, out.String())
+		}
+		if rulePayload["id"] != "SLOP-DUP-BLOCK" {
+			t.Fatalf("expected SLOP-DUP-BLOCK in JSON, got %v", rulePayload["id"])
+		}
+
+		for _, badArgs := range [][]string{
+			{"rules", "--format", "xml"},
+			{"rules", "--pack"},
+			{"rules", "unexpected"},
+			{"explain"},
+			{"explain", "UNKNOWN-RULE-ID"},
+			{"explain", "GO-PROD-PANIC", "--format", "xml"},
+			{"explain", "GO-PROD-PANIC", "extra"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if code := app.Run(badArgs); code != 2 {
+				t.Fatalf("args=%v got code=%d, want 2 (out=%s err=%s)", badArgs, code, out.String(), errBuf.String())
+			}
+		}
+	})
+}
+
+func TestCLIMCPExplainBridge(t *testing.T) {
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"DEP-UNTRUSTED-SOURCE"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"GO-PROD-PANIC","format":"json"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"slophound_explain","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"NO-SUCH-RULE"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"slophound_explain","arguments":{"rule_id":"--help"}}}`,
+	}, "\n") + "\n"
+
+	var out, errBuf bytes.Buffer
+	app := &App{Stdin: strings.NewReader(reqs), Stdout: &out, Stderr: &errBuf, WorkDir: t.TempDir()}
+	if code := app.Run([]string{"mcp"}); code != 0 {
+		t.Fatalf("mcp code=%d err=%s", code, errBuf.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 6 {
+		t.Fatalf("got %d responses, want 6:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], "slophound_explain") {
+		t.Fatalf("tools/list missing slophound_explain: %s", lines[0])
+	}
+	if !strings.Contains(lines[1], `"isError":false`) || !strings.Contains(lines[1], "DEP-UNTRUSTED-SOURCE") {
+		t.Fatalf("slophound_explain text failed: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `"isError":false`) || !strings.Contains(lines[2], `\"id\": \"GO-PROD-PANIC\"`) {
+		t.Fatalf("slophound_explain json failed: %s", lines[2])
+	}
+	if !strings.Contains(lines[3], `-32602`) || !strings.Contains(lines[3], "rule_id is required") {
+		t.Fatalf("expected -32602 for missing rule_id, got: %s", lines[3])
+	}
+	if !strings.Contains(lines[4], `"isError":true`) || !strings.Contains(lines[4], "unknown rule") {
+		t.Fatalf("expected isError:true for unknown rule_id, got: %s", lines[4])
+	}
+	if !strings.Contains(lines[5], `"isError":true`) || !strings.Contains(lines[5], "unknown rule") || strings.Contains(lines[5], "Usage: slophound explain") {
+		t.Fatalf("expected isError:true unknown rule (not usage text) for --help rule_id, got: %s", lines[5])
+	}
 }

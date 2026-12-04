@@ -168,6 +168,10 @@ func (a *App) Run(args []string) int {
 		return board.RunCLI(rest, a.boardDeps())
 	case "check":
 		return a.runCheck(rest)
+	case "rules":
+		return a.runRules(rest)
+	case "explain":
+		return a.runExplain(rest)
 	case "context":
 		return a.runContext(rest)
 	case "pr-meta":
@@ -224,6 +228,8 @@ Commands:
   status       Display open task-board issues, remaining TTLs, and PRs awaiting review
   board        Manage local board items (done, export-github)
   check        Run diff, path/symlink/rename, no-node, secret, anti-slop, and stack-pack guardrails
+  rules        List built-in guardrail rules from the central catalog (--pack, --category, --format)
+  explain      Show rationale and Bad-vs-Good examples for a rule ID
   context      Print concise (<350-token) session-resume briefing for current branch and active task
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate
