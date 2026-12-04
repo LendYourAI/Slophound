@@ -55,6 +55,7 @@ func (a *App) mcpHandlers() mcp.ToolHandlers {
 		ReviewGate:  a.mcpCallReviewGate,
 		PlanCheck:   a.mcpCallPlanCheck,
 		PlanPreview: a.mcpCallPlanPreview,
+		Explain:     a.mcpCallExplain,
 	}
 }
 
@@ -265,6 +266,26 @@ func (a *App) mcpCallPlanPreview(raw json.RawMessage, workDir string) (string, b
 	return a.mcpCallPlanSubcommand("preview", "markdown", raw, workDir)
 }
 
+func (a *App) mcpCallExplain(raw json.RawMessage, workDir string) (string, bool, error) {
+	var p struct {
+		RuleID string `json:"rule_id"`
+		Format string `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", false, fmt.Errorf("invalid explain arguments: %w", err)
+	}
+	ruleID := strings.TrimSpace(p.RuleID)
+	if ruleID == "" {
+		return "", false, fmt.Errorf("rule_id is required")
+	}
+	format := strings.TrimSpace(p.Format)
+	if format == "" {
+		format = "text"
+	}
+	out, isErr := a.runSubCommandForMCP(workDir, []string{"explain", ruleID, "--format", format})
+	return out, isErr, nil
+}
+
 func (a *App) mcpCallPlanSubcommand(sub, defaultFormat string, raw json.RawMessage, workDir string) (string, bool, error) {
 	var p struct {
 		File            string `json:"file"`
@@ -309,6 +330,7 @@ Tools exposed:
   slophound_review_gate   Evaluate bounded 3-round PR approval gate
   slophound_plan_check    Validate a slices.json DAG, sizing, and parallel collisions
   slophound_plan_preview  Render wave schedule table and Mermaid DAG for slices.json
+  slophound_explain       Return rationale and Bad-vs-Good examples for a rule ID
 
 Options:
   --repo-dir <dir>   Workspace root directory (default '.')
