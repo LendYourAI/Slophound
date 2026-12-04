@@ -15,11 +15,18 @@ type Finding struct {
 	Message  string
 }
 
+// DefaultMaxFunctionLines is the default maximum line count for a newly added function.
+const DefaultMaxFunctionLines = 150
+
 // Options configures ScanWithOptions behavior.
 type Options struct {
 	RepoDir     string
 	CustomRules []CustomRuleSpec
 	GlobMatcher func(glob, path string) bool
+	// MaxFunctionLines sets the SLOP-MEGA-FUNC threshold; values <= 0 default to 150
+	// unless DisableMaxFunctionLines is true.
+	MaxFunctionLines        int
+	DisableMaxFunctionLines bool
 }
 
 var (
@@ -93,6 +100,10 @@ func ScanWithOptions(res *gitdiff.DiffResult, opts Options) []Finding {
 	findings := ScanLinesWithRepo(res.AddedLines, opts.RepoDir)
 	findings = append(findings, scanConfigTamper(res.AddedLines, opts.RepoDir)...)
 	findings = append(findings, scanCustomRules(res.AddedLines, opts)...)
+	findings = append(findings, scanDuplicateBlocks(res.AddedLines, opts.RepoDir)...)
+	findings = append(findings, scanMegaFunctions(res.AddedLines, opts)...)
+	findings = append(findings, scanLockfileDrift(res, opts.RepoDir)...)
+	findings = append(findings, scanUntrustedDepSources(res.AddedLines, opts.RepoDir)...)
 	return findings
 }
 

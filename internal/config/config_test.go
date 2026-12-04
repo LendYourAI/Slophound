@@ -13,7 +13,7 @@ func TestLoadDefaultsWhenMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load missing file failed: %v", err)
 	}
-	if cfg.Version != 1 || cfg.MaxFiles != 40 || cfg.MaxChangedLines != 1200 {
+	if cfg.Version != 1 || cfg.MaxFiles != 40 || cfg.MaxChangedLines != 1200 || cfg.MaxFunctionLines != 150 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	if cfg.LeaseTTLHours != 3 || cfg.QuotaPauseTTLHours != 6 {
@@ -93,6 +93,7 @@ func TestLoadRejectsMalformedAndUnsafeConfigs(t *testing.T) {
 		{name: "trailing_garbage", body: `{"version":1}{"extra":2}`},
 		{name: "zero_max_files", body: `{"max_files": 0}`},
 		{name: "negative_max_lines", body: `{"max_changed_lines": -5}`},
+		{name: "negative_max_function_lines", body: `{"max_function_lines": -1}`},
 		{name: "dotdot_allowed", body: `{"allowed_paths": ["../secrets/**"]}`},
 		{name: "nested_dotdot_protected", body: `{"protected_paths": ["src/../../etc/passwd"]}`},
 		{name: "leading_slash_held", body: `{"held_paths": ["/etc/**"]}`},
@@ -305,6 +306,44 @@ func TestDetectCodeRootsAndInitConfigForDir(t *testing.T) {
 		cfg := InitConfigForDir(dir, []string{"go"})
 		if !reflect.DeepEqual(cfg.AllowedPaths, want) || cfg.NoNode != nil || cfg.NoNodeEnabled() {
 			t.Fatalf("unexpected InitConfigForDir for go: %+v", cfg)
+		}
+	})
+}
+
+func TestLoadMaxFunctionLines(t *testing.T) {
+	t.Run("explicit_zero_disables_threshold", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".slophound.json"), []byte(`{"max_function_lines": 0}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load(max_function_lines=0) unexpected error: %v", err)
+		}
+		if cfg.MaxFunctionLines != 0 {
+			t.Fatalf("MaxFunctionLines = %d, want 0", cfg.MaxFunctionLines)
+		}
+	})
+
+	t.Run("positive_custom_threshold", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".slophound.json"), []byte(`{"max_function_lines": 90}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load(max_function_lines=90) unexpected error: %v", err)
+		}
+		if cfg.MaxFunctionLines != 90 {
+			t.Fatalf("MaxFunctionLines = %d, want 90", cfg.MaxFunctionLines)
+		}
+	})
+
+	t.Run("validate_rejects_negative", func(t *testing.T) {
+		cfg := Default()
+		cfg.MaxFunctionLines = -5
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("expected Validate() error for negative MaxFunctionLines")
 		}
 	})
 }

@@ -31,6 +31,7 @@ type Config struct {
 	QuotaPauseTTLHours int               `json:"quota_pause_ttl_hours"`
 	MaxFiles           int               `json:"max_files"`
 	MaxChangedLines    int               `json:"max_changed_lines"`
+	MaxFunctionLines   int               `json:"max_function_lines,omitempty"`
 	AllowedPaths       []string          `json:"allowed_paths"`
 	ProtectedPaths     []string          `json:"protected_paths"`
 	HeldPaths          []string          `json:"held_paths"`
@@ -51,6 +52,7 @@ type rawConfig struct {
 	QuotaPauseTTLHours *int              `json:"quota_pause_ttl_hours"`
 	MaxFiles           *int              `json:"max_files"`
 	MaxChangedLines    *int              `json:"max_changed_lines"`
+	MaxFunctionLines   *int              `json:"max_function_lines"`
 	AllowedPaths       *[]string         `json:"allowed_paths"`
 	ProtectedPaths     *[]string         `json:"protected_paths"`
 	HeldPaths          *[]string         `json:"held_paths"`
@@ -73,6 +75,7 @@ func Default() Config {
 		QuotaPauseTTLHours: 6,
 		MaxFiles:           40,
 		MaxChangedLines:    1200,
+		MaxFunctionLines:   150,
 		AllowedPaths: []string{
 			"**",
 		},
@@ -184,6 +187,9 @@ func Load(dir string) (Config, error) {
 			return Config{}, fmt.Errorf("config: max_changed_lines must be a positive integer")
 		}
 		cfg.MaxChangedLines = *raw.MaxChangedLines
+	}
+	if err := applyMaxFunctionLines(&cfg, raw.MaxFunctionLines); err != nil {
+		return Config{}, err
 	}
 	if raw.Packs != nil {
 		cfg.Packs = append([]string(nil), (*raw.Packs)...)
