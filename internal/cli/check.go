@@ -35,8 +35,9 @@ Options:
   --ignore-active-task       Ignore .slophound/active-task.json branch binding
   --max-files <N>            Override max_files limit
   --max-changed-lines <N>    Override max_changed_lines limit
-  --format <text|json|github>
+  --format <text|json|github|sarif>
                              Output format (default 'text')
+  --sarif-out <path>         Write SARIF 2.1.0 output to confined repo path
   -h, --help                 Show check usage
 `)
 }
@@ -54,6 +55,7 @@ func (a *App) runCheck(args []string) int {
 	skipPacks := false
 	ignoreActiveTask := false
 	format := "text"
+	sarifOut := ""
 
 	var allowedSet, protectedSet, heldSet bool
 	var cliAllowed, cliProtected, cliHeld, cliPacks []string
@@ -190,6 +192,17 @@ func (a *App) runCheck(args []string) int {
 			}
 			format = val
 			i = next
+		case "--sarif-out":
+			val, next, ok := requireVal(i, arg)
+			if !ok {
+				return 2
+			}
+			if strings.TrimSpace(val) == "" {
+				fmt.Fprintln(a.Stderr, "slophound check: --sarif-out requires a non-empty value")
+				return 2
+			}
+			sarifOut = val
+			i = next
 		default:
 			fmt.Fprintf(a.Stderr, "slophound check: unknown option: %s\n", arg)
 			return 2
@@ -200,12 +213,18 @@ func (a *App) runCheck(args []string) int {
 		fmt.Fprintln(a.Stderr, "slophound check: --dirty/--worktree cannot be combined with --staged, --base, --head, or --range")
 		return 2
 	}
-	if format != "text" && format != "json" && format != "github" {
-		fmt.Fprintf(a.Stderr, "slophound check: invalid --format %q (expected text, json, or github)\n", format)
+	if format != "text" && format != "json" && format != "github" && format != "sarif" {
+		fmt.Fprintf(a.Stderr, "slophound check: invalid --format %q (expected text, json, github, or sarif)\n", format)
 		return 2
 	}
 
 	repoDir = resolveCLIRepoDir(a.WorkDir, repoDir)
+	if sarifOut != "" {
+		if _, err := confineSARIFOutPath(repoDir, sarifOut); err != nil {
+			fmt.Fprintf(a.Stderr, "slophound check: %v\n", err)
+			return 2
+		}
+	}
 
 	start := time.Now()
 	cfg, err := config.Load(repoDir)
@@ -398,7 +417,7 @@ func (a *App) runCheck(args []string) int {
 		Findings: findings,
 	}
 
-	if err := a.renderReport(report, format); err != nil {
+	if err := a.renderCheckReport(repoDir, report, format, sarifOut); err != nil {
 		fmt.Fprintf(a.Stderr, "slophound check: %v\n", err)
 		return 2
 	}
