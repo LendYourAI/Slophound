@@ -3,6 +3,7 @@ package gitdiff
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/LendYourAI/slophound/internal/config"
@@ -264,5 +265,59 @@ func TestEvaluateWithOptionsSkipScopeVolumePreservesSecurity(t *testing.T) {
 		if !hasRule(vs, kept) {
 			t.Fatalf("expected security invariant %s preserved under SkipScopeVolume=true, got %+v", kept, vs)
 		}
+	}
+}
+
+func TestEvaluateMaxChangedLinesVolumeBreakdown(t *testing.T) {
+	cfg := config.Default()
+	cfg.MaxChangedLines = 10
+
+	res := &DiffResult{
+		DiffSpec: "range:origin/main...HEAD",
+		Entries: []Entry{
+			{Path: "internal/svc/app.go", Status: "M", Additions: 15, Deletions: 40},
+			{Path: "internal/svc/app_test.go", Status: "M", Additions: 25, Deletions: 5},
+			{Path: "web/assets/logo.svg", Status: "A", Additions: 30},
+			{Path: "custom.lock", Status: "M", Additions: 12},
+		},
+		TotalAdded:        82,
+		TotalDeleted:      45,
+		TotalChangedLines: 127,
+	}
+
+	vs := Evaluate(res, cfg)
+	var msg string
+	for _, v := range vs {
+		if v.RuleID == "max-changed-lines" {
+			msg = v.Message
+			break
+		}
+	}
+	if msg == "" {
+		t.Fatalf("expected max-changed-lines violation, got %+v", vs)
+	}
+	for _, want := range []string{
+		"15 added logic lines exceeds limit 10",
+		"diff=range:origin/main...HEAD",
+		"excluded: tests=25, assets=42, deletions=45",
+		"SLOPHOUND_BASE=<ref> or --base <ref> if stacked",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("max-changed-lines message %q missing %q", msg, want)
+		}
+	}
+
+	// Empty DiffSpec falls back to diff=none.
+	res.DiffSpec = ""
+	vsEmpty := Evaluate(res, cfg)
+	var msgEmpty string
+	for _, v := range vsEmpty {
+		if v.RuleID == "max-changed-lines" {
+			msgEmpty = v.Message
+			break
+		}
+	}
+	if !strings.Contains(msgEmpty, "diff=none;") {
+		t.Fatalf("expected diff=none when DiffSpec empty, got %q", msgEmpty)
 	}
 }

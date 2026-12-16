@@ -316,54 +316,29 @@ func resolveDiffSpec(repoDir string, opts Options) (diffArgs []string, treeRef s
 		return []string{opts.RangeSpec}, extractRangeHead(opts.RangeSpec), "range:" + opts.RangeSpec, nil
 	}
 
-	if opts.BaseRef != "" || opts.HeadRef != "" {
-		baseRef := opts.BaseRef
+	if opts.BaseRef != "" {
 		headRef := opts.HeadRef
 		if headRef == "" {
 			headRef = "HEAD"
 		}
-		if baseRef == "" {
-			if gitRefExists(repoDir, "origin/main^{commit}") {
-				baseRef = "origin/main"
-			} else if gitRefExists(repoDir, "main^{commit}") {
-				baseRef = "main"
-			} else {
-				return nil, "", "", fmt.Errorf("gitdiff: unable to infer --base ref (no origin/main or main)")
-			}
-		}
-		if err := validateRefArg(baseRef, "--base"); err != nil {
+		if err := validateRefArg(opts.BaseRef, "--base"); err != nil {
 			return nil, "", "", err
 		}
 		if err := validateRefArg(headRef, "--head"); err != nil {
 			return nil, "", "", err
 		}
-		if !gitRefExists(repoDir, baseRef+"^{commit}") {
-			return nil, "", "", fmt.Errorf("gitdiff: invalid --base ref: %s", baseRef)
+		if !gitRefExists(repoDir, opts.BaseRef+"^{commit}") {
+			return nil, "", "", fmt.Errorf("gitdiff: invalid --base ref: %s", opts.BaseRef)
 		}
 		if !gitRefExists(repoDir, headRef+"^{commit}") {
 			return nil, "", "", fmt.Errorf("gitdiff: invalid --head ref: %s", headRef)
 		}
 
-		expr := baseRef + ".." + headRef
-		if _, mbErr := runGit(repoDir, "merge-base", "--", baseRef, headRef); mbErr == nil {
-			expr = baseRef + "..." + headRef
-		}
+		expr := buildRangeSpec(repoDir, opts.BaseRef, headRef)
 		return []string{expr}, headRef, "range:" + expr, nil
 	}
 
-	if headSHA, ok := gitRevParse(repoDir, "HEAD^{commit}"); ok {
-		for _, candidate := range []string{"origin/main", "main"} {
-			if baseSHA, exists := gitRevParse(repoDir, candidate+"^{commit}"); exists && baseSHA != headSHA {
-				if _, mbErr := runGit(repoDir, "merge-base", "--", candidate, "HEAD"); mbErr == nil {
-					expr := candidate + "...HEAD"
-					return []string{expr}, "HEAD", "range:" + expr, nil
-				}
-			}
-		}
-		return []string{"HEAD"}, "", "worktree:HEAD", nil
-	}
-
-	return []string{"--cached"}, "", "staged", nil
+	return resolveAutoDiffSpec(repoDir, opts.HeadRef)
 }
 
 func extractRangeHead(rangeExpr string) string {
