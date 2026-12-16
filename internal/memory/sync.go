@@ -1,13 +1,14 @@
 package memory
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/LendYourAI/slophound/internal/board"
 	"github.com/LendYourAI/slophound/internal/contract"
+	"github.com/LendYourAI/slophound/internal/fspath"
 )
 
 // SyncAgentDocs updates a concise, token-budgeted managed block in AGENTS.md / CLAUDE.md
@@ -16,8 +17,7 @@ func SyncAgentDocs(repoDir string, runner board.Runner, maxTokens int) (SyncResu
 	if maxTokens <= 0 {
 		maxTokens = DefaultSyncMaxTokens
 	}
-	_, rootReal, err := confineRoot(repoDir)
-	if err != nil {
+	if _, _, err := fspath.ConfineRoot(repoDir); err != nil {
 		return SyncResult{}, err
 	}
 
@@ -41,32 +41,27 @@ func SyncAgentDocs(repoDir string, runner board.Runner, maxTokens int) (SyncResu
 		}
 	}
 
-	if err := upsertManagedMemoryFile(repoDir, rootReal, "AGENTS.md", block, true); err != nil {
+	if err := upsertManagedMemoryFile(repoDir, "AGENTS.md", block, true); err != nil {
 		return SyncResult{}, err
 	}
 	res.UpdatedFiles = append(res.UpdatedFiles, "AGENTS.md")
 
-	claudePath := filepath.Join(repoDir, "CLAUDE.md")
-	if info, statErr := os.Lstat(claudePath); statErr == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return SyncResult{}, fmt.Errorf("refusing symlink file: CLAUDE.md")
+	claudePath, claudeErr := fspath.ConfineExistingFile(repoDir, "CLAUDE.md")
+	if claudeErr == nil {
+		raw, rErr := os.ReadFile(claudePath)
+		if rErr != nil {
+			return SyncResult{}, rErr
 		}
-		if info.Mode().IsRegular() {
-			raw, rErr := os.ReadFile(claudePath)
-			if rErr != nil {
-				return SyncResult{}, rErr
+		if strings.TrimSpace(string(raw)) == "@AGENTS.md" {
+			res.SkippedFiles = append(res.SkippedFiles, "CLAUDE.md (delegates to @AGENTS.md)")
+		} else {
+			if uErr := upsertManagedMemoryFile(repoDir, "CLAUDE.md", block, false); uErr != nil {
+				return SyncResult{}, uErr
 			}
-			if strings.TrimSpace(string(raw)) == "@AGENTS.md" {
-				res.SkippedFiles = append(res.SkippedFiles, "CLAUDE.md (delegates to @AGENTS.md)")
-			} else {
-				if uErr := upsertManagedMemoryFile(repoDir, rootReal, "CLAUDE.md", block, false); uErr != nil {
-					return SyncResult{}, uErr
-				}
-				res.UpdatedFiles = append(res.UpdatedFiles, "CLAUDE.md")
-			}
+			res.UpdatedFiles = append(res.UpdatedFiles, "CLAUDE.md")
 		}
-	} else if !os.IsNotExist(statErr) {
-		return SyncResult{}, statErr
+	} else if !errors.Is(claudeErr, os.ErrNotExist) {
+		return SyncResult{}, claudeErr
 	}
 
 	return res, nil
@@ -104,9 +99,22 @@ func buildManagedMemoryBlock(cards []Card, maxTokens int) string {
 	return b.String()
 }
 
-func upsertManagedMemoryFile(repoDir, rootReal, relName, managedBlock string, createIfMissing bool) error {
-	dst := filepath.Join(repoDir, relName)
-	info, err := os.Lstat(dst)
+func upsertManagedMemoryFile(repoDir, relName, managedBlock string, createIfMissing bool) error {
+	var dst string
+	var err error
+	if createIfMissing {
+		dst, err = fspath.ConfineOutputFile(repoDir, relName)
+	} else {
+		dst, err = fspath.ConfineExistingFile(repoDir, relName)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+
+	raw, err := os.ReadFile(dst)
 	if os.IsNotExist(err) {
 		if !createIfMissing {
 			return nil
@@ -114,24 +122,6 @@ func upsertManagedMemoryFile(repoDir, rootReal, relName, managedBlock string, cr
 		content := "# " + relName + "\n\n" + managedBlock + "\n"
 		return contract.WriteFileAtomic(dst, []byte(content), 0o644)
 	}
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing symlink file: %s", relName)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", relName)
-	}
-	realPath, err := filepath.EvalSymlinks(dst)
-	if err != nil {
-		return err
-	}
-	if !isWithinRoot(rootReal, realPath) {
-		return fmt.Errorf("%s resolves outside repository root", relName)
-	}
-
-	raw, err := os.ReadFile(dst)
 	if err != nil {
 		return err
 	}
