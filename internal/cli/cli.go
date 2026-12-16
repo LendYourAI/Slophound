@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var Version = "0.5.1-alpha"
+var Version = "0.6.0-alpha"
 
 // Finding represents a normalized check result across all guardrail engines.
 type Finding struct {

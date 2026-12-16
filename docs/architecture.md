@@ -1,6 +1,6 @@
 # Architecture
 
-> Scope: Go 1.21+ stdlib-only single-binary architecture of Slophound v0.5.1-alpha. Related: [AGENTS.md](../AGENTS.md), [security.md](security.md), [testing.md](testing.md), [workflow.md](workflow.md).
+> Scope: Go 1.21+ stdlib-only single-binary architecture of Slophound v0.6.0-alpha. Related: [AGENTS.md](../AGENTS.md), [security.md](security.md), [testing.md](testing.md), [workflow.md](workflow.md).
 
 ## Package Layout
 

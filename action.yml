@@ -31,7 +31,7 @@ inputs:
     required: false
     default: 'slophound.sarif'
   version:
-    description: 'Slophound release version tag (e.g. v0.5.1-alpha) or latest'
+    description: 'Slophound release version tag (e.g. v0.6.0-alpha) or latest'
     required: false
     default: 'latest'
 
