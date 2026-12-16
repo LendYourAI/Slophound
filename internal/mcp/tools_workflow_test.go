@@ -220,6 +220,12 @@ func TestConfineDirAndFileEdgeCasesWithFSPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if got, err := ConfineDir(".", ""); err != nil || !filepath.IsAbs(got) {
+		t.Fatalf("ConfineDir(\".\", \"\") = (%q, %v), want absolute path", got, err)
+	}
+	if got, err := ConfineFile(".", "tools.go"); err != nil || !filepath.IsAbs(got) {
+		t.Fatalf("ConfineFile(\".\", \"tools.go\") = (%q, %v), want absolute path", got, err)
+	}
 	if got, err := ConfineDir(root, ""); err != nil || got != rootReal {
 		t.Fatalf("ConfineDir(empty) = (%q, %v), want %q", got, err, rootReal)
 	}

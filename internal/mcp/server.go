@@ -74,10 +74,26 @@ type toolCallParams struct {
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
+func absMCPRoot(rootDir string) (string, error) {
+	trimmed := strings.TrimSpace(rootDir)
+	if trimmed == "" {
+		trimmed = "."
+	}
+	absRoot, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("resolve root dir: %w", err)
+	}
+	return absRoot, nil
+}
+
 // ConfineDir verifies that candidate resolves inside rootDir without symlink escape.
 // An empty candidate resolves to rootDir.
 func ConfineDir(rootDir, candidate string) (string, error) {
-	dir, rootReal, err := fspath.ConfineRoot(rootDir)
+	absRoot, err := absMCPRoot(rootDir)
+	if err != nil {
+		return "", err
+	}
+	dir, rootReal, err := fspath.ConfineRoot(absRoot)
 	if err != nil {
 		return "", err
 	}
@@ -134,7 +150,11 @@ func ConfineFile(rootDir, candidate string) (string, error) {
 	if trimmed == "" || trimmed == "." {
 		return "", fmt.Errorf("file is required")
 	}
-	resolved, err := fspath.ConfineExistingFile(rootDir, trimmed)
+	absRoot, err := absMCPRoot(rootDir)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := fspath.ConfineExistingFile(absRoot, trimmed)
 	if err != nil {
 		msg := err.Error()
 		if strings.Contains(msg, "outside repository root") || strings.Contains(msg, "traversal") || strings.Contains(msg, "symlink") {

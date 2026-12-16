@@ -29,19 +29,19 @@ func (a *App) mcpCallPrePR(raw json.RawMessage, workDir string) (string, bool, e
 	if err != nil {
 		return "", false, err
 	}
-	bodyFile, err := confineOptionalMCPFile(targetDir, p.BodyFile, "body_file")
+	bodyFile, err := confineOptionalMCPFile(targetDir, p.BodyFile, "body_file", false)
 	if err != nil {
 		return "", false, err
 	}
-	proofFile, err := confineOptionalMCPFile(targetDir, p.Proof, "proof")
+	proofFile, err := confineOptionalMCPFile(targetDir, p.Proof, "proof", false)
 	if err != nil {
 		return "", false, err
 	}
-	coverFile, err := confineOptionalMCPFile(targetDir, p.CoverProfile, "coverprofile")
+	coverFile, err := confineOptionalMCPFile(targetDir, p.CoverProfile, "coverprofile", false)
 	if err != nil {
 		return "", false, err
 	}
-	lcovFile, err := confineOptionalMCPFile(targetDir, p.LCOV, "lcov")
+	lcovFile, err := confineOptionalMCPFile(targetDir, p.LCOV, "lcov", false)
 	if err != nil {
 		return "", false, err
 	}
@@ -98,11 +98,11 @@ func (a *App) mcpCallPRMeta(raw json.RawMessage, workDir string) (string, bool, 
 	if err != nil {
 		return "", false, err
 	}
-	bodyFile, err := confineOptionalMCPFile(targetDir, p.BodyFile, "body_file")
+	bodyFile, err := confineOptionalMCPFile(targetDir, p.BodyFile, "body_file", true)
 	if err != nil {
 		return "", false, err
 	}
-	proofFile, err := confineOptionalMCPFile(targetDir, p.Proof, "proof")
+	proofFile, err := confineOptionalMCPFile(targetDir, p.Proof, "proof", false)
 	if err != nil {
 		return "", false, err
 	}
@@ -162,7 +162,7 @@ func (a *App) mcpCallReviewSubmit(raw json.RawMessage, workDir string) (string, 
 	if err != nil {
 		return "", false, err
 	}
-	bodyFile, err := confineOptionalMCPFile(targetDir, p.BodyFile, "body_file")
+	bodyFile, err := confineOptionalMCPFile(targetDir, p.BodyFile, "body_file", true)
 	if err != nil {
 		return "", false, err
 	}
@@ -256,13 +256,16 @@ func (a *App) mcpCallPlanUnblock(raw json.RawMessage, workDir string) (string, b
 	return out, isErr, nil
 }
 
-func confineOptionalMCPFile(dir, raw, field string) (string, error) {
+func confineOptionalMCPFile(dir, raw, field string, allowInlineBody bool) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", nil
 	}
 	if trimmed == "-" {
-		return "", fmt.Errorf("%s cannot be '-': pass inline body instead", field)
+		if allowInlineBody {
+			return "", fmt.Errorf("%s cannot be '-': pass inline body instead", field)
+		}
+		return "", fmt.Errorf("%s cannot be '-': stdin path is not allowed", field)
 	}
 	confined, err := mcp.ConfineFile(dir, trimmed)
 	if err != nil {
