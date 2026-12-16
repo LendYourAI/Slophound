@@ -311,6 +311,7 @@ func isKnownRuleID(id string) bool {
 		"no-node": true, "git-symlink": true, "git-submodule": true, "path-safety": true,
 		"protected-path": true, "held-path": true, "allowed-path": true, "max-files": true, "max-changed-lines": true,
 		"min-version": true,
+		"memory-schema": true, "memory-glob": true, "memory-size": true, "memory-secret": true,
 		"SECRET-PATTERN": true, "SENSITIVE-FILE": true,
 		"SLOP-CONFLICT": true, "SLOP-STUB": true, "SLOP-SILENCE": true, "SLOP-TEST-SKIP": true,
 		"SLOP-SWALLOW": true, "SLOP-DEBUG": true, "SLOP-NARRATION": true, "SLOP-CONFIG-WEAKEN": true,
