@@ -184,6 +184,8 @@ func (a *App) Run(args []string) int {
 		return a.runMemory(rest)
 	case "run":
 		return a.runCmdRun(rest)
+	case "work":
+		return a.runWork(rest)
 	case "pr-meta":
 		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
 	case "review":
@@ -246,6 +248,7 @@ Commands:
   context      Print session-resume briefing or compile prompt-cache context (--paths/--task)
   memory       Manage path-scoped git-verified project memory cards (.slophound/memory/)
   run          Execute command, save full log, and emit token-bounded failure digest
+  work         Prepare context or run verification for lendyour.ai UntrustedWorkEnvelope
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate
   review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)

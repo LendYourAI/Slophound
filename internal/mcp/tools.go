@@ -1,7 +1,7 @@
 package mcp
 
 func toolDefinitions() []map[string]any {
-	return []map[string]any{
+	base := []map[string]any{
 		{
 			"name":        "slophound_check",
 			"description": "Inspect staged or git-diff changes for AI slop, secrets, path violations, config weakening, and stack-specific hazards.",
@@ -136,4 +136,5 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 	}
+	return append(base, memoryToolDefinitions()...)
 }

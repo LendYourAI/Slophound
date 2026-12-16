@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/LendYourAI/slophound/internal/mcp"
@@ -55,15 +56,27 @@ func (a *App) mcpHandlers() mcp.ToolHandlers {
 		ReviewGate:  a.mcpCallReviewGate,
 		PlanCheck:   a.mcpCallPlanCheck,
 		PlanPreview: a.mcpCallPlanPreview,
-		Explain:     a.mcpCallExplain,
-		Audit:       a.mcpCallAudit,
+		Explain:        a.mcpCallExplain,
+		Audit:          a.mcpCallAudit,
+		MemoryForPaths: a.mcpCallMemoryForPaths,
+		MemoryPropose:  a.mcpCallMemoryPropose,
+		MemoryStale:    a.mcpCallMemoryStale,
+		ContextCompile: a.mcpCallContextCompile,
+		RunCompressed:  a.mcpCallRunCompressed,
 	}
 }
 
 func (a *App) runSubCommandForMCP(workDir string, args []string) (string, bool) {
+	return a.runSubCommandWithStdinForMCP(workDir, strings.NewReader(""), args)
+}
+
+func (a *App) runSubCommandWithStdinForMCP(workDir string, stdin io.Reader, args []string) (string, bool) {
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
 	var outBuf, errBuf bytes.Buffer
 	sub := &App{
-		Stdin:        strings.NewReader(""),
+		Stdin:        stdin,
 		Stdout:       &outBuf,
 		Stderr:       &errBuf,
 		Runner:       a.Runner,
@@ -369,6 +382,11 @@ Tools exposed:
   slophound_plan_preview  Render wave schedule table and Mermaid DAG for slices.json
   slophound_explain       Return rationale and Bad-vs-Good examples for a rule ID
   slophound_audit         Run full-repo audit and return 0-100 health score
+  memory_for_paths        Return path-matched memory cards within token budget
+  memory_propose          Create and validate a git-pinned shared memory card
+  memory_stale            List stale memory cards whose paths changed since verified_commit
+  context_compile         Compile canonical prompt-cache-ordered context and repo map
+  run_compressed          Run build/test command with log storage and compressed digest
 
 Options:
   --repo-dir <dir>   Workspace root directory (default '.')
