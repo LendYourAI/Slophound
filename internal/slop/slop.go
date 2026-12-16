@@ -18,6 +18,10 @@ type Finding struct {
 // DefaultMaxFunctionLines is the default maximum line count for a newly added function.
 const DefaultMaxFunctionLines = 150
 
+// DefaultMaxJSXComponentLines is the default maximum line count for newly added
+// functions/components in .tsx, .jsx, and .svelte files.
+const DefaultMaxJSXComponentLines = 250
+
 // Options configures ScanWithOptions behavior.
 type Options struct {
 	RepoDir     string
@@ -27,6 +31,13 @@ type Options struct {
 	// unless DisableMaxFunctionLines is true.
 	MaxFunctionLines        int
 	DisableMaxFunctionLines bool
+	// MaxJSXComponentLines sets the SLOP-MEGA-FUNC threshold for .tsx, .jsx, and
+	// .svelte files; values <= 0 default to 250 unless DisableMaxJSXComponentLines is true.
+	MaxJSXComponentLines        int
+	DisableMaxJSXComponentLines bool
+	// Fast runs only SLOP-CONFLICT, SLOP-STUB, SLOP-SILENCE, and SLOP-DEBUG
+	// while skipping clone, mega-function, config-tamper, custom, and dependency checks.
+	Fast bool
 }
 
 var (
@@ -97,7 +108,10 @@ func ScanWithOptions(res *gitdiff.DiffResult, opts Options) []Finding {
 	if res == nil {
 		return nil
 	}
-	findings := ScanLinesWithRepo(res.AddedLines, opts.RepoDir)
+	findings := scanLinesWithRepo(res.AddedLines, opts.RepoDir, opts.Fast)
+	if opts.Fast {
+		return findings
+	}
 	findings = append(findings, scanConfigTamper(res.AddedLines, opts.RepoDir)...)
 	findings = append(findings, scanCustomRules(res.AddedLines, opts)...)
 	findings = append(findings, scanDuplicateBlocks(res.AddedLines, opts.RepoDir)...)
@@ -115,6 +129,10 @@ func ScanLines(lines []gitdiff.AddedLine) []Finding {
 // ScanLinesWithRepo inspects AddedLine records, consulting repoDir when needed
 // for preceding-line ignore comments or abstract Python class context.
 func ScanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string) []Finding {
+	return scanLinesWithRepo(lines, repoDir, false)
+}
+
+func scanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string, fast bool) []Finding {
 	var findings []Finding
 
 	for i := 0; i < len(lines); i++ {
@@ -170,28 +188,32 @@ func ScanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string) []Finding {
 		}
 
 		// 4. SLOP-TEST-SKIP.
-		if msg := matchTestSkip(norm, al.Text); msg != "" {
-			if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-TEST-SKIP") {
-				findings = append(findings, Finding{
-					RuleID:   "SLOP-TEST-SKIP",
-					Severity: "error",
-					Path:     al.Path,
-					Line:     al.Line,
-					Message:  msg,
-				})
+		if !fast {
+			if msg := matchTestSkip(norm, al.Text); msg != "" {
+				if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-TEST-SKIP") {
+					findings = append(findings, Finding{
+						RuleID:   "SLOP-TEST-SKIP",
+						Severity: "error",
+						Path:     al.Path,
+						Line:     al.Line,
+						Message:  msg,
+					})
+				}
 			}
 		}
 
 		// 5. SLOP-SWALLOW (single-line and adjacent added-line pairs).
-		if msg := matchSwallow(lines, i); msg != "" {
-			if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-SWALLOW") {
-				findings = append(findings, Finding{
-					RuleID:   "SLOP-SWALLOW",
-					Severity: "error",
-					Path:     al.Path,
-					Line:     al.Line,
-					Message:  msg,
-				})
+		if !fast {
+			if msg := matchSwallow(lines, i); msg != "" {
+				if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-SWALLOW") {
+					findings = append(findings, Finding{
+						RuleID:   "SLOP-SWALLOW",
+						Severity: "error",
+						Path:     al.Path,
+						Line:     al.Line,
+						Message:  msg,
+					})
+				}
 			}
 		}
 
@@ -211,7 +233,7 @@ func ScanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string) []Finding {
 		}
 
 		// 7. SLOP-NARRATION.
-		if narrationRe.MatchString(al.Text) {
+		if !fast && narrationRe.MatchString(al.Text) {
 			if !IsSuppressedWithRepo(repoDir, lines, i, "SLOP-NARRATION") {
 				findings = append(findings, Finding{
 					RuleID:   "SLOP-NARRATION",

@@ -2,6 +2,8 @@ package slop
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -286,5 +288,177 @@ func TestMegaFuncSmallHelpersCommentsAndConfig(t *testing.T) {
 	}
 	if got := filterFindingsByRule(ScanWithOptions(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/arrow.ts", 1, tsObjRet)}, Options{MaxFunctionLines: 2}), "SLOP-MEGA-FUNC"); len(got) != 1 || !strings.Contains(got[0].Message, "(3 lines)") {
 		t.Fatalf("expected 3-line finding on TS arrow with object return type, got %+v", got)
+	}
+}
+
+func TestDupBlockFrontendExemptionsAndSvelteScriptExtraction(t *testing.T) {
+	// .css, .scss, .html, and .svg must be exempted from SLOP-DUP-BLOCK.
+	cssLines := make([]string, 0, 22)
+	for i := 0; i < 22; i++ {
+		cssLines = append(cssLines, fmt.Sprintf("  .card-%02d { display: grid; gap: %dpx; padding: %dpx; }", i, i+1, i+2))
+	}
+	htmlLines := make([]string, 0, 22)
+	for i := 0; i < 22; i++ {
+		htmlLines = append(htmlLines, fmt.Sprintf(`<div class="row-%02d"><span>Item %d</span></div>`, i, i))
+	}
+	svgLines := make([]string, 0, 22)
+	for i := 0; i < 22; i++ {
+		svgLines = append(svgLines, fmt.Sprintf(`<path d="M %d %d L %d %d" stroke="#111" fill="none" />`, i, i+1, i+2, i+3))
+	}
+
+	var exemptAdded []gitdiff.AddedLine
+	exemptAdded = append(exemptAdded, makeAddedLines("src/styles/a.css", 1, cssLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/styles/b.css", 1, cssLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/styles/a.scss", 1, cssLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/styles/b.scss", 1, cssLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/views/a.html", 1, htmlLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/views/b.html", 1, htmlLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/icons/a.svg", 1, svgLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/icons/b.svg", 1, svgLines)...)
+	exemptAdded = append(exemptAdded, makeAddedLines("src/styles/C.CSS", 1, cssLines)...)
+	if got := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: exemptAdded}), "SLOP-DUP-BLOCK"); len(got) != 0 {
+		t.Fatalf("expected 0 SLOP-DUP-BLOCK findings for .css/.scss/.html/.svg, got %+v", got)
+	}
+
+	// .svelte: identical markup + <style> + commented <!-- <script> --> must NOT trigger SLOP-DUP-BLOCK.
+	svelteMarkupAndStyleA := []string{
+		`<!-- <script> commented out block must not count </script> -->`,
+		`<script lang="ts">`,
+		`  export let label = "alpha";`,
+		`</script>`,
+	}
+	svelteMarkupAndStyleA = append(svelteMarkupAndStyleA, htmlLines...)
+	svelteMarkupAndStyleA = append(svelteMarkupAndStyleA, `<style>`)
+	svelteMarkupAndStyleA = append(svelteMarkupAndStyleA, cssLines...)
+	svelteMarkupAndStyleA = append(svelteMarkupAndStyleA, `</style>`)
+
+	svelteMarkupAndStyleB := []string{
+		`<!-- <script> commented out block must not count </script> -->`,
+		`<script lang="ts">`,
+		`  export let label = "beta";`,
+		`</script>`,
+	}
+	svelteMarkupAndStyleB = append(svelteMarkupAndStyleB, htmlLines...)
+	svelteMarkupAndStyleB = append(svelteMarkupAndStyleB, `<style>`)
+	svelteMarkupAndStyleB = append(svelteMarkupAndStyleB, cssLines...)
+	svelteMarkupAndStyleB = append(svelteMarkupAndStyleB, `</style>`)
+
+	var svelteExempt []gitdiff.AddedLine
+	svelteExempt = append(svelteExempt, makeAddedLines("src/Alpha.svelte", 1, svelteMarkupAndStyleA)...)
+	svelteExempt = append(svelteExempt, makeAddedLines("src/Beta.svelte", 1, svelteMarkupAndStyleB)...)
+	if got := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: svelteExempt}), "SLOP-DUP-BLOCK"); len(got) != 0 {
+		t.Fatalf("expected 0 SLOP-DUP-BLOCK findings on .svelte markup/<style>, got %+v", got)
+	}
+
+	// .svelte: duplicated <script> logic MUST trigger SLOP-DUP-BLOCK with accurate 1-based line number.
+	dupScript := uniqueBlockLines("sv", 20)
+	svelteDupA := append([]string{"<!-- header -->", "<script", `  lang="ts">`, ""}, dupScript...)
+	svelteDupA = append(svelteDupA, "</script>", "<div>ok</div>")
+	svelteDupB := append([]string{"<div>top</div>", "<script lang=\"ts\">"}, dupScript...)
+	svelteDupB = append(svelteDupB, "</script>")
+
+	var svelteDupLines []gitdiff.AddedLine
+	svelteDupLines = append(svelteDupLines, makeAddedLines("src/One.svelte", 1, svelteDupA)...)
+	svelteDupLines = append(svelteDupLines, makeAddedLines("src/Two.svelte", 1, svelteDupB)...)
+	gotSvelteDup := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: svelteDupLines}), "SLOP-DUP-BLOCK")
+	if len(gotSvelteDup) != 1 {
+		t.Fatalf("expected 1 SLOP-DUP-BLOCK in .svelte <script>, got %+v", gotSvelteDup)
+	}
+	if gotSvelteDup[0].Path != "src/Two.svelte" || gotSvelteDup[0].Line != 3 {
+		t.Fatalf("expected finding at src/Two.svelte:3, got %+v", gotSvelteDup[0])
+	}
+
+	// Partial diff against disk repoDir: hunk inside existing <script> caught, hunk inside <style> ignored.
+	repoDir := t.TempDir()
+	diskSvelte := make([]string, 0, 60)
+	diskSvelte = append(diskSvelte, `<script lang="ts">`)
+	diskSvelte = append(diskSvelte, dupScript...)
+	diskSvelte = append(diskSvelte, `</script>`, `<style>`)
+	diskSvelte = append(diskSvelte, cssLines...)
+	diskSvelte = append(diskSvelte, `</style>`)
+	for _, rel := range []string{"src/DiskA.svelte", "src/DiskB.svelte"} {
+		full := filepath.Join(repoDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(strings.Join(diskSvelte, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var partialDiff []gitdiff.AddedLine
+	// Lines 2..21 are inside <script>, lines 24..45 are inside <style>.
+	partialDiff = append(partialDiff, makeAddedLines("src/DiskA.svelte", 2, dupScript)...)
+	partialDiff = append(partialDiff, makeAddedLines("src/DiskB.svelte", 2, dupScript)...)
+	partialDiff = append(partialDiff, makeAddedLines("src/DiskA.svelte", 24, cssLines)...)
+	partialDiff = append(partialDiff, makeAddedLines("src/DiskB.svelte", 24, cssLines)...)
+	gotPartial := filterFindingsByRule(ScanWithOptions(&gitdiff.DiffResult{AddedLines: partialDiff}, Options{RepoDir: repoDir}), "SLOP-DUP-BLOCK")
+	if len(gotPartial) != 1 || gotPartial[0].Path != "src/DiskB.svelte" || gotPartial[0].Line != 2 {
+		t.Fatalf("expected 1 partial-diff .svelte <script> finding at src/DiskB.svelte:2, got %+v", gotPartial)
+	}
+}
+
+func TestMegaFuncJSXComponentAndSvelteThresholds(t *testing.T) {
+	makeJSXComponent := func(name string, bodyLines int) []string {
+		lines := []string{fmt.Sprintf("export function %s() {", name)}
+		for i := 0; i < bodyLines; i++ {
+			lines = append(lines, fmt.Sprintf("  const v%d = %d;", i, i))
+		}
+		lines = append(lines, "  return <div>{v0}</div>;", "}")
+		return lines
+	}
+
+	// 180-line component: passes .tsx/.jsx/.svelte (default 250), fails .ts/.go (default 150).
+	tsx180 := makeJSXComponent("Card180", 177) // 180 lines total
+	if got := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/Card.tsx", 1, tsx180)}), "SLOP-MEGA-FUNC"); len(got) != 0 {
+		t.Fatalf("expected 180-line .tsx component to pass default 250 threshold, got %+v", got)
+	}
+	if got := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/Card.jsx", 1, tsx180)}), "SLOP-MEGA-FUNC"); len(got) != 0 {
+		t.Fatalf("expected 180-line .jsx component to pass default 250 threshold, got %+v", got)
+	}
+
+	ts180 := []string{"export function logic180() {"}
+	for i := 0; i < 178; i++ {
+		ts180 = append(ts180, fmt.Sprintf("  const v%d = %d;", i, i))
+	}
+	ts180 = append(ts180, "}")
+	if got := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/logic.ts", 1, ts180)}), "SLOP-MEGA-FUNC"); len(got) != 1 || !strings.Contains(got[0].Message, "max_function_lines (150)") {
+		t.Fatalf("expected 180-line .ts function to fail max_function_lines (150), got %+v", got)
+	}
+
+	// 251-line component in .tsx and .jsx fails default max_jsx_component_lines (250).
+	tsx251 := makeJSXComponent("HugeCard", 248) // 251 lines total
+	for _, p := range []string{"src/Huge.tsx", "src/Huge.jsx"} {
+		got := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: makeAddedLines(p, 1, tsx251)}), "SLOP-MEGA-FUNC")
+		if len(got) != 1 || got[0].Line != 1 || !strings.Contains(got[0].Message, "max_jsx_component_lines (250)") {
+			t.Fatalf("expected 1 SLOP-MEGA-FUNC for %s exceeding 250, got %+v", p, got)
+		}
+	}
+
+	// .svelte <script> mega-func caught at accurate 1-based line number, while 180-line <script> + huge markup passes.
+	svelte180 := append([]string{"<script lang=\"ts\">"}, ts180...)
+	svelte180 = append(svelte180, "</script>")
+	for i := 0; i < 200; i++ {
+		svelte180 = append(svelte180, fmt.Sprintf("<div>row %d</div>", i))
+	}
+	if got := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/Ok.svelte", 1, svelte180)}), "SLOP-MEGA-FUNC"); len(got) != 0 {
+		t.Fatalf("expected 180-line .svelte <script> + 200-line markup to pass 250 threshold, got %+v", got)
+	}
+
+	svelte255 := []string{"<!-- leading comment -->", "<script lang=\"ts\">", "  export function hugeSvelteFn() {"}
+	for i := 0; i < 253; i++ {
+		svelte255 = append(svelte255, fmt.Sprintf("    const s%d = %d;", i, i))
+	}
+	svelte255 = append(svelte255, "  }", "</script>")
+	gotSv := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/Huge.svelte", 1, svelte255)}), "SLOP-MEGA-FUNC")
+	if len(gotSv) != 1 || gotSv[0].Line != 3 || !strings.Contains(gotSv[0].Message, "max_jsx_component_lines (250)") {
+		t.Fatalf("expected 1 SLOP-MEGA-FUNC at src/Huge.svelte:3, got %+v", gotSv)
+	}
+
+	// Custom MaxJSXComponentLines and DisableMaxJSXComponentLines.
+	if got := filterFindingsByRule(ScanWithOptions(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/Card.tsx", 1, tsx180)}, Options{MaxJSXComponentLines: 100}), "SLOP-MEGA-FUNC"); len(got) != 1 {
+		t.Fatalf("expected finding when MaxJSXComponentLines=100, got %+v", got)
+	}
+	if got := filterFindingsByRule(ScanWithOptions(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/Huge.tsx", 1, tsx251)}, Options{DisableMaxJSXComponentLines: true}), "SLOP-MEGA-FUNC"); len(got) != 0 {
+		t.Fatalf("expected 0 findings when DisableMaxJSXComponentLines=true, got %+v", got)
 	}
 }

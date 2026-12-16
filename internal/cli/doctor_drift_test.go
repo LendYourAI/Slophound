@@ -177,3 +177,67 @@ func TestCLIUpgradeFlagsAndHelp(t *testing.T) {
 		t.Fatalf("upgrade unknown flag code = %d, want 2", code)
 	}
 }
+
+func TestDoctorClaudeHookFastDriftWarning(t *testing.T) {
+	repo := initCLIRepo(t)
+	writeFileCLI(t, repo, ".slophound.json", `{"version":1}`)
+	writeFileCLI(t, repo, ".mcp.json", `{"mcpServers":{"slophound":{"command":"slophound","args":["mcp"]}}}`)
+
+	// Legacy PostToolUse running "slophound check --dirty" without --fast emits claude_hook_drift warn.
+	legacySettings := `{
+  "hooks": {
+    "PostToolUse": [
+      {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "slophound check --dirty"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "slophound check --dirty"}]}
+    ]
+  }
+}`
+	writeFileCLI(t, repo, ".claude/settings.json", legacySettings)
+
+	var out, errBuf bytes.Buffer
+	app := &App{Stdout: &out, Stderr: &errBuf, Runner: doctorMockRunner{}}
+	if code := app.Run([]string{"doctor", "--repo-dir", repo, "--format", "json"}); code != 0 {
+		t.Fatalf("doctor code = %d, want 0 (err=%s)", code, errBuf.String())
+	}
+	var rep DoctorReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal doctor report: %v", err)
+	}
+	sawDrift := false
+	for _, c := range rep.Checks {
+		if c.Name == "claude_hook_drift" && c.Status == "warn" && strings.Contains(c.Hint, "slophound hook install --claude") {
+			sawDrift = true
+		}
+	}
+	if !sawDrift {
+		t.Fatalf("expected claude_hook_drift warning with hook install --claude hint, got %+v", rep.Checks)
+	}
+
+	// Upgraded PostToolUse running "slophound check --dirty --fast" clears the drift warning.
+	fastSettings := `{
+  "hooks": {
+    "PostToolUse": [
+      {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "slophound check --dirty --fast"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "slophound check --dirty"}]}
+    ]
+  }
+}`
+	writeFileCLI(t, repo, ".claude/settings.json", fastSettings)
+	out.Reset()
+	errBuf.Reset()
+	if code := app.Run([]string{"doctor", "--repo-dir", repo, "--format", "json"}); code != 0 {
+		t.Fatalf("doctor code = %d, want 0", code)
+	}
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal doctor report: %v", err)
+	}
+	for _, c := range rep.Checks {
+		if c.Name == "claude_hook_drift" {
+			t.Fatalf("expected no claude_hook_drift when --fast is configured, got %+v", c)
+		}
+	}
+}

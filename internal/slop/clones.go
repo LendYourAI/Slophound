@@ -28,7 +28,7 @@ type dupWindowLoc struct {
 // scanDuplicateBlocks flags newly added blocks of 18+ consecutive normalized
 // non-trivial lines duplicated within or across production files in the diff.
 func scanDuplicateBlocks(lines []gitdiff.AddedLine, repoDir string) []Finding {
-	hunks := buildDupHunks(lines)
+	hunks := buildDupHunks(lines, repoDir)
 	if len(hunks) == 0 {
 		return nil
 	}
@@ -69,33 +69,29 @@ func scanDuplicateBlocks(lines []gitdiff.AddedLine, repoDir string) []Finding {
 	return findings
 }
 
-func buildDupHunks(lines []gitdiff.AddedLine) []dupHunk {
+func buildDupHunks(lines []gitdiff.AddedLine, repoDir string) []dupHunk {
+	codeLines := collectProdCodeLines(lines, repoDir, true)
 	var hunks []dupHunk
 	var cur *dupHunk
 	prevPath := ""
 	prevLine := 0
+	prevHunkKey := 0
 
-	for i := 0; i < len(lines); i++ {
-		al := lines[i]
-		norm := normalizePath(al.Path)
-		if isNonProdCodePath(norm) {
-			cur = nil
-			prevPath = ""
-			prevLine = 0
-			continue
-		}
-		if cur == nil || al.Path != prevPath || al.Line != prevLine+1 {
-			hunks = append(hunks, dupHunk{path: al.Path})
+	for i := 0; i < len(codeLines); i++ {
+		cl := codeLines[i]
+		if cur == nil || cl.path != prevPath || cl.line != prevLine+1 || cl.hunkKey != prevHunkKey {
+			hunks = append(hunks, dupHunk{path: cl.path})
 			cur = &hunks[len(hunks)-1]
 		}
-		prevPath = al.Path
-		prevLine = al.Line
+		prevPath = cl.path
+		prevLine = cl.line
+		prevHunkKey = cl.hunkKey
 
-		if normText, ok := normalizeDupLine(al.Text); ok {
+		if normText, ok := normalizeDupLine(cl.text); ok {
 			cur.items = append(cur.items, dupItem{
 				text:    normText,
-				origIdx: i,
-				line:    al.Line,
+				origIdx: cl.origIdx,
+				line:    cl.line,
 			})
 		}
 	}

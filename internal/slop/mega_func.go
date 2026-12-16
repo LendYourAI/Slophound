@@ -31,59 +31,81 @@ var tsjsNonMethodKeywords = map[string]bool{
 type rawHunk struct {
 	path  string
 	lang  funcLang
-	items []int
+	isJSX bool
+	items []codeLine
 }
 
 // scanMegaFunctions flags newly added functions exceeding opts.MaxFunctionLines
-// (default 150 unless opts.DisableMaxFunctionLines is true) in production diffs.
+// (default 150) or opts.MaxJSXComponentLines (default 250 for .tsx/.jsx/.svelte)
+// in production diffs.
 func scanMegaFunctions(lines []gitdiff.AddedLine, opts Options) []Finding {
-	if opts.DisableMaxFunctionLines {
+	if opts.DisableMaxFunctionLines && opts.DisableMaxJSXComponentLines {
 		return nil
 	}
 	maxLines := opts.MaxFunctionLines
 	if maxLines <= 0 {
 		maxLines = DefaultMaxFunctionLines
 	}
+	jsxMaxLines := opts.MaxJSXComponentLines
+	if jsxMaxLines <= 0 {
+		jsxMaxLines = DefaultMaxJSXComponentLines
+	}
 
-	hunks := buildFuncHunks(lines)
+	hunks := buildFuncHunks(lines, opts.RepoDir)
 	var findings []Finding
 	for i := 0; i < len(hunks); i++ {
 		h := hunks[i]
+		limit := maxLines
+		limitName := "max_function_lines"
+		if h.isJSX {
+			if opts.DisableMaxJSXComponentLines {
+				continue
+			}
+			limit = jsxMaxLines
+			limitName = "max_jsx_component_lines"
+		} else if opts.DisableMaxFunctionLines {
+			continue
+		}
 		if h.lang == langPython {
-			findings = append(findings, scanPythonMegaFuncs(h, maxLines, lines, opts.RepoDir)...)
+			findings = append(findings, scanPythonMegaFuncs(h, limit, lines, opts.RepoDir)...)
 		} else {
-			findings = append(findings, scanBraceMegaFuncs(h, maxLines, lines, opts.RepoDir)...)
+			findings = append(findings, scanBraceMegaFuncs(h, limit, limitName, lines, opts.RepoDir)...)
 		}
 	}
 	return findings
 }
 
-func buildFuncHunks(lines []gitdiff.AddedLine) []rawHunk {
+func buildFuncHunks(lines []gitdiff.AddedLine, repoDir string) []rawHunk {
+	codeLines := collectProdCodeLines(lines, repoDir, false)
 	var hunks []rawHunk
 	var cur *rawHunk
 	prevPath := ""
 	prevLine := 0
+	prevHunkKey := 0
 
-	for i := 0; i < len(lines); i++ {
-		al := lines[i]
-		norm := normalizePath(al.Path)
-		lang := langNone
-		if !isNonProdCodePath(norm) {
-			lang = detectFuncLang(norm)
-		}
+	for i := 0; i < len(codeLines); i++ {
+		cl := codeLines[i]
+		norm := normalizePath(cl.path)
+		lang := detectFuncLang(norm)
 		if lang == langNone {
 			cur = nil
 			prevPath = ""
 			prevLine = 0
+			prevHunkKey = 0
 			continue
 		}
-		if cur == nil || al.Path != prevPath || al.Line != prevLine+1 {
-			hunks = append(hunks, rawHunk{path: al.Path, lang: lang})
+		if cur == nil || cl.path != prevPath || cl.line != prevLine+1 || cl.hunkKey != prevHunkKey {
+			hunks = append(hunks, rawHunk{
+				path:  cl.path,
+				lang:  lang,
+				isJSX: isJSXComponentPath(norm),
+			})
 			cur = &hunks[len(hunks)-1]
 		}
-		cur.items = append(cur.items, i)
-		prevPath = al.Path
-		prevLine = al.Line
+		cur.items = append(cur.items, cl)
+		prevPath = cl.path
+		prevLine = cl.line
+		prevHunkKey = cl.hunkKey
 	}
 	return hunks
 }
@@ -115,12 +137,11 @@ func scanPythonMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, rep
 		}
 	}
 
-	for _, idx := range h.items {
-		al := lines[idx]
-		clean, startedInTriple := lex.scanPythonLine(al.Text)
+	for _, cl := range h.items {
+		clean, startedInTriple := lex.scanPythonLine(cl.text)
 		if startedInTriple {
 			for k := 0; k < len(stack); k++ {
-				stack[k].lastBodyLine = al.Line
+				stack[k].lastBodyLine = cl.line
 			}
 			continue
 		}
@@ -129,7 +150,7 @@ func scanPythonMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, rep
 			continue
 		}
 
-		indent := pyIndentWidth(al.Text)
+		indent := pyIndentWidth(cl.text)
 		if len(stack) > 0 && stack[len(stack)-1].inSig {
 			top := &stack[len(stack)-1]
 			top.sigParens += parenBalance(clean)
@@ -137,7 +158,7 @@ func scanPythonMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, rep
 				top.inSig = false
 			}
 			for k := 0; k < len(stack); k++ {
-				stack[k].lastBodyLine = al.Line
+				stack[k].lastBodyLine = cl.line
 			}
 			continue
 		}
@@ -152,21 +173,21 @@ func scanPythonMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, rep
 			bal := parenBalance(clean)
 			inSig := !(bal <= 0 && strings.HasSuffix(trimmedClean, ":"))
 			stack = append(stack, pyFuncFrame{
-				startLine:    al.Line,
-				startOrigIdx: idx,
+				startLine:    cl.line,
+				startOrigIdx: cl.origIdx,
 				indent:       indent,
 				inSig:        inSig,
 				sigParens:    bal,
-				lastBodyLine: al.Line,
+				lastBodyLine: cl.line,
 			})
 			for k := 0; k < len(stack)-1; k++ {
-				stack[k].lastBodyLine = al.Line
+				stack[k].lastBodyLine = cl.line
 			}
 			continue
 		}
 
 		for k := 0; k < len(stack); k++ {
-			stack[k].lastBodyLine = al.Line
+			stack[k].lastBodyLine = cl.line
 		}
 	}
 
@@ -191,7 +212,7 @@ type braceFuncFrame struct {
 	bodyDepth    int
 }
 
-func scanBraceMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, repoDir string) []Finding {
+func scanBraceMegaFuncs(h rawHunk, maxLines int, limitName string, lines []gitdiff.AddedLine, repoDir string) []Finding {
 	var findings []Finding
 	var lex braceLexState
 	var stack []braceFuncFrame
@@ -208,16 +229,15 @@ func scanBraceMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, repo
 				Severity: "error",
 				Path:     h.path,
 				Line:     startLine,
-				Message:  fmt.Sprintf("newly added function (%d lines) exceeds max_function_lines (%d)", count, maxLines),
+				Message:  fmt.Sprintf("newly added function (%d lines) exceeds %s (%d)", count, limitName, maxLines),
 			})
 		}
 	}
 
-	for _, idx := range h.items {
-		al := lines[idx]
-		lastLine = al.Line
+	for _, cl := range h.items {
+		lastLine = cl.line
 		wasInLex := lex.inBlockComment || lex.inBacktick
-		clean := lex.scanBraceLine(al.Text, h.lang)
+		clean := lex.scanBraceLine(cl.text, h.lang)
 		trimmed := strings.TrimSpace(clean)
 
 		if pending != nil && pending.sawSigClose && trimmed != "" && !canContinuePendingSig(trimmed, h.lang, pending.isArrow) {
@@ -227,8 +247,8 @@ func scanBraceMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, repo
 		if pending == nil && !wasInLex && trimmed != "" && parenDepth == 0 {
 			if isArrow, ok := matchBraceFuncStart(trimmed, h.lang, braceDepth); ok {
 				pending = &pendingBraceFunc{
-					startLine:    al.Line,
-					startOrigIdx: idx,
+					startLine:    cl.line,
+					startOrigIdx: cl.origIdx,
 					waitDepth:    braceDepth,
 					isArrow:      isArrow,
 				}
@@ -272,7 +292,7 @@ func scanBraceMegaFuncs(h rawHunk, maxLines int, lines []gitdiff.AddedLine, repo
 					for len(stack) > 0 && stack[len(stack)-1].bodyDepth == braceDepth {
 						top := stack[len(stack)-1]
 						stack = stack[:len(stack)-1]
-						emitIfMega(top.startLine, top.startOrigIdx, al.Line)
+						emitIfMega(top.startLine, top.startOrigIdx, cl.line)
 					}
 					braceDepth--
 					if pending != nil && braceDepth < pending.waitDepth {
