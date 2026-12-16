@@ -2,16 +2,17 @@ package prmeta
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/config"
 )
 
 // GateReport captures the deterministic evaluation of `slophound review-gate`.
@@ -20,6 +21,7 @@ type GateReport struct {
 	Status               string   `json:"status"`
 	PRNumber             int      `json:"pr_number"`
 	Repo                 string   `json:"repo,omitempty"`
+	BaseRefName          string   `json:"base_ref_name,omitempty"`
 	HeadRefOid           string   `json:"head_ref_oid"`
 	CheckedHead          string   `json:"checked_head,omitempty"`
 	Verdict              string   `json:"verdict,omitempty"`
@@ -29,7 +31,18 @@ type GateReport struct {
 	Defects              int      `json:"defects"`
 	NITs                 int      `json:"nits"`
 	TrackedIssues        []string `json:"tracked_issues,omitempty"`
+	RebaseCarryover      bool     `json:"rebase_carryover,omitempty"`
+	RebaseReason         string   `json:"rebase_reason,omitempty"`
 	Errors               []string `json:"errors,omitempty"`
+}
+
+// GateOptions configures EvaluateReviewGateWithOptions.
+type GateOptions struct {
+	MaxRounds            int
+	AllowRebaseCarryover bool
+	RepoDir              string
+	Deps                 board.Deps
+	CheckRebase          func(baseRef, checkedHead, currentHead string) RebaseCheckResult
 }
 
 type gateReview struct {
@@ -49,13 +62,14 @@ type gateComment struct {
 }
 
 type gatePR struct {
-	Number     int           `json:"number"`
-	URL        string        `json:"url"`
-	Body       string        `json:"body"`
-	HeadRefOid string        `json:"headRefOid"`
-	Labels     []board.Label `json:"labels"`
-	Reviews    []gateReview  `json:"reviews"`
-	Comments   []gateComment `json:"comments"`
+	Number      int           `json:"number"`
+	URL         string        `json:"url"`
+	Body        string        `json:"body"`
+	BaseRefName string        `json:"baseRefName"`
+	HeadRefOid  string        `json:"headRefOid"`
+	Labels      []board.Label `json:"labels"`
+	Reviews     []gateReview  `json:"reviews"`
+	Comments    []gateComment `json:"comments"`
 }
 
 type parsedReviewEntry struct {
@@ -84,84 +98,35 @@ var (
 
 // RunReviewGate parses `slophound review-gate` arguments and verifies bounded convergence before merge.
 func RunReviewGate(args []string, deps board.Deps) int {
-	if deps.Runner == nil {
-		deps.Runner = board.ExecRunner{}
-	}
-	if deps.Stdout == nil {
-		deps.Stdout = io.Discard
-	}
-	if deps.Stderr == nil {
-		deps.Stderr = io.Discard
-	}
-	if strings.TrimSpace(deps.WorkDir) == "" {
-		deps.WorkDir = "."
-	}
+	deps = normalizeReviewDeps(deps)
 
-	var prArg, explicitRepo string
-	maxRounds := 3
-	format := "text"
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "-h" || arg == "--help":
-			printReviewGateUsage(deps.Stdout)
-			return 0
-		case arg == "--repo" || arg == "-R":
-			if i+1 >= len(args) {
-				fmt.Fprintf(deps.Stderr, "slophound review-gate: %s requires a value\n", arg)
-				return 2
-			}
-			explicitRepo = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--repo="):
-			explicitRepo = strings.TrimPrefix(arg, "--repo=")
-		case arg == "--max-rounds":
-			if i+1 >= len(args) {
-				fmt.Fprintln(deps.Stderr, "slophound review-gate: --max-rounds requires a value")
-				return 2
-			}
-			n, err := strconv.Atoi(strings.TrimSpace(args[i+1]))
-			if err != nil || n <= 0 {
-				fmt.Fprintln(deps.Stderr, "slophound review-gate: --max-rounds must be a positive integer")
-				return 2
-			}
-			maxRounds = n
-			i++
-		case strings.HasPrefix(arg, "--max-rounds="):
-			n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(arg, "--max-rounds=")))
-			if err != nil || n <= 0 {
-				fmt.Fprintln(deps.Stderr, "slophound review-gate: --max-rounds must be a positive integer")
-				return 2
-			}
-			maxRounds = n
-		case arg == "--format":
-			if i+1 >= len(args) {
-				fmt.Fprintln(deps.Stderr, "slophound review-gate: --format requires a value")
-				return 2
-			}
-			format = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--format="):
-			format = strings.TrimPrefix(arg, "--format=")
-		case strings.HasPrefix(arg, "-"):
-			fmt.Fprintf(deps.Stderr, "slophound review-gate: unknown option: %s\n", arg)
-			return 2
-		default:
-			if prArg != "" {
-				fmt.Fprintf(deps.Stderr, "slophound review-gate: unexpected argument: %s\n", arg)
-				return 2
-			}
-			prArg = arg
-		}
+	cliArgs, showHelp, err := parseReviewGateArgs(args)
+	if showHelp {
+		printReviewGateUsage(deps.Stdout)
+		return 0
 	}
-
-	if format != "text" && format != "json" {
-		fmt.Fprintf(deps.Stderr, "slophound review-gate: invalid --format %q (expected text or json)\n", format)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound review-gate: %v\n", err)
 		return 2
 	}
 
-	prNum, resolvedRepo, err := board.ParseRef(prArg, explicitRepo)
+	repoDir := deps.WorkDir
+	if cliArgs.hasRepoDir {
+		repoDir = cliArgs.repoDir
+		deps.WorkDir = repoDir
+	}
+
+	cfg, err := config.Load(repoDir)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound review-gate: %v\n", err)
+		return 2
+	}
+	maxRounds := cliArgs.maxRounds
+	if !cliArgs.hasMaxRounds {
+		maxRounds = cfg.ReviewMaxRounds()
+	}
+
+	prNum, resolvedRepo, err := board.ParseRef(cliArgs.prArg, cliArgs.explicitRepo)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound review-gate: %v\n", err)
 		return 2
@@ -180,27 +145,25 @@ func RunReviewGate(args []string, deps board.Deps) int {
 		return 2
 	}
 
-	prBytes, prErr, err := deps.Runner.Run(
-		deps.WorkDir, nil, "gh",
-		"pr", "view", strconv.Itoa(prNum),
-		"--repo", repo,
-		"--json", "number,url,headRefOid,labels,reviews,comments",
-	)
+	pr, err := fetchGatePRWithBase(deps, repo, prNum)
 	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound review-gate: gh pr view #%d: %s\n", prNum, strings.TrimSpace(string(prErr)))
+		fmt.Fprintf(deps.Stderr, "slophound review-gate: %v\n", err)
+		var parseErr *gateJSONParseError
+		if errors.As(err, &parseErr) {
+			return 2
+		}
 		return 1
 	}
 
-	var pr gatePR
-	if err := json.Unmarshal(prBytes, &pr); err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound review-gate: parse PR JSON: %v\n", err)
-		return 2
-	}
-
-	rep := EvaluateReviewGate(pr, maxRounds)
+	rep := EvaluateReviewGateWithOptions(pr, GateOptions{
+		MaxRounds:            maxRounds,
+		AllowRebaseCarryover: cfg.ReviewAllowRebaseCarryover(),
+		RepoDir:              repoDir,
+		Deps:                 deps,
+	})
 	rep.Repo = repo
 
-	if format == "json" {
+	if cliArgs.format == "json" {
 		enc := json.NewEncoder(deps.Stdout)
 		enc.SetEscapeHTML(false)
 		enc.SetIndent("", "  ")
@@ -218,17 +181,24 @@ func RunReviewGate(args []string, deps board.Deps) int {
 	return 0
 }
 
-// EvaluateReviewGate applies all bounded 3-round convergence rules to a fetched PR payload.
+// EvaluateReviewGate applies bounded convergence rules to a fetched PR payload.
 func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
+	return EvaluateReviewGateWithOptions(pr, GateOptions{MaxRounds: maxRounds})
+}
+
+// EvaluateReviewGateWithOptions applies bounded convergence and optional rebase carryover checks.
+func EvaluateReviewGateWithOptions(pr gatePR, opts GateOptions) GateReport {
+	maxRounds := opts.MaxRounds
 	if maxRounds <= 0 {
 		maxRounds = 3
 	}
 
 	rep := GateReport{
-		OK:         false,
-		PRNumber:   pr.Number,
-		HeadRefOid: pr.HeadRefOid,
-		MaxRounds:  maxRounds,
+		OK:          false,
+		PRNumber:    pr.Number,
+		BaseRefName: pr.BaseRefName,
+		HeadRefOid:  pr.HeadRefOid,
+		MaxRounds:   maxRounds,
 	}
 
 	for _, lbl := range pr.Labels {
@@ -261,8 +231,9 @@ func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
 	rep.Defects = latestOverall.defects
 	rep.NITs = latestOverall.nits
 
-	if rep.Rounds > maxRounds || rep.RequestChangesRounds > maxRounds ||
-		(rep.RequestChangesRounds >= maxRounds && latestOverall.verdict == "REQUEST_CHANGES") {
+	if rep.RequestChangesRounds > maxRounds ||
+		(rep.RequestChangesRounds >= maxRounds && latestOverall.verdict == "REQUEST_CHANGES") ||
+		rep.Rounds > maxRounds+3 {
 		rep.Status = "CIRCUIT-BREAKER"
 		rep.Errors = append(rep.Errors, fmt.Sprintf("CIRCUIT-BREAKER: reached %d review rounds (%d REQUEST_CHANGES, max %d); escalate via status:blocked-human", rep.Rounds, rep.RequestChangesRounds, maxRounds))
 		return rep
@@ -279,10 +250,17 @@ func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
 		return rep
 	}
 
+	rebasedEquivalent := false
+	rebaseReason := ""
 	if !headMatches(pr.HeadRefOid, latestOverall.checkedHead) {
-		rep.Status = "STALE-REVIEW"
-		rep.Errors = append(rep.Errors, fmt.Sprintf("latest review checks head %s, which does not match current headRefOid %s", shortSHA(latestOverall.checkedHead), shortSHA(pr.HeadRefOid)))
-		return rep
+		var failStatus string
+		rebasedEquivalent, failStatus, rebaseReason = resolveGateRebase(pr, latestOverall.checkedHead, opts)
+		if failStatus != "" {
+			rep.Status = failStatus
+			rep.RebaseReason = rebaseReason
+			rep.Errors = append(rep.Errors, rebaseReason)
+			return rep
+		}
 	}
 
 	if latestOverall.defects > 0 {
@@ -298,7 +276,13 @@ func EvaluateReviewGate(pr gatePR, maxRounds int) GateReport {
 	}
 
 	rep.OK = true
-	rep.Status = "PASS"
+	if rebasedEquivalent {
+		rep.Status = "REBASE-EQUIVALENT"
+		rep.RebaseCarryover = true
+		rep.RebaseReason = rebaseReason
+	} else {
+		rep.Status = "PASS"
+	}
 	return rep
 }
 
@@ -395,30 +379,8 @@ func parseReviewEntry(body, ts, fallbackSHA, fallbackState string, orderIdx int)
 }
 
 func countFindings(body string) (defects int, nits int, untrackedInlineNIT int) {
-	norm := strings.ReplaceAll(body, "\r\n", "\n")
-	lines := strings.Split(norm, "\n")
-	inFindings := false
-	for _, line := range lines {
-		if findingsHeadingRe.MatchString(line) {
-			inFindings = true
-			continue
-		}
-		if inFindings && anySubHeadingRe.MatchString(line) {
-			break
-		}
-		if !inFindings {
-			continue
-		}
-		if defectLineRe.MatchString(line) {
-			defects++
-		} else if nitLineRe.MatchString(line) {
-			nits++
-			if !trackedIssueRe.MatchString(line) {
-				untrackedInlineNIT++
-			}
-		}
-	}
-	return defects, nits, untrackedInlineNIT
+	defects, nits, untracked := scanFindingsSection(body)
+	return defects, nits, len(untracked)
 }
 
 func headMatches(headRefOid, checkedHead string) bool {
@@ -451,7 +413,8 @@ func writeGateText(w io.Writer, rep GateReport) {
 	if rep.OK {
 		fmt.Fprintf(
 			w,
-			"slophound review-gate: PASS | pr=#%d | head=%s | verdict=%s | rounds=%d/%d | defects=%d | nits=%d\n",
+			"slophound review-gate: %s | pr=#%d | head=%s | verdict=%s | rounds=%d/%d | defects=%d | nits=%d\n",
+			rep.Status,
 			rep.PRNumber,
 			shortSHA(rep.HeadRefOid),
 			rep.Verdict,
@@ -460,6 +423,9 @@ func writeGateText(w io.Writer, rep GateReport) {
 			rep.Defects,
 			rep.NITs,
 		)
+		if rep.RebaseCarryover && rep.RebaseReason != "" {
+			fmt.Fprintf(w, "  carryover: %s\n", rep.RebaseReason)
+		}
 	} else {
 		fmt.Fprintf(
 			w,
@@ -478,7 +444,8 @@ func printReviewGateUsage(w io.Writer) {
 
 Options:
   --repo <owner/repo>    Target GitHub repository (defaults to origin remote)
-  --max-rounds <N>       Maximum review rounds before CIRCUIT-BREAKER (default 3)
+  --repo-dir <dir>       Repository directory for .slophound.json and rebase checks (default '.')
+  --max-rounds <N>       Maximum REQUEST_CHANGES rounds before CIRCUIT-BREAKER (default from .slophound.json or 3)
   --format <text|json>   Output format (default 'text')
   -h, --help             Show review-gate usage
 `)
