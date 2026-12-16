@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/LendYourAI/slophound/internal/fspath"
 	"github.com/LendYourAI/slophound/internal/gitdiff"
 )
 
@@ -103,7 +104,7 @@ func resolveTargetFiles(allFiles []string, targetGlobs []string) []string {
 }
 
 func readGoModulePath(repoDir string) string {
-	modFile, err := confineRegularFile(repoDir, "go.mod")
+	modFile, err := fspath.ConfineExistingFile(repoDir, "go.mod")
 	if err != nil {
 		return ""
 	}
@@ -174,9 +175,12 @@ func buildRepoMap(repoDir string, allFiles []string, targetGlobs []string) ([]Fi
 }
 
 func extractRepoFile(repoDir, relPath, modPath string) (FileSummary, bool) {
-	full := filepath.Join(repoDir, filepath.FromSlash(relPath))
+	full, err := fspath.ConfineExistingFile(repoDir, relPath)
+	if err != nil {
+		return FileSummary{}, false
+	}
 	info, err := os.Lstat(full)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() || info.Size() > maxSourceFileBytes {
+	if err != nil || info.Size() > maxSourceFileBytes {
 		return FileSummary{}, false
 	}
 	raw, err := os.ReadFile(full)

@@ -9,13 +9,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/LendYourAI/slophound/internal/contract"
+	"github.com/LendYourAI/slophound/internal/fspath"
 )
 
 type lockedBuffer struct {
@@ -43,9 +42,9 @@ func Run(opts Options) (Result, error) {
 	if len(opts.Command) == 0 || strings.TrimSpace(opts.Command[0]) == "" {
 		return Result{}, fmt.Errorf("command is required")
 	}
-	repoDir := strings.TrimSpace(opts.RepoDir)
-	if repoDir == "" {
-		repoDir = "."
+	repoDir, _, err := fspath.ConfineRoot(opts.RepoDir)
+	if err != nil {
+		return Result{}, err
 	}
 	maxTokens := opts.MaxTokens
 	if maxTokens <= 0 {
@@ -56,20 +55,8 @@ func Run(opts Options) (Result, error) {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
 
-	rootInfo, err := os.Lstat(repoDir)
-	if err != nil {
-		return Result{}, fmt.Errorf("stat repo dir %s: %w", repoDir, err)
-	}
-	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return Result{}, fmt.Errorf("invalid repo directory: %s", repoDir)
-	}
-	rootReal, err := filepath.EvalSymlinks(repoDir)
-	if err != nil {
-		return Result{}, fmt.Errorf("resolve repo dir %s: %w", repoDir, err)
-	}
-
 	if opts.ProofOut != "" {
-		if _, pErr := confineOutputFile(rootReal, opts.ProofOut); pErr != nil {
+		if _, pErr := fspath.ConfineOutputFile(repoDir, opts.ProofOut); pErr != nil {
 			return Result{}, pErr
 		}
 	}
@@ -101,7 +88,7 @@ func Run(opts Options) (Result, error) {
 
 	rawCombined := combined.Bytes()
 	redactedLog := RedactSecrets(StripANSI(string(rawCombined)))
-	logRel, err := writeRunLog(repoDir, rootReal, nowFn().UTC(), redactedLog)
+	logRel, err := writeRunLog(repoDir, nowFn().UTC(), redactedLog)
 	if err != nil {
 		return Result{}, err
 	}
@@ -119,7 +106,7 @@ func Run(opts Options) (Result, error) {
 	}
 
 	if opts.ProofOut != "" {
-		proofTarget, cErr := confineOutputFile(rootReal, opts.ProofOut)
+		proofTarget, cErr := fspath.ConfineOutputFile(repoDir, opts.ProofOut)
 		if cErr != nil {
 			return Result{}, cErr
 		}
@@ -154,16 +141,12 @@ func (m *multiWriter) Write(p []byte) (int, error) {
 	return m.b.Write(p)
 }
 
-func writeRunLog(repoDir, rootReal string, ts time.Time, content string) (string, error) {
-	logsDir, err := ensureConfinedLogsDir(repoDir, rootReal)
-	if err != nil {
-		return "", err
-	}
+func writeRunLog(repoDir string, ts time.Time, content string) (string, error) {
 	name := fmt.Sprintf("%s-%d.log", ts.Format("20060102T150405.000000Z"), os.Getpid())
 	rel := LogsDirRel + "/" + name
-	target := filepath.Join(logsDir, name)
-	if info, lErr := os.Lstat(target); lErr == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("refusing symlink log target: %s", rel)
+	target, err := fspath.ConfineJoinedFile(repoDir, []string{".slophound", "logs"}, name, true)
+	if err != nil {
+		return "", err
 	}
 	if !strings.HasSuffix(content, "\n") && content != "" {
 		content += "\n"
@@ -172,101 +155,4 @@ func writeRunLog(repoDir, rootReal string, ts time.Time, content string) (string
 		return "", fmt.Errorf("write %s: %w", rel, err)
 	}
 	return rel, nil
-}
-
-func ensureConfinedLogsDir(repoDir, rootReal string) (string, error) {
-	cur := repoDir
-	for _, seg := range []string{".slophound", "logs"} {
-		cur = filepath.Join(cur, seg)
-		info, err := os.Lstat(cur)
-		if os.IsNotExist(err) {
-			if mkErr := os.MkdirAll(cur, 0o755); mkErr != nil {
-				return "", fmt.Errorf("create %s: %w", cur, mkErr)
-			}
-			info, err = os.Lstat(cur)
-		}
-		if err != nil {
-			return "", fmt.Errorf("stat %s: %w", cur, err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return "", fmt.Errorf("refusing invalid directory component: %s", cur)
-		}
-		curReal, eErr := filepath.EvalSymlinks(cur)
-		if eErr != nil || !isWithinRoot(rootReal, curReal) {
-			return "", fmt.Errorf("%s resolves outside repository root", cur)
-		}
-	}
-	return cur, nil
-}
-
-func confineOutputFile(rootReal, outPath string) (string, error) {
-	trimmed := strings.TrimSpace(outPath)
-	if trimmed == "" {
-		return "", fmt.Errorf("proof-out path must not be empty")
-	}
-	norm := strings.ReplaceAll(trimmed, "\\", "/")
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return "", fmt.Errorf("proof-out %q must not contain '..' traversal", outPath)
-		}
-	}
-	var rel string
-	if filepath.IsAbs(trimmed) {
-		r, err := filepath.Rel(rootReal, filepath.Clean(trimmed))
-		if err != nil || !isSubRel(r) {
-			return "", fmt.Errorf("proof-out %q resolves outside repository root", outPath)
-		}
-		rel = r
-	} else {
-		if filepath.VolumeName(trimmed) != "" {
-			return "", fmt.Errorf("proof-out %q resolves outside repository root", outPath)
-		}
-		c := filepath.Clean(trimmed)
-		if !isSubRel(c) {
-			return "", fmt.Errorf("proof-out %q resolves outside repository root", outPath)
-		}
-		rel = c
-	}
-
-	cur := rootReal
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	for i, part := range parts {
-		if part == "" || part == "." || part == ".." {
-			return "", fmt.Errorf("proof-out %q has invalid segment", outPath)
-		}
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if os.IsNotExist(err) {
-			break
-		}
-		if err != nil {
-			return "", fmt.Errorf("stat proof-out %q: %w", outPath, err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("proof-out %q traverses or targets a symlink", outPath)
-		}
-		if i == len(parts)-1 && info.IsDir() {
-			return "", fmt.Errorf("proof-out %q is a directory", outPath)
-		}
-	}
-	return filepath.Join(rootReal, rel), nil
-}
-
-func isWithinRoot(rootReal, candidateReal string) bool {
-	ca := filepath.Clean(rootReal)
-	cb := filepath.Clean(candidateReal)
-	if runtime.GOOS == "windows" && strings.EqualFold(ca, cb) {
-		return true
-	}
-	if ca == cb {
-		return true
-	}
-	rel, err := filepath.Rel(ca, cb)
-	return err == nil && isSubRel(rel)
-}
-
-func isSubRel(rel string) bool {
-	return rel != "" && rel != "." && rel != ".." &&
-		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
-		!filepath.IsAbs(rel)
 }

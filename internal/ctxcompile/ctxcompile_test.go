@@ -355,3 +355,86 @@ func TestEdgeCasesImportsUTF8TruncationAndConfinement(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveTaskContractBranchCheck(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "user.name", "Slophound Test")
+	runGit("config", "user.email", "test@slophound.local")
+	writeFixture(t, repo, "main.go", "package main\nfunc main() {}\n")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "init")
+	runGit("checkout", "-q", "-b", "feat/old")
+
+	err := board.WriteActiveTask(repo, board.ActiveTask{
+		Version:            board.ActiveTaskVersion,
+		Issue:              81,
+		Title:              "Old branch task",
+		Branch:             "feat/old",
+		AllowedPaths:       []string{"internal/fspath/**"},
+		ProtectedPaths:     []string{},
+		AcceptanceCriteria: []string{"Tests pass"},
+	})
+	if err != nil {
+		t.Fatalf("WriteActiveTask failed: %v", err)
+	}
+
+	// Matching branch returns the active task contract.
+	cMatch, err := Compile(CompileOptions{RepoDir: repo, MaxTokens: 2000})
+	if err != nil {
+		t.Fatalf("Compile on matching branch failed: %v", err)
+	}
+	var foundMatch bool
+	for _, sec := range cMatch.Sections {
+		if sec.Kind == SectionTaskContract && strings.Contains(sec.Content, "Old branch task") {
+			foundMatch = true
+		}
+	}
+	if !foundMatch {
+		t.Fatalf("expected active task contract on matching branch feat/old, got sections %+v", cMatch.Sections)
+	}
+
+	// Switching to another branch treats active-task.json as stale.
+	runGit("checkout", "-q", "-b", "feat/other")
+	cStale, err := Compile(CompileOptions{RepoDir: repo, MaxTokens: 2000})
+	if err != nil {
+		t.Fatalf("Compile on other branch failed: %v", err)
+	}
+	for _, sec := range cStale.Sections {
+		if sec.Kind == SectionTaskContract {
+			t.Fatalf("expected stale active-task.json to be ignored on feat/other, got %+v", sec)
+		}
+	}
+
+	// Empty Branch in active-task.json preserves fallback.
+	if err := board.WriteActiveTask(repo, board.ActiveTask{
+		Version:        board.ActiveTaskVersion,
+		Issue:          82,
+		Title:          "Branchless task",
+		Branch:         "",
+		AllowedPaths:   []string{"**"},
+		ProtectedPaths: []string{},
+	}); err != nil {
+		t.Fatalf("WriteActiveTask branchless failed: %v", err)
+	}
+	cFallback, err := Compile(CompileOptions{RepoDir: repo, MaxTokens: 2000})
+	if err != nil {
+		t.Fatalf("Compile branchless fallback failed: %v", err)
+	}
+	var foundFallback bool
+	for _, sec := range cFallback.Sections {
+		if sec.Kind == SectionTaskContract && strings.Contains(sec.Content, "Branchless task") {
+			foundFallback = true
+		}
+	}
+	if !foundFallback {
+		t.Fatalf("expected branchless active task fallback to still load")
+	}
+}

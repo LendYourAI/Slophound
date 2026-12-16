@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/LendYourAI/slophound/internal/fspath"
 	"github.com/LendYourAI/slophound/internal/secrets"
 )
 
@@ -178,7 +179,7 @@ func scanCardSecrets(c Card, raw, rel string) []ValidationIssue {
 
 // ValidateRepo inspects all .slophound/memory/*.md files for schema, glob, size, and secret violations.
 func ValidateRepo(repoDir string) ([]ValidationIssue, error) {
-	memDir, exists, err := confineMemoryDir(repoDir, false)
+	memDir, exists, err := fspath.ConfineDir(repoDir, memoryDirSegments, false)
 	if err != nil {
 		return []ValidationIssue{{
 			RuleID:  "memory-schema",
@@ -209,7 +210,7 @@ func ValidateRepo(repoDir string) ([]ValidationIssue, error) {
 	var allCards []Card
 	for _, name := range names {
 		rel := MemoryDirRel + "/" + name
-		full, confErr := confineMemoryFile(repoDir, name, false)
+		full, confErr := fspath.ConfineJoinedFile(repoDir, memoryDirSegments, name, false)
 		if confErr != nil {
 			issues = append(issues, ValidationIssue{
 				RuleID:  "memory-glob",

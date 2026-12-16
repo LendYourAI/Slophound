@@ -3,131 +3,20 @@ package memory
 import (
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
 	"github.com/LendYourAI/slophound/internal/contract"
+	"github.com/LendYourAI/slophound/internal/fspath"
 )
 
-func confineRoot(repoDir string) (string, string, error) {
-	dir := strings.TrimSpace(repoDir)
-	if dir == "" {
-		dir = "."
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return "", "", fmt.Errorf("stat repo dir %s: %w", dir, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return "", "", fmt.Errorf("refusing symlink repo directory: %s", dir)
-	}
-	if !info.IsDir() {
-		return "", "", fmt.Errorf("repo path is not a directory: %s", dir)
-	}
-	rootReal, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve repo dir %s: %w", dir, err)
-	}
-	return dir, rootReal, nil
-}
-
-func isWithinRoot(rootReal, candidateReal string) bool {
-	ca := filepath.Clean(rootReal)
-	cb := filepath.Clean(candidateReal)
-	if runtime.GOOS == "windows" && strings.EqualFold(ca, cb) {
-		return true
-	}
-	if ca == cb {
-		return true
-	}
-	rel, err := filepath.Rel(ca, cb)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
-}
-
-func confineMemoryDir(repoDir string, create bool) (string, bool, error) {
-	dir, rootReal, err := confineRoot(repoDir)
-	if err != nil {
-		return "", false, err
-	}
-	cur := dir
-	for _, seg := range []string{".slophound", "memory"} {
-		cur = filepath.Join(cur, seg)
-		info, lErr := os.Lstat(cur)
-		if os.IsNotExist(lErr) {
-			if !create {
-				return "", false, nil
-			}
-			if mkErr := os.MkdirAll(cur, 0o755); mkErr != nil {
-				return "", false, fmt.Errorf("create %s: %w", cur, mkErr)
-			}
-			info, lErr = os.Lstat(cur)
-		}
-		if lErr != nil {
-			return "", false, fmt.Errorf("stat %s: %w", cur, lErr)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return "", false, fmt.Errorf("refusing symlink directory: %s", cur)
-		}
-		if !info.IsDir() {
-			return "", false, fmt.Errorf("%s is not a directory", cur)
-		}
-		curReal, eErr := filepath.EvalSymlinks(cur)
-		if eErr != nil {
-			return "", false, fmt.Errorf("resolve %s: %w", cur, eErr)
-		}
-		if !isWithinRoot(rootReal, curReal) {
-			return "", false, fmt.Errorf("%s resolves outside repository root", cur)
-		}
-	}
-	return filepath.Join(dir, ".slophound", "memory"), true, nil
-}
-
-func confineMemoryFile(repoDir, name string, createDir bool) (string, error) {
-	if name == "" || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
-		return "", fmt.Errorf("invalid memory card filename %q", name)
-	}
-	memDir, exists, err := confineMemoryDir(repoDir, createDir)
-	if err != nil {
-		return "", err
-	}
-	if !exists {
-		return filepath.Join(repoDir, ".slophound", "memory", name), nil
-	}
-	_, rootReal, err := confineRoot(repoDir)
-	if err != nil {
-		return "", err
-	}
-	target := filepath.Join(memDir, name)
-	if info, lErr := os.Lstat(target); lErr == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("refusing symlink memory card: %s/%s", MemoryDirRel, name)
-		}
-		if info.IsDir() {
-			return "", fmt.Errorf("%s/%s is a directory", MemoryDirRel, name)
-		}
-		targetReal, eErr := filepath.EvalSymlinks(target)
-		if eErr != nil {
-			return "", fmt.Errorf("resolve %s/%s: %w", MemoryDirRel, name, eErr)
-		}
-		if !isWithinRoot(rootReal, targetReal) {
-			return "", fmt.Errorf("%s/%s resolves outside repository root", MemoryDirRel, name)
-		}
-	} else if !os.IsNotExist(lErr) {
-		return "", fmt.Errorf("stat %s/%s: %w", MemoryDirRel, name, lErr)
-	}
-	return target, nil
-}
+var memoryDirSegments = []string{".slophound", "memory"}
 
 // LoadAll reads and parses all valid memory cards under .slophound/memory/ sorted deterministically.
 func LoadAll(repoDir string) ([]Card, error) {
-	memDir, exists, err := confineMemoryDir(repoDir, false)
+	memDir, exists, err := fspath.ConfineDir(repoDir, memoryDirSegments, false)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +33,7 @@ func LoadAll(repoDir string) ([]Card, error) {
 		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".md") {
 			continue
 		}
-		full, confErr := confineMemoryFile(repoDir, ent.Name(), false)
+		full, confErr := fspath.ConfineJoinedFile(repoDir, memoryDirSegments, ent.Name(), false)
 		if confErr != nil {
 			return nil, confErr
 		}
@@ -262,7 +151,7 @@ func Propose(repoDir string, runner board.Runner, now func() time.Time, req Prop
 		return Card{}, fmt.Errorf("%s: %s", budgetIssues[0].RuleID, budgetIssues[0].Message)
 	}
 
-	target, err := confineMemoryFile(repoDir, card.ID+".md", true)
+	target, err := fspath.ConfineJoinedFile(repoDir, memoryDirSegments, card.ID+".md", true)
 	if err != nil {
 		return Card{}, err
 	}
@@ -281,7 +170,7 @@ func Verify(repoDir string, runner board.Runner, now func() time.Time, id string
 	if !cardIDRe.MatchString(cleanID) {
 		return Card{}, fmt.Errorf("invalid card id %q", id)
 	}
-	target, err := confineMemoryFile(repoDir, cleanID+".md", false)
+	target, err := fspath.ConfineJoinedFile(repoDir, memoryDirSegments, cleanID+".md", false)
 	if err != nil {
 		return Card{}, err
 	}
@@ -328,7 +217,7 @@ func PruneStale(repoDir string, runner board.Runner, dryRun bool) ([]Card, error
 			continue
 		}
 		if !dryRun {
-			target, confErr := confineMemoryFile(repoDir, c.ID+".md", false)
+			target, confErr := fspath.ConfineJoinedFile(repoDir, memoryDirSegments, c.ID+".md", false)
 			if confErr != nil {
 				return nil, confErr
 			}
