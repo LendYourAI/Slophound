@@ -45,11 +45,32 @@ func isNonProdCodePath(norm string) bool {
 	return false
 }
 
+func isDupBlockExemptPath(norm string) bool {
+	if isNonProdCodePath(norm) {
+		return true
+	}
+	switch strings.ToLower(path.Ext(norm)) {
+	case ".css", ".scss", ".html", ".svg":
+		return true
+	default:
+		return false
+	}
+}
+
+func isJSXComponentPath(norm string) bool {
+	switch strings.ToLower(path.Ext(norm)) {
+	case ".tsx", ".jsx", ".svelte":
+		return true
+	default:
+		return false
+	}
+}
+
 func detectFuncLang(norm string) funcLang {
 	switch strings.ToLower(path.Ext(norm)) {
 	case ".go":
 		return langGo
-	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
+	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte":
 		return langTSJS
 	case ".py", ".pyw":
 		return langPython

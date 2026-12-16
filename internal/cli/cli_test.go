@@ -471,6 +471,9 @@ func TestCLIMCPServerAndDoctorChecks(t *testing.T) {
 		if c.Status == "ok" {
 			seenOK[c.Name] = true
 		}
+		if c.Name == "claude_hook_drift" {
+			t.Fatalf("unexpected claude_hook_drift warning after fresh hook install --claude: %+v", c)
+		}
 	}
 	if !seenOK["claude_hooks"] || !seenOK["mcp_config"] {
 		t.Fatalf("expected claude_hooks and mcp_config ok after install, got %+v", rep.Checks)
@@ -1005,4 +1008,142 @@ func TestActionYMLUploadSARIFContract(t *testing.T) {
 			t.Fatalf("action.yml uses unpinned action %q", m[1])
 		}
 	}
+}
+
+func TestCheckFastModeAndHardenedSkipPaths(t *testing.T) {
+	t.Run("help_documents_fast_and_skip_paths", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		app := NewApp(&out, &errBuf)
+		if code := app.Run([]string{"check", "--help"}); code != 0 {
+			t.Fatalf("check --help code=%d, want 0", code)
+		}
+		if !strings.Contains(out.String(), "--fast") {
+			t.Fatalf("check --help missing --fast flag:\n%s", out.String())
+		}
+	})
+
+	t.Run("dirty_fast_skips_volume_dup_megafunc_packs_custom_memory_and_catches_security_and_fast_slop", func(t *testing.T) {
+		dir := initCLIRepo(t)
+		writeFileCLI(t, dir, "go.mod", "module example.com/fasttest\n\ngo 1.21\n")
+		writeFileCLI(t, dir, ".slophound.json", `{
+  "version": 1,
+  "allowed_paths": ["src/**"],
+  "max_files": 1,
+  "max_changed_lines": 10,
+  "max_function_lines": 10,
+  "custom_rules": [
+    {"id": "CUSTOM-PRINTLN", "message": "avoid println", "glob": "src/**", "pattern": "fmt\\.Println"}
+  ]
+}
+`)
+		writeFileCLI(t, dir, "src/base.go", "package src\nfunc Base() {}\n")
+		runGitCLI(t, dir, "add", "-A")
+		runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+		// Add changes that trigger ONLY slow/scope/volume/pack/custom/memory checks:
+		// 1. Outside allowed_paths + max_files=1 + max_changed_lines=10
+		// 2. Pack rule (GO-PROD-PANIC) + custom rule (CUSTOM-PRINTLN) + SLOP-MEGA-FUNC + SLOP-DUP-BLOCK
+		// 3. Invalid memory card (memory-schema)
+		var bigFn strings.Builder
+		bigFn.WriteString("package src\nimport \"fmt\"\nfunc Big() {\n")
+		for i := 0; i < 20; i++ {
+			bigFn.WriteString("\tfmt.Println(\"step\")\n")
+		}
+		bigFn.WriteString("\tpanic(\"boom\")\n}\n")
+		writeFileCLI(t, dir, "src/big_a.go", bigFn.String())
+		writeFileCLI(t, dir, "src/big_b.go", bigFn.String())
+		writeFileCLI(t, dir, "other/outside.go", "package other\nfunc Extra() {}\n")
+		writeFileCLI(t, dir, ".slophound/memory/BAD ID.md", "---\nid: BAD ID\ntitle: Bad\nkind: gotcha\npaths:\n  - \"src/**\"\nupdated_at: \"2026-12-15T00:00:00Z\"\n---\nbody\n")
+
+		// Full check fails with multiple non-fast rules.
+		var out, errBuf bytes.Buffer
+		app := NewApp(&out, &errBuf)
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--dirty", "--format", "json"}); code != 1 {
+			t.Fatalf("full check code = %d, want 1", code)
+		}
+		for _, wantFull := range []string{"allowed-path", "max-files", "SLOP-DUP-BLOCK", "SLOP-MEGA-FUNC", "GO-PROD-PANIC", "CUSTOM-PRINTLN", "memory-schema"} {
+			if !strings.Contains(out.String(), wantFull) {
+				t.Fatalf("expected %s in full check output:\n%s", wantFull, out.String())
+			}
+		}
+
+		// Fast check passes on those because scope/volume/dup/mega/packs/custom/memory are skipped.
+		out.Reset()
+		errBuf.Reset()
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--dirty", "--fast", "--format", "json"}); code != 0 {
+			t.Fatalf("check --dirty --fast code = %d, want 0 (out=%s err=%s)", code, out.String(), errBuf.String())
+		}
+
+		// Now add fast violations: secret, conflict marker, SLOP-STUB, SLOP-SILENCE, SLOP-DEBUG.
+		secretTok := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+		writeFileCLI(t, dir, "src/fast_bad.ts", strings.Join([]string{
+			`const tok = "` + secretTok + `";`,
+			strings.Repeat("<", 7) + " HEAD",
+			`throw new Error("not implemented");`,
+			`// @ts-ignore`,
+			`debugger;`,
+		}, "\n")+"\n")
+
+		out.Reset()
+		errBuf.Reset()
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--dirty", "--fast", "--format", "json"}); code != 1 {
+			t.Fatalf("check --dirty --fast with fast slop code = %d, want 1 (out=%s)", code, out.String())
+		}
+		for _, wantFast := range []string{"github-token", "SLOP-CONFLICT", "SLOP-STUB", "SLOP-SILENCE", "SLOP-DEBUG"} {
+			if !strings.Contains(out.String(), wantFast) {
+				t.Fatalf("expected %s in check --dirty --fast output:\n%s", wantFast, out.String())
+			}
+		}
+	})
+
+	t.Run("skip_paths_and_fast_preserve_security_invariants", func(t *testing.T) {
+		dir := initCLIRepo(t)
+		writeFileCLI(t, dir, ".slophound.json", `{"version":1,"no_node":true,"allowed_paths":["src/**"],"max_files":1}`)
+		writeFileCLI(t, dir, "src/main.go", "package main\nfunc main() {}\n")
+		runGitCLI(t, dir, "add", "-A")
+		runGitCLI(t, dir, "commit", "-q", "-m", "chore: base")
+
+		// Outside allowed_paths + max_files=1 only -> --skip-paths passes!
+		writeFileCLI(t, dir, "docs/note.md", "# Note\n")
+		writeFileCLI(t, dir, "extra/a.go", "package extra\n")
+		var out, errBuf bytes.Buffer
+		app := NewApp(&out, &errBuf)
+		if code := app.Run([]string{"check", "--repo-dir", dir, "--dirty", "--skip-paths", "--format", "json"}); code != 0 {
+			t.Fatalf("expected --skip-paths to skip scope/volume only, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+		}
+
+		// Adding package.json triggers no-node even with --skip-paths and with --fast.
+		writeFileCLI(t, dir, "package.json", `{"name":"evil"}`)
+		for _, mode := range [][]string{
+			{"check", "--repo-dir", dir, "--dirty", "--skip-paths", "--format", "json"},
+			{"check", "--repo-dir", dir, "--dirty", "--fast", "--format", "json"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if code := app.Run(mode); code != 1 || !strings.Contains(out.String(), "no-node") {
+				t.Fatalf("args=%v expected no-node failure, got code=%d out=%s", mode, code, out.String())
+			}
+		}
+		_ = os.Remove(filepath.Join(dir, "package.json"))
+
+		// Staged git symlink (mode 120000) fails even with --skip-paths and --fast.
+		hashCmd := exec.Command("git", "-C", dir, "hash-object", "-w", "--stdin")
+		hashCmd.Stdin = strings.NewReader("/etc/passwd")
+		shaBytes, err := hashCmd.Output()
+		if err != nil {
+			t.Fatalf("git hash-object: %v", err)
+		}
+		sha := strings.TrimSpace(string(shaBytes))
+		runGitCLI(t, dir, "update-index", "--add", "--cacheinfo", "120000", sha, "src/bad-link")
+		for _, mode := range [][]string{
+			{"check", "--repo-dir", dir, "--staged", "--skip-paths", "--format", "json"},
+			{"check", "--repo-dir", dir, "--staged", "--fast", "--format", "json"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if code := app.Run(mode); code != 1 || !strings.Contains(out.String(), "git-symlink") {
+				t.Fatalf("args=%v expected git-symlink failure, got code=%d out=%s err=%s", mode, code, out.String(), errBuf.String())
+			}
+		}
+	})
 }

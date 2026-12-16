@@ -1,6 +1,7 @@
 package slop
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,5 +269,63 @@ func TestSlopIgnoreSameLineBlockCommentDoesNotTreatTrailingCodeAsReason(t *testi
 	}
 	if findings[1].RuleID != "SLOP-TEST-SKIP" || findings[1].Line != 1 {
 		t.Fatalf("finding 1 = %+v, want SLOP-TEST-SKIP line 1", findings[1])
+	}
+}
+
+func TestSlopFastModeFiltersToConflictStubSilenceDebug(t *testing.T) {
+	lines := []gitdiff.AddedLine{
+		{Path: "src/app.ts", Line: 1, Text: strings.Repeat("<", 7) + " HEAD"},
+		{Path: "src/app.ts", Line: 2, Text: `throw new Error("not implemented");`},
+		{Path: "src/app.ts", Line: 3, Text: "// @ts-ignore"},
+		{Path: "src/app.ts", Line: 4, Text: "debugger;"},
+		{Path: "src/app.ts", Line: 5, Text: "try { work(); } catch (e) {}"},
+		{Path: "src/app.ts", Line: 6, Text: "// added in pr #12"},
+		{Path: "tests/app.test.ts", Line: 1, Text: `it.skip("x", () => {});`},
+		{Path: "tsconfig.json", Line: 1, Text: `{"compilerOptions":{"strict":false}}`},
+		{Path: "src/custom.ts", Line: 1, Text: "forbiddenHelper();"},
+	}
+	// Add 20 duplicated lines and a 160-line Go function that must be skipped in Fast mode.
+	for i := 0; i < 20; i++ {
+		lines = append(lines, gitdiff.AddedLine{Path: "src/dupA.ts", Line: i + 1, Text: fmt.Sprintf("const step_%02d = run(%d);", i, i)})
+	}
+	for i := 0; i < 20; i++ {
+		lines = append(lines, gitdiff.AddedLine{Path: "src/dupB.ts", Line: i + 1, Text: fmt.Sprintf("const step_%02d = run(%d);", i, i)})
+	}
+	lines = append(lines, gitdiff.AddedLine{Path: "src/big.go", Line: 1, Text: "func hugeFastSkip() {"})
+	for i := 0; i < 160; i++ {
+		lines = append(lines, gitdiff.AddedLine{Path: "src/big.go", Line: i + 2, Text: fmt.Sprintf("\t_ = %d", i)})
+	}
+	lines = append(lines, gitdiff.AddedLine{Path: "src/big.go", Line: 162, Text: "}"})
+
+	opts := Options{
+		Fast: true,
+		CustomRules: []CustomRuleSpec{
+			{ID: "CUSTOM-FORBID", Message: "no forbiddenHelper", Pattern: `forbiddenHelper`},
+		},
+	}
+	fastFindings := ScanWithOptions(&gitdiff.DiffResult{AddedLines: lines}, opts)
+	seen := make(map[string]int)
+	for _, f := range fastFindings {
+		seen[f.RuleID]++
+	}
+	for _, want := range []string{"SLOP-CONFLICT", "SLOP-STUB", "SLOP-SILENCE", "SLOP-DEBUG"} {
+		if seen[want] != 1 {
+			t.Fatalf("expected 1 %s in fast mode, got %+v", want, fastFindings)
+		}
+	}
+	if len(fastFindings) != 4 {
+		t.Fatalf("expected strictly 4 findings in fast mode (no test-skip/swallow/narration/config-weaken/custom/dup/mega-func), got %+v", fastFindings)
+	}
+
+	opts.Fast = false
+	fullFindings := ScanWithOptions(&gitdiff.DiffResult{AddedLines: lines}, opts)
+	fullSeen := make(map[string]bool)
+	for _, f := range fullFindings {
+		fullSeen[f.RuleID] = true
+	}
+	for _, wantFull := range []string{"SLOP-TEST-SKIP", "SLOP-SWALLOW", "SLOP-NARRATION", "SLOP-CONFIG-WEAKEN", "CUSTOM-FORBID", "SLOP-DUP-BLOCK", "SLOP-MEGA-FUNC"} {
+		if !fullSeen[wantFull] {
+			t.Fatalf("expected %s in full mode, got %+v", wantFull, fullFindings)
+		}
 	}
 }

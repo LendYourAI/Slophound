@@ -259,6 +259,9 @@ func (a *App) runDoctor(args []string) int {
 				Status: "ok",
 				Detail: "Claude PostToolUse and Stop hooks configured in .claude/settings.json",
 			})
+			if driftCheck, ok := evaluateDoctorClaudeHookDrift(repoDir); ok {
+				checks = append(checks, driftCheck)
+			}
 		} else {
 			checks = append(checks, DoctorCheck{
 				Name:   "claude_hooks",
@@ -344,4 +347,96 @@ Options:
   --format <text|json>   Output format (default 'text')
   -h, --help             Show doctor usage
 `)
+}
+
+func evaluateDoctorClaudeHookDrift(repoDir string) (DoctorCheck, bool) {
+	if strings.TrimSpace(repoDir) == "" {
+		repoDir = "."
+	}
+	absRoot, err := filepath.Abs(repoDir)
+	if err != nil {
+		return DoctorCheck{}, false
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return DoctorCheck{}, false
+	}
+	claudeDir := filepath.Join(repoDir, ".claude")
+	cInfo, err := os.Lstat(claudeDir)
+	if err != nil || cInfo.Mode()&os.ModeSymlink != 0 || !cInfo.IsDir() {
+		return DoctorCheck{}, false
+	}
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	sInfo, err := os.Lstat(settingsPath)
+	if err != nil || sInfo.Mode()&os.ModeSymlink != 0 || !sInfo.Mode().IsRegular() {
+		return DoctorCheck{}, false
+	}
+	realSettings, err := filepath.EvalSymlinks(settingsPath)
+	if err != nil {
+		return DoctorCheck{}, false
+	}
+	rel, err := filepath.Rel(realRoot, realSettings)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return DoctorCheck{}, false
+	}
+
+	raw, err := os.ReadFile(realSettings)
+	if err != nil {
+		return DoctorCheck{}, false
+	}
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return DoctorCheck{}, false
+	}
+	hooksMap, ok := root["hooks"].(map[string]any)
+	if !ok {
+		return DoctorCheck{}, false
+	}
+	postEntries, ok := hooksMap["PostToolUse"].([]any)
+	if !ok {
+		return DoctorCheck{}, false
+	}
+	for _, entry := range postEntries {
+		entryMap, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		innerHooks, ok := entryMap["hooks"].([]any)
+		if !ok {
+			continue
+		}
+		for _, h := range innerHooks {
+			hm, ok := h.(map[string]any)
+			if !ok {
+				continue
+			}
+			cmd, _ := hm["command"].(string)
+			if isOutdatedClaudePostToolCmd(cmd) {
+				return DoctorCheck{
+					Name:   "claude_hook_drift",
+					Status: "warn",
+					Detail: ".claude/settings.json PostToolUse runs \"slophound check --dirty\" without --fast",
+					Hint:   "Update PostToolUse to \"slophound check --dirty --fast\" or run `slophound hook install --claude`",
+				}, true
+			}
+		}
+	}
+	return DoctorCheck{}, false
+}
+
+func isOutdatedClaudePostToolCmd(cmd string) bool {
+	fields := strings.Fields(cmd)
+	if len(fields) < 3 || fields[0] != "slophound" || fields[1] != "check" {
+		return false
+	}
+	hasDirty := false
+	hasFast := false
+	for _, f := range fields[2:] {
+		if f == "--dirty" || f == "--worktree" {
+			hasDirty = true
+		} else if f == "--fast" {
+			hasFast = true
+		}
+	}
+	return hasDirty && !hasFast
 }

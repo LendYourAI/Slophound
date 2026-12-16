@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	claudePostToolCmd = "slophound check --dirty"
+	claudePostToolCmd = "slophound check --dirty --fast"
 	claudeStopCmd     = "slophound check --dirty"
 )
 

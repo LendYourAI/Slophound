@@ -21,10 +21,11 @@ Options:
   --staged                   Check staged index diff (--cached)
   --dirty                    Check staged, unstaged, and untracked files (alias: --worktree)
   --worktree                 Alias for --dirty
+  --fast                     Fast hook mode (secrets, conflicts, stub/silence/debug, security path checks)
   --base <ref>               Base git ref for diff comparison
   --head <ref>               Head git ref for diff comparison
   --range <base..head>       Explicit git diff range
-  --skip-paths               Skip path, symlink, size, and no-node checks
+  --skip-paths               Skip scope and volume checks (security path/symlink/no-node checks always run)
   --skip-secrets             Skip secret and sensitive-file checks
   --skip-slop                Skip universal anti-slop checks
   --skip-packs               Skip language stack-pack checks
@@ -48,6 +49,7 @@ func (a *App) runCheck(args []string) int {
 	repoDir := "."
 	staged := false
 	dirty := false
+	fast := false
 	baseRef := ""
 	headRef := ""
 	rangeSpec := ""
@@ -91,6 +93,8 @@ func (a *App) runCheck(args []string) int {
 			staged = true
 		case "--dirty", "--worktree":
 			dirty = true
+		case "--fast":
+			fast = true
 		case "--base":
 			val, next, ok := requireVal(i, arg)
 			if !ok {
@@ -297,16 +301,14 @@ func (a *App) runCheck(args []string) int {
 	if mvFinding := checkMinVersionFinding(Version, cfg); mvFinding != nil {
 		findings = append(findings, *mvFinding)
 	}
-	if !skipPaths {
-		for _, v := range gitdiff.Evaluate(diffRes, cfg) {
-			findings = append(findings, Finding{
-				RuleID:   v.RuleID,
-				Severity: "error",
-				Path:     v.Path,
-				Line:     v.Line,
-				Message:  v.Message,
-			})
-		}
+	for _, v := range gitdiff.EvaluateWithOptions(diffRes, cfg, gitdiff.EvaluateOptions{SkipScopeVolume: skipPaths || fast}) {
+		findings = append(findings, Finding{
+			RuleID:   v.RuleID,
+			Severity: "error",
+			Path:     v.Path,
+			Line:     v.Line,
+			Message:  v.Message,
+		})
 	}
 	if !skipSecrets {
 		for _, sf := range secrets.Scan(diffRes) {
@@ -320,22 +322,28 @@ func (a *App) runCheck(args []string) int {
 		}
 	}
 	if !skipSlop {
-		customRules := make([]slop.CustomRuleSpec, 0, len(cfg.CustomRules))
-		for _, cr := range cfg.CustomRules {
-			customRules = append(customRules, slop.CustomRuleSpec{
-				ID:       cr.ID,
-				Message:  cr.Message,
-				Glob:     cr.Glob,
-				Pattern:  cr.Pattern,
-				Severity: cr.Severity,
-			})
+		var customRules []slop.CustomRuleSpec
+		if !fast {
+			customRules = make([]slop.CustomRuleSpec, 0, len(cfg.CustomRules))
+			for _, cr := range cfg.CustomRules {
+				customRules = append(customRules, slop.CustomRuleSpec{
+					ID:       cr.ID,
+					Message:  cr.Message,
+					Glob:     cr.Glob,
+					Pattern:  cr.Pattern,
+					Severity: cr.Severity,
+				})
+			}
 		}
 		for _, sf := range slop.ScanWithOptions(diffRes, slop.Options{
-			RepoDir:                 repoDir,
-			CustomRules:             customRules,
-			GlobMatcher:             gitdiff.MatchGlob,
-			MaxFunctionLines:        cfg.MaxFunctionLines,
-			DisableMaxFunctionLines: cfg.MaxFunctionLines == 0,
+			RepoDir:                     repoDir,
+			CustomRules:                 customRules,
+			GlobMatcher:                 gitdiff.MatchGlob,
+			MaxFunctionLines:            cfg.MaxFunctionLines,
+			DisableMaxFunctionLines:     cfg.MaxFunctionLines == 0,
+			MaxJSXComponentLines:        cfg.MaxJSXComponentLines,
+			DisableMaxJSXComponentLines: cfg.MaxJSXComponentLines == 0,
+			Fast:                        fast,
 		}) {
 			findings = append(findings, Finding{
 				RuleID:   sf.RuleID,
@@ -348,7 +356,7 @@ func (a *App) runCheck(args []string) int {
 	}
 
 	stacks := config.DetectStacks(repoDir)
-	if !skipPacks {
+	if !skipPacks && !fast {
 		reg := all.DefaultRegistry()
 		for _, name := range cliPacks {
 			if _, ok := reg.Lookup(name); !ok {
@@ -417,12 +425,14 @@ func (a *App) runCheck(args []string) int {
 		}
 	}
 	var bErr error
-	memFindings, memErr := validateMemoryFindings(repoDir, skipSecrets)
-	if memErr != nil {
-		fmt.Fprintf(a.Stderr, "slophound check: %v\n", memErr)
-		return 2
+	if !fast {
+		memFindings, memErr := validateMemoryFindings(repoDir, skipSecrets)
+		if memErr != nil {
+			fmt.Fprintf(a.Stderr, "slophound check: %v\n", memErr)
+			return 2
+		}
+		findings = append(findings, memFindings...)
 	}
-	findings = append(findings, memFindings...)
 	findings, bErr = applyCheckBaseline(repoDir, findings, diffRes, baselinePath, noBaseline)
 	if bErr != nil {
 		fmt.Fprintf(a.Stderr, "slophound check: %v\n", bErr)

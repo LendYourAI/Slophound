@@ -193,8 +193,9 @@ func TestHookInstallClaudeAndCursorPreservesExistingIdempotentAndUninstall(t *te
 	if strings.Contains(settingsStr, "slophound check --staged --skip-paths") {
 		t.Fatalf("legacy PreToolUse slophound command should be stripped on install:\n%s", settingsStr)
 	}
-	if !strings.Contains(settingsStr, `"PostToolUse"`) || !strings.Contains(settingsStr, `"Edit|Write"`) || strings.Count(settingsStr, "slophound check --dirty") != 2 {
-		t.Fatalf("expected PostToolUse (Edit|Write) & Stop running slophound check --dirty:\n%s", settingsStr)
+	if !strings.Contains(settingsStr, `"PostToolUse"`) || !strings.Contains(settingsStr, `"Edit|Write"`) ||
+		!strings.Contains(settingsStr, `"slophound check --dirty --fast"`) || strings.Count(settingsStr, "slophound check --dirty") != 2 {
+		t.Fatalf("expected PostToolUse (Edit|Write) --dirty --fast & Stop --dirty:\n%s", settingsStr)
 	}
 
 	mcpBytes, err := os.ReadFile(filepath.Join(repo, ".mcp.json"))
@@ -386,5 +387,91 @@ func TestHookInstallVSCodeGeminiAndAll(t *testing.T) {
 	}
 	if !rep.AllActive || !rep.ClaudeHooks || !rep.MCPJSON || !rep.CursorMCP || !rep.VSCodeMCP || !rep.GeminiMCP {
 		t.Fatalf("expected all hook statuses true after --all, got %+v", rep)
+	}
+}
+
+func TestInstallClaudeUpgradesLegacyPostToolUseToFast(t *testing.T) {
+	repo := initHookRepo(t)
+	settingsPath := filepath.Join(repo, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {"type": "command", "command": "echo user-post"},
+          {"type": "command", "command": "slophound check --dirty"}
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {"type": "command", "command": "slophound check --dirty"}
+        ]
+      }
+    ]
+  }
+}
+`
+	if err := os.WriteFile(settingsPath, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if rc := RunCLI([]string{"install", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("install --claude rc=%d err=%s", rc, errBuf.String())
+	}
+	// Re-run idempotently to ensure no duplicate PostToolUse entries.
+	if rc := RunCLI([]string{"install", "--claude", "--repo-dir", repo}, &out, &errBuf); rc != 0 {
+		t.Fatalf("re-install --claude rc=%d err=%s", rc, errBuf.String())
+	}
+
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks struct {
+			PostToolUse []struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"PostToolUse"`
+			Stop []struct {
+				Hooks []struct {
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"Stop"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal settings: %v\n%s", err, string(raw))
+	}
+	if len(doc.Hooks.PostToolUse) != 2 {
+		t.Fatalf("expected 2 PostToolUse entries (upgraded slophound + preserved user), got %d:\n%s", len(doc.Hooks.PostToolUse), string(raw))
+	}
+	var sawFast, sawUser, sawLegacyPost bool
+	for _, entry := range doc.Hooks.PostToolUse {
+		for _, h := range entry.Hooks {
+			switch h.Command {
+			case "slophound check --dirty --fast":
+				sawFast = true
+			case "slophound check --dirty":
+				sawLegacyPost = true
+			case "echo user-post":
+				sawUser = true
+			}
+		}
+	}
+	if !sawFast || !sawUser || sawLegacyPost {
+		t.Fatalf("expected upgraded --dirty --fast + preserved echo user-post and zero legacy PostToolUse:\n%s", string(raw))
+	}
+	if len(doc.Hooks.Stop) != 1 || len(doc.Hooks.Stop[0].Hooks) != 1 || doc.Hooks.Stop[0].Hooks[0].Command != "slophound check --dirty" {
+		t.Fatalf("expected Stop hook to remain slophound check --dirty:\n%s", string(raw))
 	}
 }
