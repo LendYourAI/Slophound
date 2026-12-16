@@ -12,7 +12,7 @@ var (
 	rsModRe      = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*;`)
 	rsDeclRe     = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+|extern(?:\s+"[^"]+")?\s+)*(fn|struct|enum|trait|type|const|static)\s+(.+)$`)
 	rsImplRe     = regexp.MustCompile(`^impl(?:<[^>]+>)?\s+(.+?)\s*\{`)
-	tsImportRe   = regexp.MustCompile(`from\s+['"]([^'"]+)['"]`)
+	tsImportRe   = regexp.MustCompile(`^import\b.*?\s+from\s+['"]([^'"]+)['"]`)
 	tsSideImpRe  = regexp.MustCompile(`^import\s+['"]([^'"]+)['"]`)
 	tsDeclRe     = regexp.MustCompile(`^export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(interface|type|class|enum|function|const|let)\s+(.+)$`)
 	tsMethodRe   = regexp.MustCompile(`^(?:public|private|protected|readonly|static|async|\s)*(?:async\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)(?:\s*:\s*([^;{]+))?`)

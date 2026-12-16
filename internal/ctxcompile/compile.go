@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -23,6 +24,9 @@ func Compile(opts CompileOptions) (CompiledContext, error) {
 	repoDir := strings.TrimSpace(opts.RepoDir)
 	if repoDir == "" {
 		repoDir = "."
+	}
+	if _, err := confineRepoRoot(repoDir); err != nil {
+		return CompiledContext{}, err
 	}
 	maxTokens := opts.MaxTokens
 	if maxTokens <= 0 {
@@ -150,20 +154,85 @@ func resolveTaskContract(repoDir, taskRef string, explicit *TaskContractInfo) (*
 	}, nil
 }
 
-func loadTaskRef(repoDir, ref string) (*TaskContractInfo, error) {
-	if strings.Contains(ref, "..") {
-		return nil, fmt.Errorf("invalid --task path %q", ref)
-	}
-	cand := ref
-	if !filepath.IsAbs(cand) {
-		cand = filepath.Join(repoDir, cand)
-	}
-	info, err := os.Lstat(cand)
+func confineRepoRoot(repoDir string) (string, error) {
+	info, err := os.Lstat(repoDir)
 	if err != nil {
-		return nil, fmt.Errorf("read --task %q: %w", ref, err)
+		return "", fmt.Errorf("stat repo dir %s: %w", repoDir, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
-		return nil, fmt.Errorf("invalid --task target %q", ref)
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "", fmt.Errorf("invalid repo directory: %s", repoDir)
+	}
+	rootReal, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve repo dir %s: %w", repoDir, err)
+	}
+	return rootReal, nil
+}
+
+func isWithinWorkspaceRoot(rootReal, candidateReal string) bool {
+	ca := filepath.Clean(rootReal)
+	cb := filepath.Clean(candidateReal)
+	if runtime.GOOS == "windows" && strings.EqualFold(ca, cb) {
+		return true
+	}
+	if ca == cb {
+		return true
+	}
+	rel, err := filepath.Rel(ca, cb)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func confineRegularFile(repoDir, ref string) (string, error) {
+	rootReal, err := confineRepoRoot(repoDir)
+	if err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" || trimmed == "." {
+		return "", fmt.Errorf("invalid --task path %q", ref)
+	}
+	for _, seg := range strings.Split(strings.ReplaceAll(trimmed, "\\", "/"), "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("invalid --task path %q", ref)
+		}
+	}
+
+	target := trimmed
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(rootReal, target)
+	}
+	cleaned := filepath.Clean(target)
+	rel, rErr := filepath.Rel(rootReal, cleaned)
+	if rErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("--task path %q resolves outside repository root", ref)
+	}
+
+	cur := rootReal
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		cur = filepath.Join(cur, part)
+		info, lErr := os.Lstat(cur)
+		if lErr != nil {
+			return "", fmt.Errorf("read --task %q: %w", ref, lErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("--task target %q traverses or targets a symlink", ref)
+		}
+	}
+	realFile, eErr := filepath.EvalSymlinks(cleaned)
+	if eErr != nil || !isWithinWorkspaceRoot(rootReal, realFile) {
+		return "", fmt.Errorf("--task path %q resolves outside repository root", ref)
+	}
+	info, sErr := os.Lstat(realFile)
+	if sErr != nil || info.IsDir() {
+		return "", fmt.Errorf("invalid --task target %q", ref)
+	}
+	return realFile, nil
+}
+
+func loadTaskRef(repoDir, ref string) (*TaskContractInfo, error) {
+	cand, err := confineRegularFile(repoDir, ref)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := os.ReadFile(cand)
 	if err != nil {

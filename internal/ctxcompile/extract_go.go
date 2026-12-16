@@ -139,7 +139,7 @@ func summarizeGoFuncDecl(fset *token.FileSet, fn *ast.FuncDecl) string {
 	if fn.Name == nil {
 		return ""
 	}
-	// Keep all exported functions/methods and main/init entrypoints.
+	// Keep all exported functions/methods and main entrypoint.
 	if !fn.Name.IsExported() && fn.Name.Name != "main" {
 		return ""
 	}

@@ -103,7 +103,11 @@ func resolveTargetFiles(allFiles []string, targetGlobs []string) []string {
 }
 
 func readGoModulePath(repoDir string) string {
-	data, err := os.ReadFile(filepath.Join(repoDir, "go.mod"))
+	modFile, err := confineRegularFile(repoDir, "go.mod")
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(modFile)
 	if err != nil {
 		return ""
 	}

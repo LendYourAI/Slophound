@@ -70,7 +70,28 @@ func TestCLIContextCompilerModeAndLegacyCompatibility(t *testing.T) {
 		}
 	}
 
-	// 5. Legacy mode (no compiler flags) keeps concise <350-token session-resume output.
+	// 5. Markdown --task contract, --compile flag, and invalid flags.
+	writeFileCLI(t, repo, "issue.md", "# Issue 12: Pool Limits\n\n## Allowed Paths\n- `internal/db/**`\n\n## Acceptance Criteria\n- Cap max open connections\n")
+	out.Reset()
+	errBuf.Reset()
+	if code := app.Run([]string{"context", "--repo-dir", repo, "--task", "issue.md", "--compile"}); code != 0 || !strings.Contains(out.String(), "Cap max open connections") {
+		t.Fatalf("context --task issue.md failed rc=%d out=%s err=%s", code, out.String(), errBuf.String())
+	}
+
+	if code := app.Run([]string{"context", "--repo-dir", repo, "--task", outside}); code != 2 {
+		t.Fatalf("expected exit 2 for external absolute --task, got %d", code)
+	}
+	if code := app.Run([]string{"context", "--repo-dir", repo, "--paths", "../outside/**"}); code != 2 {
+		t.Fatalf("expected exit 2 for --paths traversal, got %d", code)
+	}
+	if code := app.Run([]string{"context", "--repo-dir", repo, "--compile", "--max-tokens", "0"}); code != 2 {
+		t.Fatalf("expected exit 2 for --max-tokens 0, got %d", code)
+	}
+	if code := app.Run([]string{"context", "--repo-dir", repo, "--compile", "--format", "xml"}); code != 2 {
+		t.Fatalf("expected exit 2 for invalid --format xml, got %d", code)
+	}
+
+	// 6. Legacy mode (no compiler flags) keeps concise <350-token session-resume output.
 	out.Reset()
 	errBuf.Reset()
 	if code := app.Run([]string{"context", "--repo-dir", repo}); code != 0 {

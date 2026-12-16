@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/LendYourAI/slophound/internal/board"
 	"github.com/LendYourAI/slophound/internal/memory"
@@ -265,5 +266,92 @@ func TestContextCompileTokenReduction(t *testing.T) {
 	t.Logf("Context reduction: raw=%d tokens, compiled=%d tokens (%.1f%% reduction)", rawTokens, compiledTokens, reduction*100)
 	if reduction < 0.60 {
 		t.Fatalf("expected >= 60%% token reduction vs raw full-file reads, got %.1f%% (raw=%d compiled=%d)", reduction*100, rawTokens, compiledTokens)
+	}
+}
+
+func TestEdgeCasesImportsUTF8TruncationAndConfinement(t *testing.T) {
+	// 1. tsImportRe must not misclassify string literals containing "from '...'".
+	tsDecl := []byte("export const hint = \"from './not-an-import'\";\nexport function run(): void {}\n")
+	tsSum := ExtractTSJS("src/hint.ts", tsDecl)
+	if len(tsSum.Imports) != 0 || len(tsSum.Declarations) != 2 {
+		t.Fatalf("misclassified TS string literal as import: imports=%v decls=%v", tsSum.Imports, tsSum.Declarations)
+	}
+
+	// 2. ExtractFallback handles Markdown headings and plain text.
+	mdSum := ExtractFallback("docs/notes.md", []byte("# Heading 1\n## Heading 2\nbody\n"))
+	if mdSum.Language != "md" || len(mdSum.Declarations) != 2 {
+		t.Fatalf("unexpected ExtractFallback md: %+v", mdSum)
+	}
+
+	// 3. UTF-8 truncation never splits multi-byte runes.
+	utf8Input := strings.Repeat("alpha — beta\n", 40)
+	truncated := truncateToTokenBudget(utf8Input, 25)
+	if !utf8.ValidString(truncated) {
+		t.Fatalf("truncateToTokenBudget produced invalid UTF-8: %q", truncated)
+	}
+
+	// 4. Ultra-tight multi-section budget enforces EstimatedTokens <= MaxTokens.
+	repo := t.TempDir()
+	writeFixture(t, repo, "src/index.ts", "import { helper } from './helper';\nexport const v = helper();\n")
+	writeFixture(t, repo, "src/helper.ts", "export function helper(): number { return 1; }\n")
+	writeFixture(t, repo, "src/lib.rs", "mod sub;\npub fn boot() {}\n")
+	writeFixture(t, repo, "src/sub.rs", "pub fn sub_fn() {}\n")
+	writeFixture(t, repo, "app/main.py", "from .util import ping\ndef run(): pass\n")
+	writeFixture(t, repo, "app/util.py", "def ping(): return True\n")
+	writeFixture(t, repo, "src/bin.ts", "binary\x00data")
+
+	// Non-Go 1-hop import resolution + binary skip + stale/omitted card rendering.
+	allFiles, err := collectRepoFiles(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hopFiles := buildRepoMap(repo, allFiles, []string{"src/index.ts", "src/lib.rs", "app/main.py", "src/bin.ts"})
+	joinedHops := strings.Join(hopFiles, ",")
+	for _, want := range []string{"src/helper.ts", "src/sub.rs", "app/util.py"} {
+		if !strings.Contains(joinedHops, want) {
+			t.Fatalf("expected 1-hop import %s in %v", want, hopFiles)
+		}
+	}
+	if strings.Contains(joinedHops, "src/bin.ts") {
+		t.Fatalf("expected binary file src/bin.ts to be skipped")
+	}
+
+	tight, err := Compile(CompileOptions{
+		RepoDir:   repo,
+		Paths:     []string{"src/index.ts"},
+		MaxTokens: 90,
+		ExternalMemoryCards: []memory.Card{
+			{ID: "mem-stale", Title: "Stale card", Kind: memory.KindGotcha, Paths: []string{"src/**"}, Body: "Watch out.", Stale: true, StaleFiles: []string{"src/index.ts"}},
+		},
+		TaskContract: &TaskContractInfo{ID: "T-9", Title: "Tight budget", Objective: strings.Repeat("work ", 30)},
+	})
+	if err != nil {
+		t.Fatalf("Compile tight: %v", err)
+	}
+	if tight.EstimatedTokens > 90 {
+		t.Fatalf("EstimatedTokens %d exceeded MaxTokens 90", tight.EstimatedTokens)
+	}
+
+	// Stale & omitted memory section formatting.
+	sec := buildMemoryCardSection(memory.ForPathsResult{
+		Cards:        []memory.Card{{ID: "mem-s", Title: "Stale", Kind: memory.KindGotcha, Paths: []string{"src/**"}, Body: "body", Stale: true, StaleFiles: []string{"src/a.go"}}},
+		OmittedCount: 2,
+	})
+	if sec == nil || !strings.Contains(sec.Content, "[STALE: src/a.go]") || !strings.Contains(sec.Content, "2 additional matching memory card(s) omitted") {
+		t.Fatalf("unexpected stale/omitted memory section: %+v", sec)
+	}
+
+	// Task confinement rejects outside absolute path and symlinked parent directory.
+	outside := t.TempDir()
+	outTask := filepath.Join(outside, "task.json")
+	_ = os.WriteFile(outTask, []byte(`{"id":"T-out"}`), 0o644)
+	if _, err := Compile(CompileOptions{RepoDir: repo, TaskRef: outTask}); err == nil {
+		t.Fatalf("expected error for external absolute --task path")
+	}
+	symParent := filepath.Join(repo, "linked-dir")
+	if err := os.Symlink(outside, symParent); err == nil {
+		if _, err := Compile(CompileOptions{RepoDir: repo, TaskRef: "linked-dir/task.json"}); err == nil {
+			t.Fatalf("expected error for --task traversing symlinked parent directory")
+		}
 	}
 }

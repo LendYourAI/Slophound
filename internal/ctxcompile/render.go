@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/LendYourAI/slophound/internal/memory"
 )
@@ -161,8 +162,7 @@ func applyTokenBudget(sections []Section, maxTokens int) ([]Section, int, bool) 
 		return sections, total, false
 	}
 
-	// Trim in reverse priority: repo_map first, then memory_card, then longest remaining section,
-	// preserving all 7 section headers in canonical order.
+	// Trim in reverse priority order while keeping canonical section order.
 	orderToTrim := []string{
 		SectionRepoMap,
 		SectionMemoryCard,
@@ -188,6 +188,9 @@ func applyTokenBudget(sections []Section, maxTokens int) ([]Section, int, bool) 
 				break
 			}
 			minKeep := 24
+			if maxTokens < 160 {
+				minKeep = 8
+			}
 			if sections[i].Tokens <= minKeep {
 				continue
 			}
@@ -203,13 +206,40 @@ func applyTokenBudget(sections []Section, maxTokens int) ([]Section, int, bool) 
 		}
 	}
 
+	// If headers + minimum markers still exceed maxTokens on ultra-tight budgets, drop lowest-priority sections.
+	for _, kind := range orderToTrim {
+		if total <= maxTokens || len(sections) <= 1 {
+			break
+		}
+		filtered := sections[:0]
+		dropped := false
+		for _, s := range sections {
+			if s.Kind == kind && !dropped {
+				dropped = true
+				truncated = true
+				continue
+			}
+			filtered = append(filtered, s)
+		}
+		sections = filtered
+		total = sumSectionTokens(sections)
+	}
+
 	return sections, total, truncated
 }
 
 func sumSectionTokens(sections []Section) int {
 	total := 0
-	for _, s := range sections {
-		total += s.Tokens + EstimateTokens("## "+s.Title+"\n\n")
+	for i, s := range sections {
+		if i > 0 {
+			total += 1
+		}
+		header := fmt.Sprintf("## %s (`%s`)\n\n", s.Title, s.Kind)
+		total += s.Tokens + EstimateTokens(header)
+	}
+	if len(sections) > 0 {
+		// Reserve tokens for RenderMarkdown summary footer line.
+		total += EstimateTokens("\n_tokens=9999/9999 | repo_map_files=99 | omitted_cards=99 | stale_cards=99_\n")
 	}
 	return total
 }
@@ -223,6 +253,9 @@ func truncateToTokenBudget(text string, maxTokens int) string {
 	limit := maxChars - len(marker)
 	if len(text) <= maxChars {
 		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
 	}
 	cut := strings.LastIndex(text[:limit], "\n")
 	if cut <= 0 {
