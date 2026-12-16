@@ -178,7 +178,7 @@ func ServeStdio(in io.Reader, out, errOut io.Writer, cfg Config) error {
 		errOut = io.Discard
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "0.6.0-alpha"
+		cfg.Version = "0.6.1-alpha"
 	}
 	if strings.TrimSpace(cfg.WorkDir) == "" {
 		cfg.WorkDir = "."

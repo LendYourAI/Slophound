@@ -1,6 +1,6 @@
 # AGENTS.md — Slophound Repository Rules
 
-**Repository:** `github.com/LendYourAI/slophound` (Slophound v0.6.0-alpha)
+**Repository:** `github.com/LendYourAI/slophound` (Slophound v0.6.1-alpha)
 
 ## Workflow Skills (Load Just-In-Time)
 - **Rough idea -> `PLAN.md`:** Use `.agents/skills/shape-plan/SKILL.md` (silent recon + `<= 5` `(Recommended)` questions -> `PLAN.md`, never creates issues).
