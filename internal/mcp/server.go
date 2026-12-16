@@ -7,9 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/LendYourAI/slophound/internal/fspath"
 )
 
 const defaultProtocolVersion = "2024-11-05"
@@ -20,10 +21,15 @@ type ToolHandlers struct {
 	Context     func(args json.RawMessage, workDir string) (string, bool, error)
 	Status      func(args json.RawMessage, workDir string) (string, bool, error)
 	Doctor      func(args json.RawMessage, workDir string) (string, bool, error)
-	ReviewPack  func(args json.RawMessage, workDir string) (string, bool, error)
-	ReviewGate  func(args json.RawMessage, workDir string) (string, bool, error)
-	PlanCheck   func(args json.RawMessage, workDir string) (string, bool, error)
-	PlanPreview func(args json.RawMessage, workDir string) (string, bool, error)
+	ReviewPack     func(args json.RawMessage, workDir string) (string, bool, error)
+	ReviewGate     func(args json.RawMessage, workDir string) (string, bool, error)
+	ReviewSubmit   func(args json.RawMessage, workDir string) (string, bool, error)
+	PrePR          func(args json.RawMessage, workDir string) (string, bool, error)
+	PRMeta         func(args json.RawMessage, workDir string) (string, bool, error)
+	Claim          func(args json.RawMessage, workDir string) (string, bool, error)
+	PlanCheck      func(args json.RawMessage, workDir string) (string, bool, error)
+	PlanPreview    func(args json.RawMessage, workDir string) (string, bool, error)
+	PlanUnblock    func(args json.RawMessage, workDir string) (string, bool, error)
 	Explain        func(args json.RawMessage, workDir string) (string, bool, error)
 	Audit          func(args json.RawMessage, workDir string) (string, bool, error)
 	MemoryForPaths func(args json.RawMessage, workDir string) (string, bool, error)
@@ -71,63 +77,72 @@ type toolCallParams struct {
 // ConfineDir verifies that candidate resolves inside rootDir without symlink escape.
 // An empty candidate resolves to rootDir.
 func ConfineDir(rootDir, candidate string) (string, error) {
-	return confineTarget(rootDir, candidate, true, true, "repo_dir")
+	dir, rootReal, err := fspath.ConfineRoot(rootDir)
+	if err != nil {
+		return "", err
+	}
+	target := strings.TrimSpace(candidate)
+	if target == "" || target == "." {
+		return rootReal, nil
+	}
+	if strings.ContainsRune(target, 0) {
+		return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root", candidate)
+	}
+	for _, seg := range strings.Split(strings.ReplaceAll(target, "\\", "/"), "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root", candidate)
+		}
+	}
+
+	var rel string
+	if filepath.IsAbs(target) {
+		cleaned := filepath.Clean(target)
+		if fspath.IsWithinRoot(rootReal, cleaned) {
+			rel, err = filepath.Rel(rootReal, cleaned)
+		} else if dirAbs, aErr := filepath.Abs(dir); aErr == nil && fspath.IsWithinRoot(dirAbs, cleaned) {
+			rel, err = filepath.Rel(dirAbs, cleaned)
+		} else {
+			return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root", candidate)
+		}
+	} else {
+		if filepath.VolumeName(target) != "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, `\`) {
+			return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root", candidate)
+		}
+		rel = filepath.Clean(target)
+	}
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root", candidate)
+	}
+	if rel == "." {
+		return rootReal, nil
+	}
+
+	segs := strings.Split(filepath.ToSlash(rel), "/")
+	confined, exists, cErr := fspath.ConfineDir(rootReal, segs, false)
+	if cErr != nil {
+		return "", fmt.Errorf("repo_dir %q resolves outside MCP workspace root: %w", candidate, cErr)
+	}
+	if !exists {
+		return "", fmt.Errorf("repo_dir %q does not exist", candidate)
+	}
+	return confined, nil
 }
 
 // ConfineFile verifies that candidate is a non-empty file path resolving inside rootDir without symlink escape.
 func ConfineFile(rootDir, candidate string) (string, error) {
-	return confineTarget(rootDir, candidate, false, false, "file")
-}
-
-func confineTarget(rootDir, candidate string, allowEmpty, wantDir bool, fieldName string) (string, error) {
-	if strings.TrimSpace(rootDir) == "" {
-		rootDir = "."
+	trimmed := strings.TrimSpace(candidate)
+	if trimmed == "" || trimmed == "." {
+		return "", fmt.Errorf("file is required")
 	}
-	absRoot, err := filepath.Abs(rootDir)
+	resolved, err := fspath.ConfineExistingFile(rootDir, trimmed)
 	if err != nil {
-		return "", fmt.Errorf("resolve root dir: %w", err)
-	}
-	rootReal, err := filepath.EvalSymlinks(absRoot)
-	if err != nil {
-		return "", fmt.Errorf("eval root symlinks: %w", err)
-	}
-
-	target := strings.TrimSpace(candidate)
-	if target == "" || target == "." {
-		if !allowEmpty {
-			return "", fmt.Errorf("%s is required", fieldName)
+		msg := err.Error()
+		if strings.Contains(msg, "outside repository root") || strings.Contains(msg, "traversal") || strings.Contains(msg, "symlink") {
+			return "", fmt.Errorf("file %q resolves outside MCP workspace root: %w", candidate, err)
 		}
-		return rootReal, nil
+		return "", err
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(rootReal, target)
-	}
-	cleaned := filepath.Clean(target)
-	if preRel, rErr := filepath.Rel(rootReal, cleaned); rErr != nil || preRel == ".." || strings.HasPrefix(preRel, ".."+string(filepath.Separator)) || filepath.IsAbs(preRel) {
-		return "", fmt.Errorf("%s %q resolves outside MCP workspace root", fieldName, candidate)
-	}
-	targetReal, err := filepath.EvalSymlinks(cleaned)
-	if err != nil {
-		return "", fmt.Errorf("resolve %s %q: %w", fieldName, candidate, err)
-	}
-	info, err := os.Stat(targetReal)
-	if err != nil {
-		return "", fmt.Errorf("%s %q is not accessible: %w", fieldName, candidate, err)
-	}
-	if wantDir && !info.IsDir() {
-		return "", fmt.Errorf("%s %q is not an accessible directory", fieldName, candidate)
-	}
-	if !wantDir && info.IsDir() {
-		return "", fmt.Errorf("%s %q is a directory, expected a file", fieldName, candidate)
-	}
-	rel, err := filepath.Rel(rootReal, targetReal)
-	if err != nil {
-		return "", fmt.Errorf("confine %s %q: %w", fieldName, candidate, err)
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("%s %q resolves outside MCP workspace root", fieldName, candidate)
-	}
-	return targetReal, nil
+	return resolved, nil
 }
 
 // ServeStdio reads line-delimited JSON-RPC 2.0 requests from in and writes responses strictly to out.
@@ -329,10 +344,20 @@ func dispatchToolCall(name string, args json.RawMessage, cfg Config) (string, bo
 		handler = cfg.Handlers.ReviewPack
 	case "slophound_review_gate":
 		handler = cfg.Handlers.ReviewGate
+	case "slophound_review_submit":
+		handler = cfg.Handlers.ReviewSubmit
+	case "slophound_pre_pr":
+		handler = cfg.Handlers.PrePR
+	case "slophound_pr_meta":
+		handler = cfg.Handlers.PRMeta
+	case "slophound_claim":
+		handler = cfg.Handlers.Claim
 	case "slophound_plan_check":
 		handler = cfg.Handlers.PlanCheck
 	case "slophound_plan_preview":
 		handler = cfg.Handlers.PlanPreview
+	case "slophound_plan_unblock":
+		handler = cfg.Handlers.PlanUnblock
 	case "slophound_explain":
 		handler = cfg.Handlers.Explain
 	case "slophound_audit":

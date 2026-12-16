@@ -52,10 +52,15 @@ func (a *App) mcpHandlers() mcp.ToolHandlers {
 		Context:     a.mcpCallContext,
 		Status:      a.mcpCallStatus,
 		Doctor:      a.mcpCallDoctor,
-		ReviewPack:  a.mcpCallReviewPack,
-		ReviewGate:  a.mcpCallReviewGate,
-		PlanCheck:   a.mcpCallPlanCheck,
-		PlanPreview: a.mcpCallPlanPreview,
+		ReviewPack:     a.mcpCallReviewPack,
+		ReviewGate:     a.mcpCallReviewGate,
+		ReviewSubmit:   a.mcpCallReviewSubmit,
+		PrePR:          a.mcpCallPrePR,
+		PRMeta:         a.mcpCallPRMeta,
+		Claim:          a.mcpCallClaim,
+		PlanCheck:      a.mcpCallPlanCheck,
+		PlanPreview:    a.mcpCallPlanPreview,
+		PlanUnblock:    a.mcpCallPlanUnblock,
 		Explain:        a.mcpCallExplain,
 		Audit:          a.mcpCallAudit,
 		MemoryForPaths: a.mcpCallMemoryForPaths,
@@ -104,6 +109,8 @@ func (a *App) mcpCallCheck(raw json.RawMessage, workDir string) (string, bool, e
 		Base      string   `json:"base"`
 		Head      string   `json:"head"`
 		Staged    bool     `json:"staged"`
+		Dirty     bool     `json:"dirty"`
+		Fast      bool     `json:"fast"`
 		SkipPaths bool     `json:"skip_paths"`
 		Packs     []string `json:"packs"`
 		Format    string   `json:"format"`
@@ -112,6 +119,9 @@ func (a *App) mcpCallCheck(raw json.RawMessage, workDir string) (string, bool, e
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return "", false, fmt.Errorf("invalid check arguments: %w", err)
 	}
+	if p.Staged && p.Dirty {
+		return "", false, fmt.Errorf("staged and dirty cannot be combined")
+	}
 	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
 	if err != nil {
 		return "", false, err
@@ -119,6 +129,12 @@ func (a *App) mcpCallCheck(raw json.RawMessage, workDir string) (string, bool, e
 	cliArgs := []string{"check", "--repo-dir", targetDir}
 	if p.Staged {
 		cliArgs = append(cliArgs, "--staged")
+	}
+	if p.Dirty {
+		cliArgs = append(cliArgs, "--dirty")
+	}
+	if p.Fast {
+		cliArgs = append(cliArgs, "--fast")
 	}
 	if strings.TrimSpace(p.Base) != "" {
 		cliArgs = append(cliArgs, "--base", strings.TrimSpace(p.Base))
@@ -213,6 +229,9 @@ func (a *App) mcpCallReviewPack(raw json.RawMessage, workDir string) (string, bo
 		PR            int    `json:"pr"`
 		Repo          string `json:"repo"`
 		AllowSameUser bool   `json:"allow_same_user"`
+		Force         bool   `json:"force"`
+		MaxDiffChars  *int   `json:"max_diff_chars"`
+		MaxRounds     *int   `json:"max_rounds"`
 		RepoDir       string `json:"repo_dir"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -220,6 +239,12 @@ func (a *App) mcpCallReviewPack(raw json.RawMessage, workDir string) (string, bo
 	}
 	if p.PR <= 0 {
 		return "", false, fmt.Errorf("pr must be a positive integer")
+	}
+	if p.MaxDiffChars != nil && *p.MaxDiffChars <= 0 {
+		return "", false, fmt.Errorf("max_diff_chars must be a positive integer")
+	}
+	if p.MaxRounds != nil && *p.MaxRounds <= 0 {
+		return "", false, fmt.Errorf("max_rounds must be a positive integer")
 	}
 	targetDir, err := mcp.ConfineDir(workDir, p.RepoDir)
 	if err != nil {
@@ -231,6 +256,15 @@ func (a *App) mcpCallReviewPack(raw json.RawMessage, workDir string) (string, bo
 	}
 	if p.AllowSameUser {
 		cliArgs = append(cliArgs, "--allow-same-user")
+	}
+	if p.Force {
+		cliArgs = append(cliArgs, "--force")
+	}
+	if p.MaxDiffChars != nil {
+		cliArgs = append(cliArgs, "--max-diff-chars", fmt.Sprintf("%d", *p.MaxDiffChars))
+	}
+	if p.MaxRounds != nil {
+		cliArgs = append(cliArgs, "--max-rounds", fmt.Sprintf("%d", *p.MaxRounds))
 	}
 	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
 	return out, isErr, nil
@@ -261,7 +295,7 @@ func (a *App) mcpCallReviewGate(raw json.RawMessage, workDir string) (string, bo
 	if format == "" {
 		format = "json"
 	}
-	cliArgs := []string{"review-gate", fmt.Sprintf("%d", p.PR), "--format", format}
+	cliArgs := []string{"review-gate", fmt.Sprintf("%d", p.PR), "--repo-dir", targetDir, "--format", format}
 	if strings.TrimSpace(p.Repo) != "" {
 		cliArgs = append(cliArgs, "--repo", strings.TrimSpace(p.Repo))
 	}
@@ -372,14 +406,19 @@ func printMCPUsage(w interface{ Write([]byte) (int, error) }) {
 Starts the zero-dependency JSON-RPC 2.0 MCP server over stdin/stdout.
 
 Tools exposed:
-  slophound_check         Run guardrail check on staged/diff changes
+  slophound_check         Run guardrail check on staged/dirty/diff changes
   slophound_context       Return concise (<350-token) session-resume briefing
   slophound_status        Report active issue leases and PR review queue
   slophound_doctor        Audit local Slophound configuration and hooks
+  slophound_pre_pr        Run shift-left pre-PR check, pr-meta, and diff coverage
+  slophound_pr_meta       Validate PR title, branch, links, summary, and verification
   slophound_review_pack   Generate fenced PR review dossier
   slophound_review_gate   Evaluate bounded 3-round PR approval gate
+  slophound_review_submit Validate and submit structured PR review via gh
+  slophound_claim         Claim an issue via CAS with branch and active-task setup
   slophound_plan_check    Validate a slices.json DAG, sizing, and parallel collisions
   slophound_plan_preview  Render wave schedule table and Mermaid DAG for slices.json
+  slophound_plan_unblock  Promote eligible status:blocked issues to status:ready
   slophound_explain       Return rationale and Bad-vs-Good examples for a rule ID
   slophound_audit         Run full-repo audit and return 0-100 health score
   memory_for_paths        Return path-matched memory cards within token budget

@@ -11,6 +11,8 @@ func toolDefinitions() []map[string]any {
 					"base":       map[string]any{"type": "string", "description": "Base git ref for diff comparison"},
 					"head":       map[string]any{"type": "string", "description": "Head git ref for diff comparison"},
 					"staged":     map[string]any{"type": "boolean", "description": "Inspect staged index diff (--staged)"},
+					"dirty":      map[string]any{"type": "boolean", "description": "Inspect staged, unstaged, and untracked changes (--dirty)"},
+					"fast":       map[string]any{"type": "boolean", "description": "Fast hook mode (secrets, conflicts, stub/silence/debug, security path checks)"},
 					"skip_paths": map[string]any{"type": "boolean", "description": "Skip allowed/protected/held path checks"},
 					"packs":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Explicit language/surface packs"},
 					"format":     map[string]any{"type": "string", "enum": []string{"text", "json", "github"}, "description": "Output format (default text)"},
@@ -62,6 +64,9 @@ func toolDefinitions() []map[string]any {
 					"pr":              map[string]any{"type": "integer", "description": "Pull request number"},
 					"repo":            map[string]any{"type": "string", "description": "GitHub repository owner/name"},
 					"allow_same_user": map[string]any{"type": "boolean", "description": "Allow dossier generation when reviewer matches author"},
+					"force":           map[string]any{"type": "boolean", "description": "Bypass CIRCUIT-BREAKER / status:blocked-human hard-stop"},
+					"max_diff_chars":  map[string]any{"type": "integer", "description": "Maximum characters for diff sections before omitting files (default 60000)"},
+					"max_rounds":      map[string]any{"type": "integer", "description": "Maximum review rounds before CIRCUIT-BREAKER (default from config or 3)"},
 					"repo_dir":        map[string]any{"type": "string", "description": "Repository directory confined within MCP workspace root"},
 				},
 			},
@@ -136,5 +141,6 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 	}
-	return append(base, memoryToolDefinitions()...)
+	tools := append(base, memoryToolDefinitions()...)
+	return append(tools, workflowToolDefinitions()...)
 }
