@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/LendYourAI/slophound/internal/board"
 )
@@ -247,6 +248,23 @@ func detectDiffChunkPath(lines []string) string {
 	return ""
 }
 
+func truncateUTF8LineSafe(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	slice := s[:limit]
+	if nl := strings.LastIndex(slice, "\n"); nl > 0 {
+		return slice[:nl]
+	}
+	return slice
+}
+
 func appendOmittedChunks(dst []string, chunks []diffChunk) []string {
 	for _, ch := range chunks {
 		p := ch.path
@@ -296,15 +314,7 @@ func filterAndBudgetDiff(rawDiff string, maxChars int) string {
 			continue
 		}
 		if i == 0 && used == 0 {
-			limit := max(0, maxChars-len(sep))
-			slice := ch.content
-			if len(slice) > limit {
-				slice = slice[:limit]
-				if nl := strings.LastIndex(slice, "\n"); nl > 0 {
-					slice = slice[:nl]
-				}
-			}
-			out.WriteString(slice)
+			out.WriteString(truncateUTF8LineSafe(ch.content, maxChars-len(sep)))
 			label := ch.path
 			if label == "" {
 				label = "(first diff hunk)"

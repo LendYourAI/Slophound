@@ -6,9 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/LendYourAI/slophound/internal/board"
 )
@@ -356,5 +358,55 @@ func TestReviewPackDiffBudgetNoiseFilteringAndFlags(t *testing.T) {
 	rc = RunReviewPack([]string{"131", "--repo", "acme/demo"}, board.Deps{Runner: shallowRunner, Stdout: &out, Stderr: &errBuf, WorkDir: t.TempDir()})
 	if rc != 0 || !strings.Contains(out.String(), "incremental diff unavailable locally") || !strings.Contains(out.String(), "git fetch --unshallow") {
 		t.Fatalf("expected shallow clone fallback note, rc=%d out=%s err=%s", rc, out.String(), errBuf.String())
+	}
+
+	// Tight --max-diff-chars truncation across multi-byte UTF-8 runes must always yield valid UTF-8.
+	for _, tc := range []struct {
+		name  string
+		diff  string
+		limit int
+	}{
+		{
+			name:  "split_accented_e_in_first_line",
+			diff:  "diff --git a/café.go b/café.go\n+ok\n",
+			limit: 17,
+		},
+		{
+			name:  "split_em_dash_across_every_byte_offset",
+			diff:  "diff --git a/a.go b/a.go\n+// note — dash\n",
+			limit: 34,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for lim := 1; lim <= tc.limit+3; lim++ {
+				got := filterAndBudgetDiff(tc.diff, lim)
+				if !utf8.ValidString(got) {
+					t.Fatalf("limit=%d produced invalid UTF-8: %q", lim, got)
+				}
+			}
+			utf8Runner := &mockPackRunner{
+				currentUser: "reviewer",
+				diff:        tc.diff,
+				pr: reviewPR{
+					Number:      132,
+					Title:       "feat: utf8 budget",
+					Body:        validPRBody,
+					Author:      board.User{Login: "author"},
+					BaseRefName: "main",
+					HeadRefName: "feat/132-utf8",
+					HeadRefOid:  "dddddddddddddddddddddddddddddddddddddddd",
+				},
+			}
+			var uOut, uErr bytes.Buffer
+			uRC := RunReviewPack([]string{"132", "--repo", "acme/demo", "--max-diff-chars", strconv.Itoa(tc.limit)}, board.Deps{
+				Runner:  utf8Runner,
+				Stdout:  &uOut,
+				Stderr:  &uErr,
+				WorkDir: t.TempDir(),
+			})
+			if uRC != 0 || !utf8.ValidString(uOut.String()) {
+				t.Fatalf("RunReviewPack produced invalid UTF-8 or failed: rc=%d err=%s", uRC, uErr.String())
+			}
+		})
 	}
 }
