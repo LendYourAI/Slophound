@@ -2,14 +2,16 @@ package prmeta
 
 import (
 	"fmt"
-	"github.com/LendYourAI/slophound/internal/board"
-	"github.com/LendYourAI/slophound/internal/config"
-	"github.com/LendYourAI/slophound/internal/gitdiff"
 	"io"
 	"os"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/cmdrun"
+	"github.com/LendYourAI/slophound/internal/config"
+	"github.com/LendYourAI/slophound/internal/gitdiff"
 )
 
 var (
@@ -17,8 +19,34 @@ var (
 	issueLinkRe     = regexp.MustCompile(`(?im)\b(?:Closes|Refs)\s+#[0-9]+\b`)
 	htmlCommentRe   = regexp.MustCompile(`(?s)<!--.*?-->`)
 	onlyIssueLinkRe = regexp.MustCompile(`(?i)^\s*(?:Closes|Refs)\s+#[0-9]+\s*$`)
-	placeholderRe   = regexp.MustCompile(`<[^>\n]+>`)
+	bracketTokenRe  = regexp.MustCompile(`<([^><\n]+)>`)
 )
+
+var placeholderExactWords = map[string]bool{
+	"command": true, "commands": true, "cmd": true,
+	"n": true, "count": true, "num": true, "number": true,
+	"url": true, "uri": true, "link": true, "reason": true,
+	"tbd": true, "todo": true, "fixme": true, "xxx": true,
+	"file": true, "files": true, "path": true, "paths": true, "dir": true,
+	"sha": true, "commit": true, "branch": true, "issue": true, "pr": true,
+	"description": true, "desc": true, "summary": true, "title": true,
+	"scope": true, "subject": true, "type": true, "slug": true, "ref": true,
+	"name": true, "value": true, "val": true, "text": true, "output": true,
+	"result": true, "tests": true, "test": true, "seeds": true, "seed": true,
+	"not run": true, "env": true, "date": true, "owner": true, "user": true,
+	"repo": true, "id": true, "version": true, "tag": true, "status": true,
+	"pass": true, "fail": true, "placeholder": true, "details": true,
+	"notes": true, "note": true, "here": true, "...": true,
+	"viewport": true, "screenshot": true, "screenshots": true, "image": true, "images": true, "browser": true,
+}
+
+var placeholderPrefixes = []string{
+	"paste ", "fill ", "none or ", "pr ", "add ", "enter ",
+	"insert ", "replace ", "your ", "list ", "describe ",
+	"explain ", "specify ", "run ", "command ", "e.g.", "eg ",
+	"optional ", "check ", "see ", "select ", "choose ",
+	"insert:", "paste:", "todo:", "tbd:",
+}
 
 var requiredVerificationKeys = []string{
 	"RAN",
@@ -49,8 +77,9 @@ type CodeownersHit struct {
 
 // RunPRMeta parses `slophound pr-meta` arguments and validates PR metadata.
 func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var title, branch, bodyFile, bodyText, baseRef, headRef, rangeSpec string
+	var title, branch, bodyFile, bodyText, proofPath, baseRef, headRef, rangeSpec string
 	hasBodyArg := 0
+	hasProofFlag := false
 	repoDir := "."
 	repoDirSet := false
 
@@ -100,6 +129,17 @@ func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		case strings.HasPrefix(arg, "--body="):
 			bodyText = strings.TrimPrefix(arg, "--body=")
 			hasBodyArg = 2
+		case arg == "--proof":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "slophound pr-meta: --proof requires a value")
+				return 2
+			}
+			proofPath = args[i+1]
+			hasProofFlag = true
+			i++
+		case strings.HasPrefix(arg, "--proof="):
+			proofPath = strings.TrimPrefix(arg, "--proof=")
+			hasProofFlag = true
 		case arg == "--base":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "slophound pr-meta: --base requires a value")
@@ -144,13 +184,39 @@ func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if hasProofFlag && strings.TrimSpace(proofPath) == "" {
+		fmt.Fprintln(stderr, "slophound pr-meta: --proof requires a value")
+		return 2
+	}
 	if title == "" {
 		fmt.Fprintln(stderr, "slophound pr-meta: --title is required")
 		return 2
 	}
+
+	inGit := IsGitRepo(repoDir)
+	if branch == "" && inGit {
+		branch = DetectGitBranch(repoDir)
+	}
 	if branch == "" {
 		fmt.Fprintln(stderr, "slophound pr-meta: --branch is required")
 		return 2
+	}
+	if baseRef == "" && headRef == "" && rangeSpec == "" && inGit && gitCommitExists(repoDir, "HEAD") {
+		if det := DetectDefaultBaseRef(repoDir); det != "" {
+			baseRef = det
+			headRef = "HEAD"
+		}
+	}
+
+	var proof *cmdrun.ProofOfExecution
+	if proofPath != "" {
+		var pCode int
+		var pErr error
+		proof, pCode, pErr = ValidateProofFile(repoDir, proofPath)
+		if pErr != nil {
+			fmt.Fprintf(stderr, "slophound pr-meta: %v\n", pErr)
+			return pCode
+		}
 	}
 
 	var body string
@@ -193,6 +259,16 @@ func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		body = string(b)
 	}
 
+	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
+	if proof != nil {
+		if verifSec, hasVerif := extractH2Section(body, "Verification"); !hasVerif {
+			body = appendSynthesizedVerification(body, proof)
+		} else if msg := verifyBodyAgainstProof(verifSec, proof); msg != "" {
+			fmt.Fprintf(stderr, "slophound pr-meta: %s\n", msg)
+			return 1
+		}
+	}
+
 	errs := ValidateMetadata(title, branch, body)
 	if len(errs) > 0 {
 		for _, e := range errs {
@@ -201,7 +277,7 @@ func RunPRMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	if baseRef != "" || headRef != "" || rangeSpec != "" || repoDirSet {
+	if baseRef != "" || headRef != "" || rangeSpec != "" || (repoDirSet && inGit) {
 		diffOpts := gitdiff.Options{
 			RepoDir:   repoDir,
 			BaseRef:   baseRef,
@@ -299,29 +375,83 @@ func ValidateMetadata(title, branch, body string) []string {
 	if !hasVerif {
 		errs = append(errs, "PR body must contain a ## Verification section")
 	} else {
-		found := make(map[string]string, len(requiredVerificationKeys))
-		for _, rawLn := range strings.Split(verifSec, "\n") {
-			stripped := strings.TrimSpace(rawLn)
-			for _, key := range requiredVerificationKeys {
-				prefix := key + ":"
-				if strings.HasPrefix(stripped, prefix) {
-					found[key] = strings.TrimSpace(strings.TrimPrefix(stripped, prefix))
-				}
-			}
-		}
+		found := parseVerificationFields(verifSec)
 		for _, key := range requiredVerificationKeys {
 			val, ok := found[key]
 			if !ok {
 				errs = append(errs, fmt.Sprintf("## Verification missing %s: line", key))
 			} else if val == "" {
 				errs = append(errs, fmt.Sprintf("## Verification %s: value must not be empty", key))
-			} else if placeholderRe.MatchString(val) {
+			} else if hasUnfilledPlaceholder(val) {
 				errs = append(errs, fmt.Sprintf("## Verification %s: contains unfilled <...> placeholder", key))
 			}
 		}
 	}
 
 	return errs
+}
+
+func parseVerificationFields(verifSec string) map[string]string {
+	found := make(map[string]string, len(requiredVerificationKeys))
+	for _, rawLn := range strings.Split(verifSec, "\n") {
+		stripped := strings.TrimSpace(rawLn)
+		for _, key := range requiredVerificationKeys {
+			prefix := key + ":"
+			if strings.HasPrefix(stripped, prefix) {
+				found[key] = strings.TrimSpace(strings.TrimPrefix(stripped, prefix))
+			}
+		}
+	}
+	return found
+}
+
+func hasUnfilledPlaceholder(val string) bool {
+	if !strings.Contains(val, "<") || !strings.Contains(val, ">") {
+		return false
+	}
+	indices := bracketTokenRe.FindAllStringSubmatchIndex(val, -1)
+	for _, idx := range indices {
+		start, subStart, subEnd := idx[0], idx[2], idx[3]
+		precededByIdent := false
+		if start > 0 {
+			prev := val[start-1]
+			precededByIdent = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_'
+		}
+		if isPlaceholderToken(val[subStart:subEnd], precededByIdent) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPlaceholderToken(raw string, precededByIdent bool) bool {
+	inner := strings.TrimSpace(raw)
+	if inner == "" || strings.HasPrefix(inner, "/") || strings.HasSuffix(inner, "/") || strings.Contains(inner, "=") {
+		return false
+	}
+	low := strings.ToLower(inner)
+	if low == "nil" || low == "pkg" {
+		return false
+	}
+	if len(inner) == 1 && inner[0] >= 'A' && inner[0] <= 'Z' && inner[0] != 'N' {
+		return false
+	}
+	if precededByIdent && !strings.Contains(inner, "/") &&
+		inner != "N" && inner != "TBD" && inner != "TODO" && inner != "FIXME" && inner != "XXX" {
+		return false
+	}
+	if placeholderExactWords[low] {
+		return true
+	}
+	for _, p := range placeholderPrefixes {
+		if strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	if strings.ContainsAny(inner, "|/") {
+		return true
+	}
+	return false
 }
 
 func extractH2Section(md, headingName string) (string, bool) {
@@ -349,16 +479,17 @@ func extractH2Section(md, headingName string) (string, bool) {
 }
 
 func printPRMetaUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: slophound pr-meta --title <title> --branch <branch> [--body-file <file> | --body <text>] [options]
+	fmt.Fprint(w, `Usage: slophound pr-meta --title <title> [--branch <branch>] [--body-file <file> | --body <text>] [options]
 
 Options:
   --title <title>      Pull request title (required)
-  --branch <branch>    Source branch name (required)
+  --branch <branch>    Source branch name (auto-detected from git when omitted)
   --body-file <file>   Path to PR body markdown file, or '-' for stdin
   --body <text>        Inline PR body markdown text
-  --base <ref>         Base ref for CODEOWNERS path check
-  --head <ref>         Head ref for CODEOWNERS path check
-  --range <range>      Explicit git diff range for CODEOWNERS path check
+  --proof <file>       Path to ProofOfExecution JSON (confined inside repo)
+  --base <ref>         Base ref for CODEOWNERS/UI check (auto-detected in git)
+  --head <ref>         Head ref for CODEOWNERS/UI check (default HEAD in git)
+  --range <range>      Explicit git diff range for CODEOWNERS/UI check
   --repo-dir <dir>     Repository directory (default '.')
   -h, --help           Show pr-meta usage
 `)

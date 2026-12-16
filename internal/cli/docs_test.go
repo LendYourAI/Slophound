@@ -413,3 +413,98 @@ func TestGoSourceFileCaps(t *testing.T) {
 		}
 	}
 }
+
+func TestDocCommandAndMCPRegistryParity(t *testing.T) {
+	root := repoRootForDistTests(t)
+
+	// 1. Parse registered CLI subcommands from internal/cli/cli.go.
+	cliSrc := readRepoFileForDistTests(t, root, "internal/cli/cli.go")
+	swStart := strings.Index(cliSrc, "switch cmd {")
+	swEnd := strings.Index(cliSrc, "default:")
+	if swStart < 0 || swEnd <= swStart {
+		t.Fatalf("unable to locate switch cmd block in internal/cli/cli.go")
+	}
+	switchBody := cliSrc[swStart:swEnd]
+	caseRe := regexp.MustCompile(`(?m)^\s*case\s+([^:]+):`)
+	strLitRe := regexp.MustCompile(`"([^"]+)"`)
+	registeredCmds := make(map[string]bool)
+	for _, m := range caseRe.FindAllStringSubmatch(switchBody, -1) {
+		for _, sm := range strLitRe.FindAllStringSubmatch(m[1], -1) {
+			registeredCmds[sm[1]] = true
+		}
+	}
+	if len(registeredCmds) < 20 {
+		t.Fatalf("parsed unexpectedly few CLI commands (%d)", len(registeredCmds))
+	}
+
+	// 2. Parse registered MCP tool names from internal/mcp/tools*.go.
+	mcpFiles, err := filepath.Glob(filepath.Join(root, "internal", "mcp", "tools*.go"))
+	if err != nil || len(mcpFiles) == 0 {
+		t.Fatalf("glob internal/mcp/tools*.go: %v (count=%d)", err, len(mcpFiles))
+	}
+	mcpNameRe := regexp.MustCompile(`"name"\s*:\s*"([^"]+)"`)
+	registeredMCP := make(map[string]bool)
+	for _, f := range mcpFiles {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		raw, rErr := os.ReadFile(f)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", f, rErr)
+		}
+		for _, m := range mcpNameRe.FindAllStringSubmatch(string(raw), -1) {
+			registeredMCP[m[1]] = true
+		}
+	}
+	if len(registeredMCP) < 15 {
+		t.Fatalf("parsed unexpectedly few MCP tools (%d)", len(registeredMCP))
+	}
+
+	// 3. Scan README.md, AGENTS.md, and .agents/skills/*/SKILL.md.
+	docPaths := []string{
+		filepath.Join(root, "README.md"),
+		filepath.Join(root, "AGENTS.md"),
+	}
+	skillFiles, err := filepath.Glob(filepath.Join(root, ".agents", "skills", "*", "SKILL.md"))
+	if err != nil || len(skillFiles) == 0 {
+		t.Fatalf("glob .agents/skills/*/SKILL.md: %v", err)
+	}
+	docPaths = append(docPaths, skillFiles...)
+
+	placeholderToks := map[string]bool{
+		"<cmd>": true, "<command>": true, "<subcommand>": true,
+		"<pr>": true, "<pr-ref>": true, "<path>": true, "<id>": true,
+	}
+	cmdInvokeRe := regexp.MustCompile(`\bslophound\s+([^\s` + "`" + `",;|)]+)`)
+	mcpInvokeRe := regexp.MustCompile("`((?:slophound_|memory_)[a-z0-9_]+|context_compile|run_compressed)`")
+
+	for _, full := range docPaths {
+		raw, rErr := os.ReadFile(full)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", full, rErr)
+		}
+		rel, _ := filepath.Rel(root, full)
+		rel = filepath.ToSlash(rel)
+		text := string(raw)
+
+		for _, m := range cmdInvokeRe.FindAllStringSubmatch(text, -1) {
+			tok := strings.TrimSuffix(m[1], ":")
+			if tok == "" || strings.HasPrefix(tok, "-") || strings.HasPrefix(tok, "[") || placeholderToks[tok] {
+				continue
+			}
+			if strings.HasPrefix(tok, "<") && strings.HasSuffix(tok, ">") {
+				continue
+			}
+			if !registeredCmds[tok] {
+				t.Errorf("%s documents unknown CLI subcommand `slophound %s`", rel, tok)
+			}
+		}
+
+		for _, m := range mcpInvokeRe.FindAllStringSubmatch(text, -1) {
+			tool := m[1]
+			if !registeredMCP[tool] {
+				t.Errorf("%s documents unknown MCP tool `%s`", rel, tool)
+			}
+		}
+	}
+}
