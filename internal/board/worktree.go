@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/LendYourAI/slophound/internal/config"
+	"github.com/LendYourAI/slophound/internal/fspath"
 )
 
 // WorktreeEntry describes a git worktree parsed from `git worktree list --porcelain`.
@@ -71,7 +72,7 @@ func ResolveWorktreePath(repoDir, customDir string, issueNum int, slug string, r
 			if evalErr != nil {
 				return "", fmt.Errorf("resolve worktree ancestor %s: %w", cur, evalErr)
 			}
-			if !isWithinTaskRoot(rootReal, curReal) {
+			if !fspath.IsWithinRoot(rootReal, curReal) {
 				return "", fmt.Errorf("worktree path %s resolves outside repository root", candidate)
 			}
 			// Also verify every intermediate component from cur up to dir is symlink-free.
@@ -83,7 +84,7 @@ func ResolveWorktreePath(repoDir, customDir string, issueNum int, slug string, r
 				finalTarget = filepath.Join(finalTarget, tail[i])
 			}
 			finalTarget = filepath.Clean(finalTarget)
-			if !isWithinTaskRoot(rootReal, finalTarget) || sameWorktreePath(rootReal, finalTarget) {
+			if !fspath.IsWithinRoot(rootReal, finalTarget) || sameWorktreePath(rootReal, finalTarget) {
 				return "", fmt.Errorf("worktree path %s must be strictly inside repository root", candidate)
 			}
 			if len(tail) == 0 {
@@ -332,7 +333,7 @@ func RunCleanupWorktrees(args []string, deps Deps) int {
 		if resolved, evalErr := filepath.EvalSymlinks(wt.Path); evalErr == nil {
 			wtCheckPath = resolved
 		}
-		if !isWithinTaskRoot(rootReal, wtCheckPath) {
+		if !fspath.IsWithinRoot(rootReal, wtCheckPath) {
 			continue
 		}
 

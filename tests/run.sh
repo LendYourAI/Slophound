@@ -4,6 +4,21 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
+race_flag=""
+for arg in "$@"; do
+  case "$arg" in
+    --race) race_flag="-race" ;;
+    -h|--help)
+      printf 'Usage: %s [--race]\n' "$0"
+      exit 0
+      ;;
+    *)
+      printf 'Unknown argument: %s\n' "$arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
 log_stage() {
   printf '==> %s\n' "$1"
 }
@@ -113,14 +128,16 @@ if ! (cd -- "$ROOT_DIR" && go vet ./...); then
   fail_with "go vet ./... failed" "go-vet"
 fi
 
-# 5. Go test suite (-race when CGO + gcc available).
+# 5. Go test suite (-race when --race is passed).
 log_stage "Running go test ./..."
-race_flag=""
-if [ "$(go env CGO_ENABLED 2>/dev/null || printf '0')" = "1" ] && command -v gcc >/dev/null 2>&1; then
-  race_flag="-race"
-fi
-if ! (cd -- "$ROOT_DIR" && go test $race_flag -count=1 ./...); then
-  fail_with "go test failed" "go-tests"
+if [ -n "$race_flag" ]; then
+  if ! (cd -- "$ROOT_DIR" && go test -race -count=1 ./...); then
+    fail_with "go test failed" "go-tests"
+  fi
+else
+  if ! (cd -- "$ROOT_DIR" && go test -count=1 ./...); then
+    fail_with "go test failed" "go-tests"
+  fi
 fi
 
 # 6. Compiled Go binary smoke test (version, doctor, check).

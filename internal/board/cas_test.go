@@ -321,24 +321,34 @@ func TestLazySweepSkipsBranchAPIOnFreshClaimsAndEnforcesCooldown(t *testing.T) {
 		t.Fatalf("expected saved last-sweep.json, got found=%v err=%v cache=%+v", found, err, cache)
 	}
 
-	// 2. Pre-claim sweep within 5m cooldown skips issue list sweep calls completely.
+	// 2. Pre-claim sweep within 5m cooldown skips lease-expiry issue list calls while still running unblock check.
 	m.calls = nil
 	depsClaim, _, errClaim := makeDeps(work, m)
 	if rc := RunClaim([]string{"20", "--repo", "acme/demo", "--now", "2026-01-10T12:02:00Z"}, depsClaim); rc != 0 {
 		t.Fatalf("claim within cooldown rc=%d err=%s", rc, errClaim.String())
 	}
-	if m.hasCallPrefix("issue list ") {
-		t.Fatalf("pre-claim sweep should skip within 5m cooldown, calls=%+v", m.calls)
+	if m.hasCallPrefix("issue list --repo acme/demo --state open --label status:in-progress") ||
+		m.hasCallPrefix("issue list --repo acme/demo --state open --label status:paused-quota") ||
+		m.hasCallPrefix("api --paginate") {
+		t.Fatalf("pre-claim lease sweep should skip within 5m cooldown, calls=%+v", m.calls)
+	}
+	if !m.hasCallPrefix("issue list --repo acme/demo --state open --label status:blocked") {
+		t.Fatalf("expected unblock check to still run during cooldown, calls=%+v", m.calls)
 	}
 
-	// 3. Explicit sweep WITHOUT --sweep-cooldown runs even within 5m; WITH --sweep-cooldown 5m skips.
+	// 3. Explicit sweep WITHOUT --sweep-cooldown runs even within 5m; WITH --sweep-cooldown 5m skips lease sweep but runs unblock check.
 	m.calls = nil
 	depsSwSkip, outSwSkip, _ := makeDeps(work, m)
 	if rc := RunSweep([]string{"--repo", "acme/demo", "--sweep-cooldown", "5m", "--now", "2026-01-10T12:02:00Z"}, depsSwSkip); rc != 0 {
 		t.Fatalf("sweep with --sweep-cooldown rc=%d", rc)
 	}
-	if m.hasCallPrefix("issue list ") || !strings.Contains(outSwSkip.String(), "cooldown") {
-		t.Fatalf("expected explicit sweep with --sweep-cooldown to skip, calls=%+v out=%s", m.calls, outSwSkip.String())
+	if m.hasCallPrefix("issue list --repo acme/demo --state open --label status:in-progress") ||
+		m.hasCallPrefix("issue list --repo acme/demo --state open --label status:paused-quota") ||
+		!strings.Contains(outSwSkip.String(), "cooldown") {
+		t.Fatalf("expected explicit sweep with --sweep-cooldown to skip lease sweep, calls=%+v out=%s", m.calls, outSwSkip.String())
+	}
+	if !m.hasCallPrefix("issue list --repo acme/demo --state open --label status:blocked") {
+		t.Fatalf("expected explicit sweep with --sweep-cooldown to still run unblock check, calls=%+v", m.calls)
 	}
 
 	m.calls = nil

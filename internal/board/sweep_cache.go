@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LendYourAI/slophound/internal/contract"
+	"github.com/LendYourAI/slophound/internal/fspath"
 )
 
 const (
@@ -149,7 +150,7 @@ func resolveSweepCachePaths(repoDir string, createDir bool) (string, string, err
 	if err != nil {
 		return "", "", fmt.Errorf("resolve %s: %w", slopDir, err)
 	}
-	if !isWithinTaskRoot(rootReal, slopReal) {
+	if !fspath.IsWithinRoot(rootReal, slopReal) {
 		return "", "", fmt.Errorf("%s resolves outside repository root", slopDir)
 	}
 
@@ -165,7 +166,7 @@ func resolveSweepCachePaths(repoDir string, createDir bool) (string, string, err
 		if evalErr != nil {
 			return "", "", fmt.Errorf("resolve %s: %w", LastSweepRelPath, evalErr)
 		}
-		if !isWithinTaskRoot(rootReal, fileReal) {
+		if !fspath.IsWithinRoot(rootReal, fileReal) {
 			return "", "", fmt.Errorf("%s resolves outside repository root", LastSweepRelPath)
 		}
 	} else if !os.IsNotExist(fErr) {

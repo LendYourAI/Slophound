@@ -119,6 +119,7 @@ func execSweepWithCooldown(deps Deps, explicitRepo, nowArg string, dryRun bool, 
 		return 2
 	}
 
+	skipLeaseSweep := false
 	if cooldown > 0 {
 		skip, cErr := ShouldSkipSweepCooldown(deps.WorkDir, repo, nowTime, cooldown)
 		if cErr != nil {
@@ -127,91 +128,93 @@ func execSweepWithCooldown(deps Deps, explicitRepo, nowArg string, dryRun bool, 
 		}
 		if skip {
 			fmt.Fprintf(deps.Stdout, "slophound sweep: skipped (within %s cooldown)\n", cooldown)
-			return 0
+			skipLeaseSweep = true
 		}
 	}
 
-	inProg, err := fetchIssuesByLabel(deps, repo, "status:in-progress")
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
-		return 1
-	}
-	paused, err := fetchIssuesByLabel(deps, repo, "status:paused-quota")
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
-		return 1
-	}
-
-	staleNums := filterStaleIssuesByComments(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused)
-	expiredCount := 0
-	if len(staleNums) > 0 {
-		branchDates, err := fetchActiveBranchDates(deps, repo, staleNums)
+	if !skipLeaseSweep {
+		inProg, err := fetchIssuesByLabel(deps, repo, "status:in-progress")
+		if err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+			return 1
+		}
+		paused, err := fetchIssuesByLabel(deps, repo, "status:paused-quota")
 		if err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
 			return 1
 		}
 
-		records := evaluateSweepRecords(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused, branchDates)
-		for _, rec := range records {
-			if !rec.Expired {
-				continue
-			}
-			expiredCount++
-			var auditMsg string
-			if len(rec.Branches) > 0 {
-				auditMsg = fmt.Sprintf(
-					"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch(es): %s.",
-					rec.TTLHours,
-					strings.Join(rec.Branches, ","),
-				)
-			} else {
-				auditMsg = fmt.Sprintf(
-					"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch/PR (if any) remains available for reference.",
-					rec.TTLHours,
-				)
-			}
-
-			if dryRun {
-				branchStr := "none"
-				if len(rec.Branches) > 0 {
-					branchStr = strings.Join(rec.Branches, ",")
-				}
-				fmt.Fprintf(deps.Stdout, "[dry-run] would expire #%d (%s, branches=%s)\n", rec.Number, rec.StatusLabel, branchStr)
-				continue
-			}
-
-			if err := postIssueComment(deps, repo, rec.Number, auditMsg); err != nil {
+		staleNums := filterStaleIssuesByComments(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused)
+		expiredCount := 0
+		if len(staleNums) > 0 {
+			branchDates, err := fetchActiveBranchDates(deps, repo, staleNums)
+			if err != nil {
 				fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
 				return 1
 			}
 
-			editArgs := []string{
-				"issue", "edit", strconv.Itoa(rec.Number),
-				"--repo", repo,
-				"--remove-label", rec.StatusLabel,
-				"--add-label", "status:ready",
-			}
-			for _, login := range rec.Assignees {
-				if login != "" {
-					editArgs = append(editArgs, "--remove-assignee", login)
+			records := evaluateSweepRecords(nowTime, cfg.LeaseTTLHours, cfg.QuotaPauseTTLHours, inProg, paused, branchDates)
+			for _, rec := range records {
+				if !rec.Expired {
+					continue
 				}
-			}
-			if _, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", editArgs...); err != nil {
-				fmt.Fprintf(deps.Stderr, "slophound sweep: gh issue edit #%d: %s\n", rec.Number, errMsg(err, errOut))
-				return 1
-			}
-			fmt.Fprintf(deps.Stdout, "slophound sweep: expired #%d -> status:ready\n", rec.Number)
-		}
-	}
+				expiredCount++
+				var auditMsg string
+				if len(rec.Branches) > 0 {
+					auditMsg = fmt.Sprintf(
+						"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch(es): %s.",
+						rec.TTLHours,
+						strings.Join(rec.Branches, ","),
+					)
+				} else {
+					auditMsg = fmt.Sprintf(
+						"Lease expired after inactivity (> %dh with no branch push or /ping). Returning to status:ready. Prior WIP branch/PR (if any) remains available for reference.",
+						rec.TTLHours,
+					)
+				}
 
-	if expiredCount == 0 {
-		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
+				if dryRun {
+					branchStr := "none"
+					if len(rec.Branches) > 0 {
+						branchStr = strings.Join(rec.Branches, ",")
+					}
+					fmt.Fprintf(deps.Stdout, "[dry-run] would expire #%d (%s, branches=%s)\n", rec.Number, rec.StatusLabel, branchStr)
+					continue
+				}
+
+				if err := postIssueComment(deps, repo, rec.Number, auditMsg); err != nil {
+					fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+					return 1
+				}
+
+				editArgs := []string{
+					"issue", "edit", strconv.Itoa(rec.Number),
+					"--repo", repo,
+					"--remove-label", rec.StatusLabel,
+					"--add-label", "status:ready",
+				}
+				for _, login := range rec.Assignees {
+					if login != "" {
+						editArgs = append(editArgs, "--remove-assignee", login)
+					}
+				}
+				if _, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", editArgs...); err != nil {
+					fmt.Fprintf(deps.Stderr, "slophound sweep: gh issue edit #%d: %s\n", rec.Number, errMsg(err, errOut))
+					return 1
+				}
+				fmt.Fprintf(deps.Stdout, "slophound sweep: expired #%d -> status:ready\n", rec.Number)
+			}
+		}
+
+		if expiredCount == 0 {
+			fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
+		}
 	}
 	if _, err := ExecUnblock(deps, repo, dryRun); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound sweep: unblock check failed: %v\n", err)
 		return 1
 	}
-	if !dryRun {
+	if !dryRun && !skipLeaseSweep {
 		if err := SaveSweepCache(deps.WorkDir, repo, nowTime); err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
 			return 1

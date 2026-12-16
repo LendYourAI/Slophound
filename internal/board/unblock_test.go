@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExecUnblockAutoPromotesAndPreservesManualBlocks(t *testing.T) {
@@ -208,5 +209,75 @@ func TestUnblockMixedNonIssueDepDryRunAndSweepIntegration(t *testing.T) {
 	}
 	if runner.hasCallPrefix("issue edit 41 ") {
 		t.Fatalf("mixed dependency #10 + S2 on #41 must stay blocked")
+	}
+}
+
+func TestSweepCooldownStillUnblocksBlockedIssues(t *testing.T) {
+	_, dir := setupOriginAndWorkRepo(t)
+	lastSweep := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	if err := SaveSweepCache(dir, "acme/demo", lastSweep); err != nil {
+		t.Fatalf("SaveSweepCache: %v", err)
+	}
+
+	base := &mockRunner{
+		repoName: "acme/demo",
+		issues: []Issue{
+			{Number: 10, State: "closed", Title: "Closed Upstream"},
+			{
+				Number:    50,
+				State:     "open",
+				Title:     "feat: Unblock During Cooldown",
+				Labels:    []Label{{Name: "status:blocked"}},
+				Body:      "### Objective\nProceed after #10.\n\n### Task Dependencies\n\n- #10\n",
+			},
+			{
+				Number:    51,
+				State:     "open",
+				Title:     "feat: Active Lease",
+				Assignees: []User{{Login: "alice"}},
+				Labels:    []Label{{Name: "status:in-progress"}},
+				Comments:  []Comment{{CreatedAt: "2026-01-10T07:00:00Z", Body: "Claimed-By: @alice"}},
+			},
+		},
+	}
+	runner := &mutatingMockRunner{mockRunner: base}
+
+	// 1. Background sweep within 5m cooldown skips lease-expiry sweep on #51, preserves cache timestamp, and unblocks #50.
+	depsSw, outSw, errSw := makeDeps(dir, runner)
+	if rc := RunSweep([]string{"--repo", "acme/demo", "--sweep-cooldown", "5m", "--now", "2026-01-10T12:02:00Z"}, depsSw); rc != 0 {
+		t.Fatalf("RunSweep cooldown rc=%d stderr=%s", rc, errSw.String())
+	}
+	if !strings.Contains(outSw.String(), "cooldown") || !strings.Contains(outSw.String(), "#50 -> status:ready") {
+		t.Fatalf("expected cooldown notice + #50 unblock, got %q", outSw.String())
+	}
+	if runner.hasCallPrefix("issue list --repo acme/demo --state open --label status:in-progress") || runner.hasCallPrefix("issue edit 51 ") {
+		t.Fatalf("expected lease-expiry sweep to be skipped during cooldown, calls=%+v", runner.calls)
+	}
+	cacheAfterSweep, found, err := LoadSweepCache(dir)
+	if err != nil || !found || cacheAfterSweep.LastSweepAt != "2026-01-10T12:00:00Z" {
+		t.Fatalf("expected last-sweep.json timestamp preserved, got found=%v err=%v cache=%+v", found, err, cacheAfterSweep)
+	}
+
+	// 2. Claiming another downstream blocked issue #52 while last-sweep.json is fresh (<5m old) unblocks and claims it.
+	runner.issues = append(runner.issues, Issue{
+		Number: 52,
+		State:  "open",
+		Title:  "feat: Claim Unblocked In Cooldown",
+		Labels: []Label{{Name: "status:blocked"}},
+		Body:   "### Objective\nClaim after #10.\n\n### Task Dependencies\n\n- #10\n",
+	})
+	runner.calls = nil
+	depsClaim, _, errClaim := makeDeps(dir, runner)
+	if rc := RunClaim([]string{"52", "--repo", "acme/demo", "--now", "2026-01-10T12:03:00Z"}, depsClaim); rc != 0 {
+		t.Fatalf("RunClaim during cooldown rc=%d stderr=%s", rc, errClaim.String())
+	}
+	if runner.hasCallPrefix("issue list --repo acme/demo --state open --label status:in-progress") {
+		t.Fatalf("expected pre-claim lease sweep skipped during cooldown, calls=%+v", runner.calls)
+	}
+	if !runner.hasCallPrefix("issue edit 52 --repo acme/demo --remove-label status:blocked --add-label status:ready") {
+		t.Fatalf("expected #52 to be unblocked during pre-claim cooldown, calls=%+v", runner.calls)
+	}
+	if !runner.hasCallPrefix("issue edit 52 --repo acme/demo --add-assignee @me --remove-label status:ready --add-label status:in-progress") {
+		t.Fatalf("expected #52 to be claimed after unblock, calls=%+v", runner.calls)
 	}
 }

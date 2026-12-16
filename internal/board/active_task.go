@@ -4,14 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/LendYourAI/slophound/internal/config"
 	"github.com/LendYourAI/slophound/internal/contract"
+	"github.com/LendYourAI/slophound/internal/fspath"
 )
 
 const (
@@ -210,7 +209,7 @@ func WriteActiveTask(repoDir string, task ActiveTask) error {
 		return err
 	}
 
-	_, filePath, err := resolveActiveTaskPaths(repoDir, true)
+	filePath, err := fspath.ConfineJoinedFile(repoDir, []string{".slophound"}, "active-task.json", true)
 	if err != nil {
 		return err
 	}
@@ -226,7 +225,7 @@ func WriteActiveTask(repoDir string, task ActiveTask) error {
 // LoadActiveTask reads <repoDir>/.slophound/active-task.json with symlink confinement.
 // Returns (zero, false, nil) when the file or .slophound directory does not exist.
 func LoadActiveTask(repoDir string) (ActiveTask, bool, error) {
-	_, filePath, err := resolveActiveTaskPaths(repoDir, false)
+	filePath, err := fspath.ConfineJoinedFile(repoDir, []string{".slophound"}, "active-task.json", false)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return ActiveTask{}, false, nil
@@ -277,95 +276,6 @@ func writeClaimedActiveTaskAt(targetDir, repo string, iss Issue, branchName stri
 		ClaimedAt:          ts,
 		UpdatedAt:          ts,
 	})
-}
-
-func resolveActiveTaskPaths(repoDir string, createDir bool) (string, string, error) {
-	dir := strings.TrimSpace(repoDir)
-	if dir == "" {
-		dir = "."
-	}
-	rootInfo, err := os.Lstat(dir)
-	if err != nil {
-		return "", "", fmt.Errorf("stat repo dir %s: %w", dir, err)
-	}
-	if rootInfo.Mode()&os.ModeSymlink != 0 {
-		return "", "", fmt.Errorf("refusing symlink repo directory: %s", dir)
-	}
-	if !rootInfo.IsDir() {
-		return "", "", fmt.Errorf("repo path is not a directory: %s", dir)
-	}
-	rootReal, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve repo dir %s: %w", dir, err)
-	}
-
-	slopDir := filepath.Join(dir, ".slophound")
-	info, err := os.Lstat(slopDir)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return "", "", fmt.Errorf("stat %s: %w", slopDir, err)
-		}
-		if !createDir {
-			return "", "", err
-		}
-		if mkErr := os.MkdirAll(slopDir, 0o755); mkErr != nil {
-			return "", "", fmt.Errorf("create %s: %w", slopDir, mkErr)
-		}
-		info, err = os.Lstat(slopDir)
-		if err != nil {
-			return "", "", fmt.Errorf("stat %s: %w", slopDir, err)
-		}
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return "", "", fmt.Errorf("refusing symlink directory: %s", slopDir)
-	}
-	if !info.IsDir() {
-		return "", "", fmt.Errorf("%s is not a directory", slopDir)
-	}
-	slopReal, err := filepath.EvalSymlinks(slopDir)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve %s: %w", slopDir, err)
-	}
-	if !isWithinTaskRoot(rootReal, slopReal) {
-		return "", "", fmt.Errorf("%s resolves outside repository root", slopDir)
-	}
-
-	filePath := filepath.Join(slopDir, "active-task.json")
-	if fInfo, fErr := os.Lstat(filePath); fErr == nil {
-		if fInfo.Mode()&os.ModeSymlink != 0 {
-			return "", "", fmt.Errorf("refusing symlink file: %s", ActiveTaskRelPath)
-		}
-		if fInfo.IsDir() {
-			return "", "", fmt.Errorf("%s is a directory", ActiveTaskRelPath)
-		}
-		fileReal, evalErr := filepath.EvalSymlinks(filePath)
-		if evalErr != nil {
-			return "", "", fmt.Errorf("resolve %s: %w", ActiveTaskRelPath, evalErr)
-		}
-		if !isWithinTaskRoot(rootReal, fileReal) {
-			return "", "", fmt.Errorf("%s resolves outside repository root", ActiveTaskRelPath)
-		}
-	} else if !os.IsNotExist(fErr) {
-		return "", "", fmt.Errorf("stat %s: %w", ActiveTaskRelPath, fErr)
-	}
-
-	return slopDir, filePath, nil
-}
-
-func isWithinTaskRoot(rootReal, candidateReal string) bool {
-	ca := filepath.Clean(rootReal)
-	cb := filepath.Clean(candidateReal)
-	if runtime.GOOS == "windows" && strings.EqualFold(ca, cb) {
-		return true
-	}
-	if ca == cb {
-		return true
-	}
-	rel, err := filepath.Rel(ca, cb)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func isTaskFenceClose(trimmed string, fenceChar byte, fenceLen int) bool {

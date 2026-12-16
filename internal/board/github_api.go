@@ -139,6 +139,28 @@ func DeleteIssueCommentREST(deps Deps, repo string, commentID int64) error {
 	return nil
 }
 
+func fetchOpenIssues(deps Deps, repo string) ([]Issue, error) {
+	out, errOut, err := deps.Runner.Run(
+		deps.WorkDir, nil, "gh",
+		"issue", "list",
+		"--repo", repo,
+		"--state", "open",
+		"--limit", "200",
+		"--json", "number,title,body,url,labels,assignees,updatedAt,comments",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("gh issue list: %s", errMsg(err, errOut))
+	}
+	var issues []Issue
+	if len(bytes.TrimSpace(out)) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(out, &issues); err != nil {
+		return nil, fmt.Errorf("parse gh issue list: %w", err)
+	}
+	return issues, nil
+}
+
 func fetchIssuesByLabel(deps Deps, repo, label string) ([]Issue, error) {
 	out, errOut, err := deps.Runner.Run(
 		deps.WorkDir, nil, "gh",
