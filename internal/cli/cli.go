@@ -241,7 +241,7 @@ Commands:
   ui           Start the read-only local web dashboard bound strictly to 127.0.0.1
   rules        List built-in guardrail rules from the central catalog (--pack, --category, --format)
   explain      Show rationale and Bad-vs-Good examples for a rule ID
-  context      Print concise (<350-token) session-resume briefing for current branch and active task
+  context      Print session-resume briefing or compile prompt-cache context (--paths/--task)
   memory       Manage path-scoped git-verified project memory cards (.slophound/memory/)
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate

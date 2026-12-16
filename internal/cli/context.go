@@ -56,7 +56,11 @@ var contextBranchIssueRe = regexp.MustCompile(`^[^/]+/([0-9]+)-`)
 
 func (a *App) runContext(args []string) int {
 	repoDir := "."
-	format := "text"
+	format := ""
+	taskRef := ""
+	maxTokens := 0
+	compileMode := false
+	var targetPaths []string
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -64,6 +68,8 @@ func (a *App) runContext(args []string) int {
 		case arg == "-h" || arg == "--help":
 			printContextUsage(a.Stdout)
 			return 0
+		case arg == "--compile":
+			compileMode = true
 		case arg == "--repo-dir":
 			if i+1 >= len(args) {
 				fmt.Fprintln(a.Stderr, "slophound context: --repo-dir requires a value")
@@ -82,18 +88,67 @@ func (a *App) runContext(args []string) int {
 			i++
 		case strings.HasPrefix(arg, "--format="):
 			format = strings.TrimPrefix(arg, "--format=")
+		case arg == "--paths":
+			if i+1 >= len(args) {
+				fmt.Fprintln(a.Stderr, "slophound context: --paths requires a value")
+				return 2
+			}
+			compileMode = true
+			targetPaths = append(targetPaths, splitCSVFlags(args[i+1])...)
+			i++
+		case strings.HasPrefix(arg, "--paths="):
+			compileMode = true
+			targetPaths = append(targetPaths, splitCSVFlags(strings.TrimPrefix(arg, "--paths="))...)
+		case arg == "--task":
+			if i+1 >= len(args) {
+				fmt.Fprintln(a.Stderr, "slophound context: --task requires a value")
+				return 2
+			}
+			compileMode = true
+			taskRef = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--task="):
+			compileMode = true
+			taskRef = strings.TrimPrefix(arg, "--task=")
+		case arg == "--max-tokens":
+			if i+1 >= len(args) {
+				fmt.Fprintln(a.Stderr, "slophound context: --max-tokens requires a value")
+				return 2
+			}
+			n, err := parsePositiveInt(args[i+1])
+			if err != nil {
+				fmt.Fprintf(a.Stderr, "slophound context: --max-tokens must be a positive integer\n")
+				return 2
+			}
+			compileMode = true
+			maxTokens = n
+			i++
+		case strings.HasPrefix(arg, "--max-tokens="):
+			n, err := parsePositiveInt(strings.TrimPrefix(arg, "--max-tokens="))
+			if err != nil {
+				fmt.Fprintf(a.Stderr, "slophound context: --max-tokens must be a positive integer\n")
+				return 2
+			}
+			compileMode = true
+			maxTokens = n
 		default:
 			fmt.Fprintf(a.Stderr, "slophound context: unknown option: %s\n", arg)
 			return 2
 		}
 	}
 
+	repoDir = resolveCLIRepoDir(a.WorkDir, repoDir)
+	if compileMode {
+		return a.runContextCompile(repoDir, taskRef, format, targetPaths, maxTokens)
+	}
+	if format == "" {
+		format = "text"
+	}
+
 	if format != "text" && format != "json" && format != "markdown" {
 		fmt.Fprintf(a.Stderr, "slophound context: invalid --format %q (expected text, json, or markdown)\n", format)
 		return 2
 	}
-
-	repoDir = resolveCLIRepoDir(a.WorkDir, repoDir)
 
 	rep, err := a.buildContextReport(repoDir)
 	if err != nil {
@@ -316,7 +371,11 @@ Prints a concise (<350-token) session-resume briefing for the current workspace.
 
 Options:
   --repo-dir <dir>              Target repository directory (default '.')
-  --format <text|json|markdown> Output format (default 'text')
+  --paths <glob,...>            Compile prompt-cache-ordered repo_map + memory for paths
+  --task <file>                 Load task contract JSON/Markdown for compiler mode
+  --max-tokens <N>              Token budget for compiler mode (default 3000)
+  --compile                     Force deterministic context compiler mode
+  --format <text|json|markdown> Output format (default 'text', or 'markdown' in compiler mode)
   -h, --help                    Show context usage
 `)
 }
