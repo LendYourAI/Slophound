@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -91,6 +92,9 @@ func Compress(cmd []string, raw string, exitCode int, durationMS int64, logPath 
 func detectToolKind(cmd []string, clean string) string {
 	if len(cmd) > 0 {
 		base := strings.ToLower(filepath.Base(cmd[0]))
+		for _, ext := range []string{".exe", ".cmd", ".bat"} {
+			base = strings.TrimSuffix(base, ext)
+		}
 		joined := " " + strings.ToLower(strings.Join(cmd, " ")) + " "
 		switch {
 		case base == "cargo" || strings.Contains(joined, " cargo "):
@@ -367,10 +371,13 @@ func deduplicateFrames(lines []string) []string {
 }
 
 func fitLinesToTokenBudget(lines []string, header, footer string, maxTokens int) string {
-	overhead := len(header) + len(footer) + 32
+	overhead := len(header) + 2
+	if footer != "" {
+		overhead += len(footer) + 1
+	}
 	budgetChars := maxTokens*4 - overhead
-	if budgetChars < 120 {
-		budgetChars = 120
+	if budgetChars <= 0 {
+		return ""
 	}
 
 	joined := strings.Join(lines, "\n")
@@ -385,16 +392,48 @@ func fitLinesToTokenBudget(lines []string, header, footer string, maxTokens int)
 		if b.Len() > 0 {
 			addition = "\n" + ln
 		}
-		if b.Len()+len(addition)+48 > budgetChars {
-			omitted = len(lines) - i
+		// Reserve space for truncation suffix when remaining lines exist.
+		reserve := 0
+		if i < len(lines)-1 {
+			reserve = 40
+		}
+		if b.Len()+len(addition)+reserve > budgetChars {
+			if b.Len() == 0 {
+				avail := budgetChars - 40
+				if avail < 12 {
+					avail = budgetChars
+				}
+				b.WriteString(truncateUTF8Line(ln, avail))
+				omitted = len(lines) - (i + 1)
+			} else {
+				omitted = len(lines) - i
+			}
 			break
 		}
 		b.WriteString(addition)
 	}
 	if omitted > 0 {
-		fmt.Fprintf(&b, "\n... [%d more line(s) truncated]", omitted)
+		notice := fmt.Sprintf("... [%d more line(s) truncated]", omitted)
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(notice)
 	}
 	return b.String()
+}
+
+func truncateUTF8Line(s string, maxBytes int) string {
+	if maxBytes <= 3 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	limit := maxBytes - 3
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit] + "..."
 }
 
 func formatCmdLabel(cmd []string) string {

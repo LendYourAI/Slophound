@@ -60,9 +60,13 @@ func TestCLIRunExitCodesScrubEnvProofAndConfinement(t *testing.T) {
 		t.Fatalf("expected FAIL digest + log pointer, got:\n%s", out.String())
 	}
 
-	// 3. Reject --proof-out traversal, symlink target, invalid --max-tokens, and missing command.
+	// 3. Reject --proof-out traversal, empty --proof-out, missing flag values, symlink target, invalid --max-tokens, and missing command.
 	for _, badArgs := range [][]string{
 		{"run", "--repo-dir", repo, "--proof-out", "../escape.json", "--", exe, "-test.run=TestDoesNotMatchAnythingQuickPass"},
+		{"run", "--repo-dir", repo, "--proof-out=", "--", exe, "-test.run=TestDoesNotMatchAnythingQuickPass"},
+		{"run", "--repo-dir", repo, "--proof-out"},
+		{"run", "--repo-dir", repo, "--max-tokens"},
+		{"run", "--repo-dir"},
 		{"run", "--repo-dir", repo, "--max-tokens", "0", "--", exe, "-test.run=TestDoesNotMatchAnythingQuickPass"},
 		{"run", "--repo-dir", repo, "--"},
 		{"run", "--repo-dir", repo, "--unknown-flag"},

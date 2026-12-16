@@ -12,6 +12,7 @@ func (a *App) runCmdRun(args []string) int {
 	repoDir := "."
 	maxTokens := cmdrun.DefaultMaxTokens
 	proofOut := ""
+	hasProofOut := false
 	scrubEnv := false
 	var cmdArgs []string
 
@@ -25,12 +26,20 @@ func (a *App) runCmdRun(args []string) int {
 		case arg == "-h" || arg == "--help":
 			printRunUsage(a.Stdout)
 			return 0
-		case arg == "--repo-dir" && i+1 < len(args):
+		case arg == "--repo-dir":
+			if i+1 >= len(args) {
+				fmt.Fprintln(a.Stderr, "slophound run: --repo-dir requires a value")
+				return 2
+			}
 			repoDir = args[i+1]
 			i++
 		case strings.HasPrefix(arg, "--repo-dir="):
 			repoDir = strings.TrimPrefix(arg, "--repo-dir=")
-		case arg == "--max-tokens" && i+1 < len(args):
+		case arg == "--max-tokens":
+			if i+1 >= len(args) {
+				fmt.Fprintln(a.Stderr, "slophound run: --max-tokens requires a value")
+				return 2
+			}
 			n, err := parsePositiveInt(args[i+1])
 			if err != nil {
 				fmt.Fprintf(a.Stderr, "slophound run: invalid --max-tokens: %v\n", err)
@@ -45,11 +54,17 @@ func (a *App) runCmdRun(args []string) int {
 				return 2
 			}
 			maxTokens = n
-		case arg == "--proof-out" && i+1 < len(args):
+		case arg == "--proof-out":
+			if i+1 >= len(args) {
+				fmt.Fprintln(a.Stderr, "slophound run: --proof-out requires a value")
+				return 2
+			}
 			proofOut = args[i+1]
+			hasProofOut = true
 			i++
 		case strings.HasPrefix(arg, "--proof-out="):
 			proofOut = strings.TrimPrefix(arg, "--proof-out=")
+			hasProofOut = true
 		case arg == "--scrub-env":
 			scrubEnv = true
 		case strings.HasPrefix(arg, "-"):
@@ -59,6 +74,11 @@ func (a *App) runCmdRun(args []string) int {
 			cmdArgs = append(cmdArgs, args[i:]...)
 			i = len(args)
 		}
+	}
+
+	if hasProofOut && strings.TrimSpace(proofOut) == "" {
+		fmt.Fprintln(a.Stderr, "slophound run: --proof-out requires a non-empty path")
+		return 2
 	}
 
 	if len(cmdArgs) == 0 {

@@ -69,7 +69,7 @@ func Run(opts Options) (Result, error) {
 	}
 
 	if opts.ProofOut != "" {
-		if _, pErr := confineOutputFile(repoDir, rootReal, opts.ProofOut); pErr != nil {
+		if _, pErr := confineOutputFile(rootReal, opts.ProofOut); pErr != nil {
 			return Result{}, pErr
 		}
 	}
@@ -107,7 +107,7 @@ func Run(opts Options) (Result, error) {
 	}
 
 	digest, summary := Compress(opts.Command, string(rawCombined), exitCode, durationMS, logRel, maxTokens)
-	stdoutRedacted := RedactSecrets(stdoutBuf.String())
+	stdoutRedacted := RedactSecrets(StripANSI(stdoutBuf.String()))
 	sum := sha256.Sum256([]byte(stdoutRedacted))
 	proof := ProofOfExecution{
 		Command:      strings.Join(opts.Command, " "),
@@ -119,7 +119,7 @@ func Run(opts Options) (Result, error) {
 	}
 
 	if opts.ProofOut != "" {
-		proofTarget, cErr := confineOutputFile(repoDir, rootReal, opts.ProofOut)
+		proofTarget, cErr := confineOutputFile(rootReal, opts.ProofOut)
 		if cErr != nil {
 			return Result{}, cErr
 		}
@@ -199,7 +199,7 @@ func ensureConfinedLogsDir(repoDir, rootReal string) (string, error) {
 	return cur, nil
 }
 
-func confineOutputFile(repoDir, rootReal, outPath string) (string, error) {
+func confineOutputFile(rootReal, outPath string) (string, error) {
 	trimmed := strings.TrimSpace(outPath)
 	if trimmed == "" {
 		return "", fmt.Errorf("proof-out path must not be empty")

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestHelperProcess(t *testing.T) {
@@ -193,5 +194,104 @@ func TestOutputCompressionTokenReduction(t *testing.T) {
 		if !strings.Contains(goDigest, want) {
 			t.Fatalf("go digest lost %q:\n%s", want, goDigest)
 		}
+	}
+}
+
+func TestStripANSIScrubEnvFallbackBudgetAndConfinementEdges(t *testing.T) {
+	// 1. StripANSI removes CSI, OSC, and normalizes CR/CRLF.
+	rawANSI := "\x1b[31mFAIL\x1b[0m\r\n\x1b]0;title\x07line2\rline3"
+	if got := StripANSI(rawANSI); got != "FAIL\nline2\nline3" {
+		t.Fatalf("StripANSI = %q", got)
+	}
+
+	// 2. ScrubEnviron removes sensitive keys and secret-shaped values while keeping safe vars.
+	envIn := []string{
+		"PATH=/usr/bin",
+		"SAFE_FLAG=1",
+		"GITHUB_TOKEN=abc",
+		"MY_API_KEY=xyz",
+		"AWS_REGION=us-east-1",
+		"CUSTOM_VAR=" + "ghp_" + "ExampleTokenValue1234567890",
+	}
+	scrubbed := strings.Join(ScrubEnviron(envIn), "\n")
+	if !strings.Contains(scrubbed, "PATH=/usr/bin") || !strings.Contains(scrubbed, "SAFE_FLAG=1") {
+		t.Fatalf("safe vars stripped: %s", scrubbed)
+	}
+	for _, bad := range []string{"GITHUB_TOKEN", "MY_API_KEY", "AWS_REGION", "CUSTOM_VAR"} {
+		if strings.Contains(scrubbed, bad) {
+			t.Fatalf("sensitive var %s leaked in ScrubEnviron", bad)
+		}
+	}
+
+	// 3. Pass summaries for cargo, pytest, js, plus cargo clippy failure and Windows .exe detection.
+	cPass, _ := Compress([]string{"cargo.exe", "test"}, "test result: ok. 12 passed; 0 failed; 2 ignored\n", 0, 50, "", 1200)
+	if !strings.Contains(cPass, "12 passed, 2 ignored") {
+		t.Fatalf("unexpected cargo pass summary: %q", cPass)
+	}
+	pPass, _ := Compress([]string{"pytest"}, "=== 9 passed in 0.12s ===\n", 0, 40, "", 1200)
+	if !strings.Contains(pPass, "9 passed") {
+		t.Fatalf("unexpected pytest pass summary: %q", pPass)
+	}
+	jPass, _ := Compress([]string{"vitest"}, "Tests  4 passed (4)\n", 0, 30, "", 1200)
+	if !strings.Contains(jPass, "4 passed (4)") {
+		t.Fatalf("unexpected js pass summary: %q", jPass)
+	}
+	clippyFail, _ := Compress([]string{"cargo", "clippy"}, "Checking app v0.1.0\nwarning: unused variable\nerror: aborting due to previous error\n --> src/main.rs:10:5\n", 101, 70, ".slophound/logs/c.log", 1200)
+	if !strings.Contains(clippyFail, "src/main.rs:10:5") || !strings.Contains(clippyFail, "error: aborting") {
+		t.Fatalf("unexpected clippy digest:\n%s", clippyFail)
+	}
+
+	// 4. Fallback priority filtering and >24-line head+tail omission.
+	var noisyFallback strings.Builder
+	for i := 0; i < 35; i++ {
+		fmt.Fprintf(&noisyFallback, "step %02d ok\n", i)
+	}
+	headTail, _ := Compress([]string{"make", "all"}, noisyFallback.String(), 2, 100, ".slophound/logs/m.log", 1200)
+	if !strings.Contains(headTail, "lines omitted") || !strings.Contains(headTail, "step 00 ok") || !strings.Contains(headTail, "step 34 ok") {
+		t.Fatalf("unexpected fallback head+tail:\n%s", headTail)
+	}
+
+	// 5. fitLinesToTokenBudget handles lines[0] > budget with UTF-8 boundary and enforces tight maxTokens.
+	longUTF8 := strings.Repeat("error: bad — ", 30)
+	tightDigest, _ := Compress([]string{"make"}, longUTF8+"\nsecond line", 1, 20, ".slophound/logs/t.log", 45)
+	if !utf8.ValidString(tightDigest) {
+		t.Fatalf("invalid UTF-8 in tight digest: %q", tightDigest)
+	}
+	if strings.Contains(tightDigest, "\n\n... [") {
+		t.Fatalf("unexpected empty line before truncation notice:\n%s", tightDigest)
+	}
+	if gotTokens := (len(tightDigest) + 3) / 4; gotTokens > 55 {
+		t.Fatalf("tight digest too large (%d tokens):\n%s", gotTokens, tightDigest)
+	}
+
+	// 6. Confinement edges: external abs ProofOut, directory ProofOut, symlinked parent/logs.
+	repo := t.TempDir()
+	outside := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SLOPHOUND_CMDRUN_HELPER", "1")
+	t.Setenv("SLOPHOUND_HELPER_MODE", "pass")
+	if _, err := Run(Options{RepoDir: repo, Command: []string{exe, "-test.run=TestHelperProcess"}, ProofOut: filepath.Join(outside, "p.json")}); err == nil {
+		t.Fatalf("expected error for external absolute ProofOut")
+	}
+	_ = os.MkdirAll(filepath.Join(repo, ".slophound"), 0o755)
+	if _, err := Run(Options{RepoDir: repo, Command: []string{exe, "-test.run=TestHelperProcess"}, ProofOut: ".slophound"}); err == nil {
+		t.Fatalf("expected error for directory ProofOut")
+	}
+	symParent := filepath.Join(repo, "symdir")
+	if err := os.Symlink(outside, symParent); err == nil {
+		if _, err := Run(Options{RepoDir: repo, Command: []string{exe, "-test.run=TestHelperProcess"}, ProofOut: "symdir/p.json"}); err == nil {
+			t.Fatalf("expected error for symlinked ProofOut parent dir")
+		}
+		_ = os.Remove(symParent)
+	}
+	symLogs := filepath.Join(repo, ".slophound", "logs")
+	if err := os.Symlink(outside, symLogs); err == nil {
+		if _, err := Run(Options{RepoDir: repo, Command: []string{exe, "-test.run=TestHelperProcess"}}); err == nil {
+			t.Fatalf("expected error for symlinked .slophound/logs")
+		}
+		_ = os.Remove(symLogs)
 	}
 }
