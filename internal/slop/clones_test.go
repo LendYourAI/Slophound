@@ -462,3 +462,60 @@ func TestMegaFuncJSXComponentAndSvelteThresholds(t *testing.T) {
 		t.Fatalf("expected 0 findings when DisableMaxJSXComponentLines=true, got %+v", got)
 	}
 }
+
+func TestSvelteParserUTF8CaseFoldingAndJSLexicalCloseScript(t *testing.T) {
+	// Multi-byte UTF-8 uppercase characters (İ U+0130, K U+212A) before <script> and </script>
+	// must not panic or misalign byte offsets, and </script> inside JS strings/templates/comments/regexes
+	// must not prematurely exit <script>.
+	dupScript := uniqueBlockLines("utf", 20)
+	svelteLines := []string{
+		`<!-- İKİK multi-byte uppercase prefix --> <SCRIPT lang="ts">`,
+		`  const singleQ = '</script>' + 'ok\'</script>';`,
+		`  const doubleQ = "</script>" + "\"</script>";`,
+		"  const tpl = `line1",
+		"    </script>",
+		"    ${`nested </script>`}`;",
+		`  // </script> in line comment`,
+		`  /*`,
+		`    </script> in block comment`,
+		`  */`,
+		`  const re = /<\/script>/i;`,
+		`  function matchClose() { return /<\/script>/; }`,
+	}
+	svelteLines = append(svelteLines, dupScript...)
+	svelteLines = append(svelteLines, `  const afterUtf = "İKİK"; </SCRIPT >`, `<div>İKİK</div>`)
+
+	otherSvelte := []string{`<script lang="ts">`}
+	otherSvelte = append(otherSvelte, dupScript...)
+	otherSvelte = append(otherSvelte, `</script>`)
+
+	var added []gitdiff.AddedLine
+	added = append(added, makeAddedLines("src/UtfA.svelte", 1, svelteLines)...)
+	added = append(added, makeAddedLines("src/UtfB.svelte", 1, otherSvelte)...)
+
+	dupFindings := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: added}), "SLOP-DUP-BLOCK")
+	if len(dupFindings) != 1 || dupFindings[0].Path != "src/UtfB.svelte" || dupFindings[0].Line != 2 {
+		t.Fatalf("expected 1 SLOP-DUP-BLOCK at src/UtfB.svelte:2 after JS literals containing </script>, got %+v", dupFindings)
+	}
+
+	// Verify mega-function spanning past </script> inside JS strings/comments/regexes is still measured accurately.
+	megaSvelte := []string{
+		`<div>İKİK</div> <script lang="ts">`,
+		`  export function hugeWithCloseLiterals() {`,
+		`    const a = '</script>';`,
+		`    const b = "</script>";`,
+		"    const c = `</script>`;",
+		`    // </script>`,
+		`    /* </script> */`,
+		`    const r = /<\/script>/;`,
+	}
+	for i := 0; i < 250; i++ {
+		megaSvelte = append(megaSvelte, fmt.Sprintf("    const x%d = %d;", i, i))
+	}
+	megaSvelte = append(megaSvelte, `    return a + b + c + r.source;`, `  }`, `</script>`)
+
+	megaFindings := filterFindingsByRule(Scan(&gitdiff.DiffResult{AddedLines: makeAddedLines("src/MegaLit.svelte", 1, megaSvelte)}), "SLOP-MEGA-FUNC")
+	if len(megaFindings) != 1 || megaFindings[0].Line != 2 {
+		t.Fatalf("expected 1 SLOP-MEGA-FUNC at src/MegaLit.svelte:2, got %+v", megaFindings)
+	}
+}

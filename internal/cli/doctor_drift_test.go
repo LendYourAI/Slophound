@@ -215,18 +215,12 @@ func TestDoctorClaudeHookFastDriftWarning(t *testing.T) {
 		t.Fatalf("expected claude_hook_drift warning with hook install --claude hint, got %+v", rep.Checks)
 	}
 
-	// Upgraded PostToolUse running "slophound check --dirty --fast" clears the drift warning.
-	fastSettings := `{
-  "hooks": {
-    "PostToolUse": [
-      {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "slophound check --dirty --fast"}]}
-    ],
-    "Stop": [
-      {"hooks": [{"type": "command", "command": "slophound check --dirty"}]}
-    ]
-  }
-}`
-	writeFileCLI(t, repo, ".claude/settings.json", fastSettings)
+	// Running `slophound hook install --claude` upgrades legacy PostToolUse and clears the drift warning.
+	out.Reset()
+	errBuf.Reset()
+	if code := app.Run([]string{"hook", "install", "--claude", "--repo-dir", repo}); code != 0 {
+		t.Fatalf("hook install --claude code = %d, want 0 (err=%s)", code, errBuf.String())
+	}
 	out.Reset()
 	errBuf.Reset()
 	if code := app.Run([]string{"doctor", "--repo-dir", repo, "--format", "json"}); code != 0 {
@@ -237,7 +231,7 @@ func TestDoctorClaudeHookFastDriftWarning(t *testing.T) {
 	}
 	for _, c := range rep.Checks {
 		if c.Name == "claude_hook_drift" {
-			t.Fatalf("expected no claude_hook_drift when --fast is configured, got %+v", c)
+			t.Fatalf("expected no claude_hook_drift after hook install --claude, got %+v", c)
 		}
 	}
 }

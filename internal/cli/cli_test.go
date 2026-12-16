@@ -471,6 +471,9 @@ func TestCLIMCPServerAndDoctorChecks(t *testing.T) {
 		if c.Status == "ok" {
 			seenOK[c.Name] = true
 		}
+		if c.Name == "claude_hook_drift" {
+			t.Fatalf("unexpected claude_hook_drift warning after fresh hook install --claude: %+v", c)
+		}
 	}
 	if !seenOK["claude_hooks"] || !seenOK["mcp_config"] {
 		t.Fatalf("expected claude_hooks and mcp_config ok after install, got %+v", rep.Checks)

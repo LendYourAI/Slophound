@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "slophound check --dirty --fast"
+            "command": "slophound check --dirty"
           }
         ]
       }

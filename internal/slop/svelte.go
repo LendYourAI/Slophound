@@ -3,6 +3,7 @@ package slop
 import (
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/LendYourAI/slophound/internal/gitdiff"
 )
@@ -30,6 +31,13 @@ const (
 	svelteStyleTag
 	svelteStyleBody
 )
+
+type svelteScriptLex struct {
+	inBlockComment bool
+	quote          byte
+	escaped        bool
+	templateStack  []int
+}
 
 func collectProdCodeLines(lines []gitdiff.AddedLine, repoDir string, dupMode bool) []codeLine {
 	var out []codeLine
@@ -152,13 +160,16 @@ func parseSvelteLines(rawLines []string, blockOffset int) map[int]svelteLineInfo
 	out := make(map[int]svelteLineInfo)
 	state := svelteTop
 	var tagQuote byte
+	var jsLex svelteScriptLex
 	blockID := blockOffset
 
 	for idx, raw := range rawLines {
 		line := strings.TrimRight(raw, "\r")
-		lowLine := strings.ToLower(line)
 		startedInScript := state == svelteScriptBody
 		var buf strings.Builder
+		inLineComment := false
+		lastSig := byte(0)
+		lastCodePos := -1
 
 		for i := 0; i < len(line); {
 			switch state {
@@ -191,6 +202,7 @@ func parseSvelteLines(rawLines []string, blockOffset int) map[int]svelteLineInfo
 				if c == '>' {
 					if state == svelteScriptTag {
 						blockID++
+						jsLex = svelteScriptLex{}
 						state = svelteScriptBody
 					} else {
 						state = svelteStyleBody
@@ -200,15 +212,14 @@ func parseSvelteLines(rawLines []string, blockOffset int) map[int]svelteLineInfo
 				}
 				i++
 			case svelteScriptBody:
-				if endIdx, ok := matchSvelteCloseTag(lowLine, i, "</script"); ok {
+				step, closed := jsLex.stepScriptChar(line, i, &buf, &inLineComment, &lastSig, &lastCodePos)
+				i += step
+				if closed {
+					jsLex = svelteScriptLex{}
 					state = svelteTop
-					i = endIdx
-					continue
 				}
-				buf.WriteByte(line[i])
-				i++
 			case svelteStyleBody:
-				if endIdx, ok := matchSvelteCloseTag(lowLine, i, "</style"); ok {
+				if endIdx, ok := matchSvelteCloseTag(line, i, "</style"); ok {
 					state = svelteTop
 					i = endIdx
 					continue
@@ -220,13 +231,13 @@ func parseSvelteLines(rawLines []string, blockOffset int) map[int]svelteLineInfo
 					i += 4
 					continue
 				}
-				if matchSvelteOpenTag(lowLine, i, "<script") {
+				if matchSvelteOpenTag(line, i, "<script") {
 					state = svelteScriptTag
 					tagQuote = 0
 					i += len("<script")
 					continue
 				}
-				if matchSvelteOpenTag(lowLine, i, "<style") {
+				if matchSvelteOpenTag(line, i, "<style") {
 					state = svelteStyleTag
 					tagQuote = 0
 					i += len("<style")
@@ -234,6 +245,13 @@ func parseSvelteLines(rawLines []string, blockOffset int) map[int]svelteLineInfo
 				}
 				i++
 			}
+		}
+
+		if state == svelteScriptBody {
+			if jsLex.quote != 0 && !jsLex.escaped {
+				jsLex.quote = 0
+			}
+			jsLex.escaped = false
 		}
 
 		extracted := buf.String()
@@ -248,27 +266,175 @@ func parseSvelteLines(rawLines []string, blockOffset int) map[int]svelteLineInfo
 	return out
 }
 
-func matchSvelteOpenTag(lowLine string, i int, prefix string) bool {
-	if !strings.HasPrefix(lowLine[i:], prefix) {
+func (l *svelteScriptLex) stepScriptChar(line string, i int, buf *strings.Builder, inLineComment *bool, lastSig *byte, lastCodePos *int) (step int, closed bool) {
+	c := line[i]
+	if *inLineComment {
+		buf.WriteByte(c)
+		return 1, false
+	}
+	if l.inBlockComment {
+		if c == '*' && i+1 < len(line) && line[i+1] == '/' {
+			l.inBlockComment = false
+			buf.WriteString("*/")
+			return 2, false
+		}
+		buf.WriteByte(c)
+		return 1, false
+	}
+	if l.quote != 0 {
+		buf.WriteByte(c)
+		if l.escaped {
+			l.escaped = false
+			return 1, false
+		}
+		if c == '\\' {
+			l.escaped = true
+			return 1, false
+		}
+		if c == l.quote {
+			l.quote = 0
+		}
+		return 1, false
+	}
+	if len(l.templateStack) > 0 && l.templateStack[len(l.templateStack)-1] == 0 {
+		buf.WriteByte(c)
+		if l.escaped {
+			l.escaped = false
+			return 1, false
+		}
+		if c == '\\' {
+			l.escaped = true
+			return 1, false
+		}
+		if c == '$' && i+1 < len(line) && line[i+1] == '{' {
+			l.templateStack[len(l.templateStack)-1] = 1
+			buf.WriteByte('{')
+			*lastSig = '{'
+			*lastCodePos = i + 1
+			return 2, false
+		}
+		if c == '`' {
+			l.templateStack = l.templateStack[:len(l.templateStack)-1]
+			*lastSig = '`'
+			*lastCodePos = i
+		}
+		return 1, false
+	}
+
+	if endIdx, ok := matchSvelteCloseTag(line, i, "</script"); ok {
+		return endIdx - i, true
+	}
+	if c == '/' && i+1 < len(line) && line[i+1] == '/' {
+		*inLineComment = true
+		buf.WriteString("//")
+		return 2, false
+	}
+	if c == '/' && i+1 < len(line) && line[i+1] == '*' {
+		l.inBlockComment = true
+		buf.WriteString("/*")
+		return 2, false
+	}
+	if c == '/' && (canStartRegex(*lastSig) || endsWithRegexKeyword(line, *lastCodePos)) {
+		if endRegex, ok := scanJSRegexEnd(line, i); ok {
+			buf.WriteString(line[i:endRegex])
+			*lastSig = '/'
+			*lastCodePos = endRegex - 1
+			return endRegex - i, false
+		}
+	}
+	if c == '\'' || c == '"' {
+		l.quote = c
+		l.escaped = false
+		buf.WriteByte(c)
+		*lastSig = c
+		*lastCodePos = i
+		return 1, false
+	}
+	if c == '`' {
+		l.templateStack = append(l.templateStack, 0)
+		l.escaped = false
+		buf.WriteByte(c)
+		*lastSig = c
+		*lastCodePos = i
+		return 1, false
+	}
+	if len(l.templateStack) > 0 && l.templateStack[len(l.templateStack)-1] > 0 {
+		if c == '{' {
+			l.templateStack[len(l.templateStack)-1]++
+		} else if c == '}' {
+			l.templateStack[len(l.templateStack)-1]--
+			if l.templateStack[len(l.templateStack)-1] == 0 {
+				buf.WriteByte(c)
+				*lastSig = c
+				*lastCodePos = i
+				return 1, false
+			}
+		}
+	}
+
+	buf.WriteByte(c)
+	if !unicode.IsSpace(rune(c)) {
+		*lastSig = c
+		*lastCodePos = i
+	}
+	return 1, false
+}
+
+func endsWithRegexKeyword(line string, lastCodePos int) bool {
+	if lastCodePos < 0 || lastCodePos >= len(line) {
 		return false
 	}
-	next := i + len(prefix)
-	if next >= len(lowLine) {
+	end := lastCodePos + 1
+	start := lastCodePos
+	for start >= 0 && isIdentChar(line[start]) {
+		start--
+	}
+	word := line[start+1 : end]
+	switch word {
+	case "return", "throw", "case", "else", "do", "typeof", "void", "delete", "await", "yield", "in", "of", "new":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasASCIIFoldPrefix(line string, idx int, lowerPrefix string) bool {
+	if idx+len(lowerPrefix) > len(line) {
+		return false
+	}
+	for k := 0; k < len(lowerPrefix); k++ {
+		b := line[idx+k]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if b != lowerPrefix[k] {
+			return false
+		}
+	}
+	return true
+}
+
+func matchSvelteOpenTag(line string, i int, lowerPrefix string) bool {
+	if !hasASCIIFoldPrefix(line, i, lowerPrefix) {
+		return false
+	}
+	next := i + len(lowerPrefix)
+	if next >= len(line) {
 		return true
 	}
-	c := lowLine[next]
+	c := line[next]
 	return c == '>' || c == '/' || c == ' ' || c == '\t'
 }
 
-func matchSvelteCloseTag(lowLine string, i int, prefix string) (int, bool) {
-	if !strings.HasPrefix(lowLine[i:], prefix) {
+func matchSvelteCloseTag(line string, i int, lowerPrefix string) (int, bool) {
+	if !hasASCIIFoldPrefix(line, i, lowerPrefix) {
 		return 0, false
 	}
-	j := i + len(prefix)
-	for j < len(lowLine) && (lowLine[j] == ' ' || lowLine[j] == '\t') {
+	j := i + len(lowerPrefix)
+	for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
 		j++
 	}
-	if j < len(lowLine) && lowLine[j] == '>' {
+	if j < len(line) && line[j] == '>' {
 		return j + 1, true
 	}
 	return 0, false
