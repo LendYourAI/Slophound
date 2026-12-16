@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 )
 
 type workflowMCPMockRunner struct {
+	mu             sync.Mutex
 	calls          []string
 	prReviews      string
 	trackedComment string
@@ -23,6 +25,8 @@ func (m *workflowMCPMockRunner) Run(dir string, stdin []byte, name string, args 
 		return board.ExecRunner{}.Run(dir, stdin, name, args...)
 	}
 	joined := name + " " + strings.Join(args, " ")
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.calls = append(m.calls, joined)
 	switch {
 	case strings.Contains(joined, "gh api user"):
