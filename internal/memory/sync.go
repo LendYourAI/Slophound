@@ -86,11 +86,11 @@ func buildManagedMemoryBlock(cards []Card, maxTokens int) string {
 
 	var b strings.Builder
 	b.WriteString(MemoryMarkerBegin + "\n")
-	b.WriteString("## Shared Project Memory\n")
+	b.WriteString("## Shared Project Memory & Token-Efficient Context\n")
 	b.WriteString("- Canonical memory store: `.slophound/memory/`")
 	fmt.Fprintf(&b, " (%d cards, %d stale). Never duplicate rules across tool-specific files.\n", len(cards), staleCount)
-	b.WriteString("- Query scoped memory first: `slophound memory for-paths <path>` or `slophound memory list`.\n")
-	b.WriteString("- Propose or refresh cards with `slophound memory propose` and `slophound memory verify <id>`.\n")
+	b.WriteString("- Before reading files, call `context_compile` / `memory_for_paths` (MCP) or `slophound context --paths <glob>` / `slophound memory for-paths <path>`.\n")
+	b.WriteString("- Run tests/builds via `run_compressed` (MCP) or `slophound run -- <cmd>` to avoid log bloat.\n")
 
 	for _, inv := range globalInvariants {
 		line := fmt.Sprintf("- Global invariant `%s`: %s\n", inv.ID, sanitizeSingleLine(inv.Title))

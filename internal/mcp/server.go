@@ -24,8 +24,13 @@ type ToolHandlers struct {
 	ReviewGate  func(args json.RawMessage, workDir string) (string, bool, error)
 	PlanCheck   func(args json.RawMessage, workDir string) (string, bool, error)
 	PlanPreview func(args json.RawMessage, workDir string) (string, bool, error)
-	Explain     func(args json.RawMessage, workDir string) (string, bool, error)
-	Audit       func(args json.RawMessage, workDir string) (string, bool, error)
+	Explain        func(args json.RawMessage, workDir string) (string, bool, error)
+	Audit          func(args json.RawMessage, workDir string) (string, bool, error)
+	MemoryForPaths func(args json.RawMessage, workDir string) (string, bool, error)
+	MemoryPropose  func(args json.RawMessage, workDir string) (string, bool, error)
+	MemoryStale    func(args json.RawMessage, workDir string) (string, bool, error)
+	ContextCompile func(args json.RawMessage, workDir string) (string, bool, error)
+	RunCompressed  func(args json.RawMessage, workDir string) (string, bool, error)
 }
 
 // Config configures the stdio JSON-RPC 2.0 MCP server.
@@ -332,6 +337,16 @@ func dispatchToolCall(name string, args json.RawMessage, cfg Config) (string, bo
 		handler = cfg.Handlers.Explain
 	case "slophound_audit":
 		handler = cfg.Handlers.Audit
+	case "memory_for_paths":
+		handler = cfg.Handlers.MemoryForPaths
+	case "memory_propose":
+		handler = cfg.Handlers.MemoryPropose
+	case "memory_stale":
+		handler = cfg.Handlers.MemoryStale
+	case "context_compile":
+		handler = cfg.Handlers.ContextCompile
+	case "run_compressed":
+		handler = cfg.Handlers.RunCompressed
 	default:
 		return "", false, fmt.Errorf("unknown tool %q", name)
 	}
