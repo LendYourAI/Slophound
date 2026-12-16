@@ -334,7 +334,10 @@ func resolveDiffSpec(repoDir string, opts Options) (diffArgs []string, treeRef s
 			return nil, "", "", fmt.Errorf("gitdiff: invalid --head ref: %s", headRef)
 		}
 
-		expr := buildRangeSpec(repoDir, opts.BaseRef, headRef)
+		expr, err := buildRangeSpec(repoDir, opts.BaseRef, headRef)
+		if err != nil {
+			return nil, "", "", err
+		}
 		return []string{expr}, headRef, "range:" + expr, nil
 	}
 

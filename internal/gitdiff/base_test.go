@@ -1,7 +1,9 @@
 package gitdiff
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -254,6 +256,143 @@ func TestResolveDiffSpecStackedBranches(t *testing.T) {
 		}
 		if resSelfUp.DiffSpec != "range:feat/mid...HEAD" {
 			t.Fatalf("same-branch upstream DiffSpec = %q, want range:feat/mid...HEAD", resSelfUp.DiffSpec)
+		}
+	})
+
+	t.Run("advancing_origin_main_preserves_stacked_parent", func(t *testing.T) {
+		dir, _ := initTestRepoWithOrigin(t)
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/a")
+		commitFile(t, dir, "src/a.go", "package src\nvar A = 1\n", "feat: a")
+		runGitMust(t, dir, "push", "-q", "origin", "feat/a")
+
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/b")
+		commitFile(t, dir, "src/b.go", "package src\nvar B = 1\n", "feat: b")
+
+		// Advance main by 2 commits after feat/a branched.
+		runGitMust(t, dir, "checkout", "-q", "main")
+		commitFile(t, dir, "src/m1.go", "package src\nvar M1 = 1\n", "chore: m1")
+		commitFile(t, dir, "src/m2.go", "package src\nvar M2 = 2\n", "chore: m2")
+		runGitMust(t, dir, "push", "-q", "origin", "main")
+
+		runGitMust(t, dir, "checkout", "-q", "feat/b")
+		res, err := Inspect(Options{RepoDir: dir})
+		if err != nil {
+			t.Fatalf("Inspect after advancing origin/main: %v", err)
+		}
+		if res.DiffSpec != "range:origin/feat/a...HEAD" {
+			t.Fatalf("DiffSpec = %q, want range:origin/feat/a...HEAD", res.DiffSpec)
+		}
+		if paths := entryPathSet(res); !paths["src/b.go"] || paths["src/a.go"] {
+			t.Fatalf("expected only src/b.go, got %+v", res.Entries)
+		}
+	})
+
+	t.Run("detached_head_detects_stacked_parent", func(t *testing.T) {
+		dir, _ := initTestRepoWithOrigin(t)
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/parent")
+		commitFile(t, dir, "src/parent.go", "package src\nvar P = 1\n", "feat: parent")
+		runGitMust(t, dir, "push", "-q", "origin", "feat/parent")
+
+		runGitMust(t, dir, "checkout", "-q", "--detach")
+		commitFile(t, dir, "src/detached.go", "package src\nvar D = 1\n", "feat: detached")
+
+		res, err := Inspect(Options{RepoDir: dir})
+		if err != nil {
+			t.Fatalf("Inspect detached HEAD: %v", err)
+		}
+		if res.DiffSpec != "range:origin/feat/parent...HEAD" {
+			t.Fatalf("detached DiffSpec = %q, want range:origin/feat/parent...HEAD", res.DiffSpec)
+		}
+		if paths := entryPathSet(res); !paths["src/detached.go"] || paths["src/parent.go"] {
+			t.Fatalf("expected only src/detached.go, got %+v", res.Entries)
+		}
+	})
+
+	t.Run("explicit_base_and_range_override_slophound_base", func(t *testing.T) {
+		dir, _ := initTestRepoWithOrigin(t)
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/a")
+		commitFile(t, dir, "src/a.go", "package src\nvar A = 1\n", "feat: a")
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/b")
+		commitFile(t, dir, "src/b.go", "package src\nvar B = 1\n", "feat: b")
+
+		// Even with an invalid SLOPHOUND_BASE set, explicit --base and --range take precedence.
+		t.Setenv("SLOPHOUND_BASE", "--exec=evil")
+
+		resBase, err := Inspect(Options{RepoDir: dir, BaseRef: "origin/main", HeadRef: "HEAD"})
+		if err != nil {
+			t.Fatalf("Inspect explicit --base: %v", err)
+		}
+		if resBase.DiffSpec != "range:origin/main...HEAD" {
+			t.Fatalf("DiffSpec = %q, want range:origin/main...HEAD", resBase.DiffSpec)
+		}
+
+		resRange, err := Inspect(Options{RepoDir: dir, RangeSpec: "feat/a..HEAD"})
+		if err != nil {
+			t.Fatalf("Inspect explicit --range: %v", err)
+		}
+		if resRange.DiffSpec != "range:feat/a..HEAD" {
+			t.Fatalf("DiffSpec = %q, want range:feat/a..HEAD", resRange.DiffSpec)
+		}
+	})
+
+	t.Run("head_other_branch_when_cur_branch_differs", func(t *testing.T) {
+		dir, _ := initTestRepoWithOrigin(t)
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/parent")
+		commitFile(t, dir, "src/parent.go", "package src\nvar P = 1\n", "feat: parent")
+
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/other")
+		commitFile(t, dir, "src/other.go", "package src\nvar O = 1\n", "feat: other")
+
+		// Switch back to main so curBranch != feat/other.
+		runGitMust(t, dir, "checkout", "-q", "main")
+		res, err := Inspect(Options{RepoDir: dir, HeadRef: "feat/other"})
+		if err != nil {
+			t.Fatalf("Inspect(--head feat/other): %v", err)
+		}
+		if res.DiffSpec != "range:feat/parent...feat/other" {
+			t.Fatalf("DiffSpec = %q, want range:feat/parent...feat/other", res.DiffSpec)
+		}
+		if paths := entryPathSet(res); !paths["src/other.go"] || paths["src/parent.go"] {
+			t.Fatalf("expected only src/other.go, got %+v", res.Entries)
+		}
+	})
+
+	t.Run("leading_dash_ancestor_branch_skipped_without_injection", func(t *testing.T) {
+		if short, _, ok := parseStackedRefName("refs/heads/--output=injected.txt"); ok {
+			t.Fatalf("parseStackedRefName accepted leading-dash ref %q", short)
+		}
+
+		dir, _ := initTestRepoWithOrigin(t)
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/parent")
+		commitFile(t, dir, "src/dash.go", "package src\nvar Dash = 1\n", "feat: parent")
+		dashSHA := runGitMust(t, dir, "rev-parse", "HEAD")
+
+		// Even if a leading-dash ref file exists under .git/refs/heads/, Inspect skips it safely.
+		if err := os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "--output=injected.txt"), []byte(dashSHA+"\n"), 0o644); err != nil {
+			t.Fatalf("write ref file: %v", err)
+		}
+
+		runGitMust(t, dir, "checkout", "-q", "-b", "feat/after-dash")
+		commitFile(t, dir, "src/after.go", "package src\nvar After = 1\n", "feat: after")
+
+		res, err := Inspect(Options{RepoDir: dir})
+		if err != nil {
+			t.Fatalf("Inspect with leading-dash ancestor: %v", err)
+		}
+		if res.DiffSpec != "range:feat/parent...HEAD" {
+			t.Fatalf("DiffSpec = %q, want range:feat/parent...HEAD (dash ref skipped)", res.DiffSpec)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "injected.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("leading-dash ancestor injected --output=injected.txt")
+		}
+
+		// Leading-dash branch config must also fail closed without injection.
+		runGitMust(t, dir, "config", "branch.feat/after-dash.slophound-base", "--output=injected.txt")
+		if _, err := Inspect(Options{RepoDir: dir}); err == nil {
+			t.Fatalf("expected error for leading-dash slophound-base config")
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "injected.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("leading-dash slophound-base config injected --output=injected.txt")
 		}
 	})
 }

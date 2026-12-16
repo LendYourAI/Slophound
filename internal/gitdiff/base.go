@@ -13,11 +13,21 @@ type stackedCandidate struct {
 	dist     int
 }
 
-func buildRangeSpec(repoDir, baseRef, headRef string) string {
-	if _, err := runGit(repoDir, "merge-base", "--", baseRef, headRef); err == nil {
-		return baseRef + "..." + headRef
+func buildRangeSpec(repoDir, baseRef, headRef string) (string, error) {
+	if err := validateRefArg(baseRef, "base"); err != nil {
+		return "", err
 	}
-	return baseRef + ".." + headRef
+	if err := validateRefArg(headRef, "head"); err != nil {
+		return "", err
+	}
+	expr := baseRef + ".." + headRef
+	if _, err := runGit(repoDir, "merge-base", "--", baseRef, headRef); err == nil {
+		expr = baseRef + "..." + headRef
+	}
+	if err := validateRefArg(expr, "range"); err != nil {
+		return "", err
+	}
+	return expr, nil
 }
 
 func resolveAutoDiffSpec(repoDir, headRef string) ([]string, string, string, error) {
@@ -46,7 +56,10 @@ func resolveAutoDiffSpec(repoDir, headRef string) ([]string, string, string, err
 		if headTarget == "" {
 			return nil, "", "", fmt.Errorf("gitdiff: invalid --head ref: HEAD")
 		}
-		expr := buildRangeSpec(repoDir, envBase, headTarget)
+		expr, err := buildRangeSpec(repoDir, envBase, headTarget)
+		if err != nil {
+			return nil, "", "", err
+		}
 		return []string{expr}, headTarget, "range:" + expr, nil
 	}
 
@@ -95,7 +108,7 @@ func resolveCurrentBranch(repoDir, headTarget string) string {
 			return ""
 		}
 		b := strings.TrimSpace(string(out))
-		if b == "" || b == "HEAD" {
+		if b == "" || b == "HEAD" || validateRefArg(b, "HEAD") != nil {
 			return ""
 		}
 		return b
@@ -122,13 +135,20 @@ func resolveExplicitBranchBase(repoDir, curBranch, headTarget string) (string, e
 			return "", err
 		}
 		if cand := resolveMergeBaseCandidate(repoDir, val, headTarget); cand != "" {
-			return cand + "..." + headTarget, nil
+			expr, bErr := buildRangeSpec(repoDir, cand, headTarget)
+			if bErr != nil {
+				return "", bErr
+			}
+			return expr, nil
 		}
 	}
 
 	upQuery := "@{upstream}"
 	if headTarget != "HEAD" {
 		upQuery = curBranch + "@{upstream}"
+	}
+	if err := validateRefArg(upQuery, "upstream-query"); err != nil {
+		return "", err
 	}
 	out, err := runGit(repoDir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", upQuery)
 	if err != nil {
@@ -145,7 +165,11 @@ func resolveExplicitBranchBase(repoDir, curBranch, headTarget string) (string, e
 		return "", nil
 	}
 	if cand := resolveMergeBaseCandidate(repoDir, up, headTarget); cand != "" {
-		return cand + "..." + headTarget, nil
+		expr, bErr := buildRangeSpec(repoDir, cand, headTarget)
+		if bErr != nil {
+			return "", bErr
+		}
+		return expr, nil
 	}
 	return "", nil
 }
@@ -226,7 +250,8 @@ func resolveNearestStackedBase(repoDir, curBranch, headTarget, headSHA, trunkRef
 			continue
 		}
 		if trunkSHA != "" {
-			if _, ancErr := runGit(repoDir, "merge-base", "--is-ancestor", "--", trunkSHA, candSHA); ancErr != nil {
+			// Skip branches already merged into trunk (handles advancing main without dropping unmerged parent stacks).
+			if _, ancErr := runGit(repoDir, "merge-base", "--is-ancestor", "--", candSHA, trunkSHA); ancErr == nil {
 				continue
 			}
 		}
@@ -249,18 +274,33 @@ func resolveNearestStackedBase(repoDir, curBranch, headTarget, headSHA, trunkRef
 	if !hasBest {
 		return ""
 	}
-	return best.shortRef + "..." + headTarget
+	expr, err := buildRangeSpec(repoDir, best.shortRef, headTarget)
+	if err != nil {
+		return ""
+	}
+	return expr
 }
 
 func parseStackedRefName(fullRef string) (shortRef string, isOrigin bool, ok bool) {
 	if fullRef == "" || fullRef == "refs/remotes/origin" || fullRef == "refs/remotes/origin/HEAD" {
 		return "", false, false
 	}
+	if validateRefArg(fullRef, "stacked-ref") != nil {
+		return "", false, false
+	}
 	if strings.HasPrefix(fullRef, "refs/remotes/origin/") {
-		return "origin/" + strings.TrimPrefix(fullRef, "refs/remotes/origin/"), true, true
+		short := "origin/" + strings.TrimPrefix(fullRef, "refs/remotes/origin/")
+		if validateRefArg(short, "stacked-base") != nil {
+			return "", false, false
+		}
+		return short, true, true
 	}
 	if strings.HasPrefix(fullRef, "refs/heads/") {
-		return strings.TrimPrefix(fullRef, "refs/heads/"), false, true
+		short := strings.TrimPrefix(fullRef, "refs/heads/")
+		if validateRefArg(short, "stacked-base") != nil {
+			return "", false, false
+		}
+		return short, false, true
 	}
 	return "", false, false
 }
@@ -292,17 +332,18 @@ func isBetterStackedCandidate(a, b stackedCandidate) bool {
 }
 
 func resolveTrunkFallback(repoDir, headTarget, headSHA string, explicitHead bool, originHeadRef string) ([]string, string, string, error) {
-	candidates := []string{"origin/main", "main", "origin/master", "master"}
-	if originHeadRef != "" {
-		dup := false
-		for _, c := range candidates {
-			if c == originHeadRef {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			candidates = append(candidates, originHeadRef)
+	rawCandidates := make([]string, 0, 5)
+	if originHeadRef != "" && validateRefArg(originHeadRef, "origin/HEAD") == nil {
+		rawCandidates = append(rawCandidates, originHeadRef)
+	}
+	rawCandidates = append(rawCandidates, "origin/main", "main", "origin/master", "master")
+
+	seen := make(map[string]bool, len(rawCandidates))
+	candidates := make([]string, 0, len(rawCandidates))
+	for _, c := range rawCandidates {
+		if !seen[c] {
+			seen[c] = true
+			candidates = append(candidates, c)
 		}
 	}
 
@@ -315,11 +356,17 @@ func resolveTrunkFallback(repoDir, headTarget, headSHA string, explicitHead bool
 			continue
 		}
 		if _, mbErr := runGit(repoDir, "merge-base", "--", cand, headTarget); mbErr == nil {
-			expr := cand + "..." + headTarget
+			expr, err := buildRangeSpec(repoDir, cand, headTarget)
+			if err != nil {
+				return nil, "", "", err
+			}
 			return []string{expr}, headTarget, "range:" + expr, nil
 		}
 		if explicitHead {
-			expr := cand + ".." + headTarget
+			expr, err := buildRangeSpec(repoDir, cand, headTarget)
+			if err != nil {
+				return nil, "", "", err
+			}
 			return []string{expr}, headTarget, "range:" + expr, nil
 		}
 	}
