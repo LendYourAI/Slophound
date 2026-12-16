@@ -58,11 +58,17 @@ func TestConfineRoot(t *testing.T) {
 		t.Fatalf("expected error for missing root")
 	}
 
-	// Symlinked root rejected.
+	// Symlinked root rejected (with and without trailing separator).
 	symRoot := filepath.Join(base, "sym-repo")
 	mustSymlinkOrSkip(t, valid, symRoot)
 	if _, _, err := ConfineRoot(symRoot); err == nil {
 		t.Fatalf("expected error for symlinked root")
+	}
+	if _, _, err := ConfineRoot(symRoot + string(os.PathSeparator)); err == nil {
+		t.Fatalf("expected error for symlinked root with trailing separator")
+	}
+	if cleanedDir, _, err := ConfineRoot(valid + string(os.PathSeparator)); err != nil || cleanedDir != valid {
+		t.Fatalf("ConfineRoot with trailing separator = (%q, %v), want (%q, nil)", cleanedDir, err, valid)
 	}
 }
 
@@ -106,11 +112,14 @@ func TestConfineDir(t *testing.T) {
 		t.Fatalf("created dir missing or not dir: %v", statErr)
 	}
 
-	// Invalid segments rejected.
+	// Invalid segments rejected, including after missing prefix segments when create=false.
 	for _, seg := range []string{"", ".", "..", "a/b", `a\b`} {
 		if _, _, err := ConfineDir(repo, []string{seg}, false); err == nil {
 			t.Fatalf("expected error for invalid segment %q", seg)
 		}
+	}
+	if _, _, err := ConfineDir(repo, []string{"missing", ".."}, false); err == nil {
+		t.Fatalf("expected error for '..' following missing segment with create=false")
 	}
 
 	// File in directory path rejected.
@@ -287,11 +296,14 @@ func TestConfineJoinedFile(t *testing.T) {
 		t.Fatalf("expected parent dir created, got %v", statErr)
 	}
 
-	// Reject bad leaf names and directory leaf.
-	for _, leaf := range []string{"", ".", "..", "a/b", "a..b"} {
+	// Reject bad leaf names, trailing traversal after missing segments, and directory leaf.
+	for _, leaf := range []string{"", "   ", ".", "..", "a/b", "a..b"} {
 		if _, err := ConfineJoinedFile(repo, []string{".slophound", "logs"}, leaf, false); err == nil {
 			t.Fatalf("expected error for bad leaf %q", leaf)
 		}
+	}
+	if _, err := ConfineJoinedFile(repo, []string{"missing", "..", "..", "outside"}, "secret.txt", false); err == nil {
+		t.Fatalf("expected error for traversal segments after missing segment")
 	}
 	dirLeaf := filepath.Join(repo, ".slophound", "logs", "subdir")
 	if err := os.MkdirAll(dirLeaf, 0o755); err != nil {

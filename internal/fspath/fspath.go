@@ -14,6 +14,8 @@ func ConfineRoot(repoDir string) (dir string, rootReal string, err error) {
 	dir = strings.TrimSpace(repoDir)
 	if dir == "" {
 		dir = "."
+	} else {
+		dir = filepath.Clean(dir)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -60,13 +62,25 @@ func ConfineDir(repoDir string, relSegments []string, create bool) (dirPath stri
 	return confineDirFromRoot(dir, rootReal, relSegments, create)
 }
 
-func confineDirFromRoot(dir, rootReal string, relSegments []string, create bool) (string, bool, error) {
-	cur := dir
+func validateRelSegments(relSegments []string) ([]string, error) {
+	cleaned := make([]string, 0, len(relSegments))
 	for _, rawSeg := range relSegments {
 		seg := strings.TrimSpace(rawSeg)
-		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `/\`) {
-			return "", false, fmt.Errorf("invalid directory segment %q", rawSeg)
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, 0) || strings.ContainsAny(seg, `/\`) || filepath.VolumeName(seg) != "" {
+			return nil, fmt.Errorf("invalid directory segment %q", rawSeg)
 		}
+		cleaned = append(cleaned, seg)
+	}
+	return cleaned, nil
+}
+
+func confineDirFromRoot(dir, rootReal string, relSegments []string, create bool) (string, bool, error) {
+	segs, err := validateRelSegments(relSegments)
+	if err != nil {
+		return "", false, err
+	}
+	cur := dir
+	for _, seg := range segs {
 		cur = filepath.Join(cur, seg)
 		info, lErr := os.Lstat(cur)
 		if os.IsNotExist(lErr) {
@@ -192,19 +206,25 @@ func ConfineOutputFile(repoDir, outPath string) (string, error) {
 // parent directories when createParent is true, and rejecting symlinks,
 // directories, and root escapes.
 func ConfineJoinedFile(repoDir string, relSegments []string, leaf string, createParent bool) (string, error) {
-	if leaf == "" || leaf == "." || strings.ContainsAny(leaf, `/\`) || strings.Contains(leaf, "..") || filepath.VolumeName(leaf) != "" {
+	if strings.TrimSpace(leaf) == "" || leaf == "." || strings.ContainsRune(leaf, 0) || strings.ContainsAny(leaf, `/\`) || strings.Contains(leaf, "..") || filepath.VolumeName(leaf) != "" {
 		return "", fmt.Errorf("invalid filename %q", leaf)
+	}
+	segs, err := validateRelSegments(relSegments)
+	if err != nil {
+		return "", err
 	}
 	dir, rootReal, err := ConfineRoot(repoDir)
 	if err != nil {
 		return "", err
 	}
-	parentDir, exists, err := confineDirFromRoot(dir, rootReal, relSegments, createParent)
+	parentDir, exists, err := confineDirFromRoot(dir, rootReal, segs, createParent)
 	if err != nil {
 		return "", err
 	}
 	if !exists {
-		parts := append([]string{dir}, relSegments...)
+		parts := make([]string, 0, len(segs)+2)
+		parts = append(parts, dir)
+		parts = append(parts, segs...)
 		parts = append(parts, leaf)
 		return filepath.Join(parts...), nil
 	}
