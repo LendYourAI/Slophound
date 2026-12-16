@@ -114,6 +114,68 @@ func Sub(a, b int) int {
 	}
 }
 
+func TestDiffCoverageNonExecutableDiffAndWindowsPaths(t *testing.T) {
+	repo := initPrePRGitRepo(t)
+
+	// Comment + type-only additions at top of pkg/calc.go (lines 1-4), leaving executable lines 6-8 untouched.
+	writeRepoText(t, filepath.Join(repo, "pkg", "calc.go"), `// Package pkg provides math helpers.
+package pkg
+
+type Pair struct{ A, B int }
+
+func Add(a, b int) int {
+	return a + b
+}
+`)
+	writeRepoText(t, filepath.Join(repo, "web", "app.ts"), "export const v = 1\n")
+	runGitCLI(t, repo, "add", "-A")
+	runGitCLI(t, repo, "commit", "-q", "-m", "docs: comment and type only")
+
+	// Even with 0 hits on existing lines 6-8, comment/type-only diff lines must not false-fail diffcov.
+	covWin := "mode: set\npkg\\calc.go:6.22,8.2 1 0\n"
+	writeRepoText(t, filepath.Join(repo, "cov-nonexec.out"), covWin)
+	rep, code, err := analyzeDiffCoverage(repo, "main", "HEAD", "cov-nonexec.out", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if code != 0 || !rep.OK || len(rep.Files) != 0 {
+		t.Fatalf("expected non-executable diff to pass with 0 flagged files, got code=%d rep=%+v", code, rep)
+	}
+
+	// Windows backslash paths in both coverprofile and LCOV map cleanly to repo-relative forward-slash paths.
+	writeRepoText(t, filepath.Join(repo, "pkg", "calc.go"), `// Package pkg provides math helpers.
+package pkg
+
+type Pair struct{ A, B int }
+
+func Add(a, b int) int {
+	return a + b
+}
+
+func Neg(a int) int {
+	return -a
+}
+`)
+	runGitCLI(t, repo, "add", "--", "pkg/calc.go")
+	runGitCLI(t, repo, "commit", "-q", "-m", "feat: add Neg")
+
+	covBackslash := "mode: set\ngithub.com/acme/demo\\pkg\\calc.go:10.20,12.2 1 0\n"
+	writeRepoText(t, filepath.Join(repo, "cov-win.out"), covBackslash)
+	lcovBackslash := "SF:web\\app.ts\nDA:1,1\nend_of_record\n"
+	writeRepoText(t, filepath.Join(repo, "lcov-win.info"), lcovBackslash)
+
+	rep, code, err = analyzeDiffCoverage(repo, "main", "HEAD", "cov-win.out", "lcov-win.info")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if code != 1 || rep.OK || len(rep.FlaggedFiles) != 1 || rep.FlaggedFiles[0] != "pkg/calc.go" {
+		t.Fatalf("expected pkg/calc.go flagged and web/app.ts passing via backslash normalization, got code=%d rep=%+v", code, rep)
+	}
+	if rep.CoveredLines != 1 || rep.UncoveredLines != 3 {
+		t.Fatalf("expected covered=1 uncovered=3, got %+v", rep)
+	}
+}
+
 func TestDiffCoverageConfinementSymlinksAndTraversal(t *testing.T) {
 	repo := initPrePRGitRepo(t)
 	outsideDir := t.TempDir()

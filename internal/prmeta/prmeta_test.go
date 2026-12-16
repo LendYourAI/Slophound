@@ -327,6 +327,8 @@ func TestValidateUIEvidence(t *testing.T) {
 		"Playwright: todo",
 		"Chromium 1440x900: <paste console errors>",
 		"Playwright verified",
+		"Screenshots: <viewport>",
+		"## Visual Proof\nPlaywright: todo\n",
 	} {
 		if errs := ValidateUIEvidence(badBrowser, []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
 			t.Fatalf("expected incomplete browser proof %q to fail", badBrowser)
@@ -342,6 +344,7 @@ func TestPRMetaPlaceholderFalsePositivesAndRealPlaceholders(t *testing.T) {
 		"Promise<string | null> & Array<User> & func<T extends Foo>",
 		`rendered <div class="card">ok</button><Component /><svg viewBox="0 0 24 24">`,
 		`checked <svg ...> icon`,
+		`<span data-x="<nil>">ok</span>`,
 	}
 	for _, val := range allowedVals {
 		body := "## Summary\nReal summary.\n\nCloses #85\n\n## Verification\nRAN: go test ./...\nRESULT: " + val + "\nTESTS: " + val + "\nSEEDS: none\nNOT RUN: none\n"
@@ -355,6 +358,8 @@ func TestPRMetaPlaceholderFalsePositivesAndRealPlaceholders(t *testing.T) {
 		"<url>", "<reason>", "<TBD>", "<TODO>", "<file>", "<path>", "<sha>",
 		"<branch>", "<issue>", "<description>", "<paste output>", "<fill details>",
 		"<none or details>", "<PR link>", "<bin/check>",
+		"<viewport>", "<screenshot>", "<screenshots>", "<image>", "<images>", "<browser>",
+		"<nil> and <command>", `<div id="a"> <TBD>`, `<span data-x="<TBD>">`,
 	}
 	for _, val := range rejectedVals {
 		body := "## Summary\nReal summary.\n\nCloses #85\n\n## Verification\nRAN: " + val + "\nRESULT: pass\nTESTS: 1/1\nSEEDS: none\nNOT RUN: none\n"

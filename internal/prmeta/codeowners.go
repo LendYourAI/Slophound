@@ -68,6 +68,17 @@ func ValidateUIEvidence(body string, changedPaths []string, cfg config.Config) [
 	return []string{fmt.Sprintf("UI file(s) changed (%s) require non-empty visual verification proof (Screenshots:/Visual Proof:, Playwright/headless browser verification, or image artifact) when require_ui_evidence=true", strings.Join(matched, ", "))}
 }
 
+func stripOptionalLabelPrefix(s string) string {
+	if idx := strings.Index(s, ":"); idx >= 0 {
+		prefix := s[:idx]
+		after := s[idx+1:]
+		if !strings.HasPrefix(after, "//") && !strings.ContainsAny(prefix, `/\`) {
+			return strings.TrimSpace(after)
+		}
+	}
+	return s
+}
+
 func isStubProofValue(val string) bool {
 	if val == "" || hasUnfilledPlaceholder(val) {
 		return true
@@ -79,7 +90,7 @@ func isStubProofValue(val string) bool {
 func hasConcreteProofValue(raw string) bool {
 	for _, line := range strings.Split(raw, "\n") {
 		val := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*"))
-		if !isStubProofValue(val) {
+		if !isStubProofValue(stripOptionalLabelPrefix(val)) {
 			return true
 		}
 	}
@@ -93,14 +104,7 @@ func hasStructuredBrowserProof(cleaned string) bool {
 		if trimmed == "" || hasUnfilledPlaceholder(trimmed) {
 			continue
 		}
-		if idx := strings.Index(trimmed, ":"); idx >= 0 {
-			after := strings.TrimSpace(trimmed[idx+1:])
-			lowAfter := strings.ToLower(after)
-			if lowAfter == "none" || lowAfter == "n/a" || lowAfter == "na" || lowAfter == "skipped" || lowAfter == "todo" {
-				continue
-			}
-		}
-		if isStubProofValue(trimmed) {
+		if isStubProofValue(stripOptionalLabelPrefix(trimmed)) {
 			continue
 		}
 		kept = append(kept, trimmed)

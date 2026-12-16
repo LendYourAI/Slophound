@@ -19,7 +19,7 @@ var (
 	issueLinkRe     = regexp.MustCompile(`(?im)\b(?:Closes|Refs)\s+#[0-9]+\b`)
 	htmlCommentRe   = regexp.MustCompile(`(?s)<!--.*?-->`)
 	onlyIssueLinkRe = regexp.MustCompile(`(?i)^\s*(?:Closes|Refs)\s+#[0-9]+\s*$`)
-	bracketTokenRe  = regexp.MustCompile(`<([^>\n]+)>`)
+	bracketTokenRe  = regexp.MustCompile(`<([^><\n]+)>`)
 )
 
 var placeholderExactWords = map[string]bool{
@@ -37,6 +37,7 @@ var placeholderExactWords = map[string]bool{
 	"repo": true, "id": true, "version": true, "tag": true, "status": true,
 	"pass": true, "fail": true, "placeholder": true, "details": true,
 	"notes": true, "note": true, "here": true, "...": true,
+	"viewport": true, "screenshot": true, "screenshots": true, "image": true, "images": true, "browser": true,
 }
 
 var placeholderPrefixes = []string{
