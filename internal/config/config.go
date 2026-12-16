@@ -29,39 +29,47 @@ type Config struct {
 	BoardMode          string            `json:"board_mode,omitempty"`
 	LeaseTTLHours      int               `json:"lease_ttl_hours"`
 	QuotaPauseTTLHours int               `json:"quota_pause_ttl_hours"`
-	MaxFiles           int               `json:"max_files"`
-	MaxChangedLines    int               `json:"max_changed_lines"`
-	MaxFunctionLines   int               `json:"max_function_lines,omitempty"`
-	AllowedPaths       []string          `json:"allowed_paths"`
-	ProtectedPaths     []string          `json:"protected_paths"`
-	HeldPaths          []string          `json:"held_paths"`
-	NoNode             *bool             `json:"no_node,omitempty"`
-	UIPaths            []string          `json:"ui_paths,omitempty"`
-	RequireUIEvidence  bool              `json:"require_ui_evidence,omitempty"`
-	RequireSHAPins     bool              `json:"require_sha_pins,omitempty"`
-	CustomRules        []CustomRule      `json:"custom_rules,omitempty"`
-	PHPVanilla         *PHPVanillaConfig `json:"php_vanilla,omitempty"`
+	MaxFiles             int               `json:"max_files"`
+	MaxChangedLines      int               `json:"max_changed_lines"`
+	UIMaxChangedLines    int               `json:"ui_max_changed_lines,omitempty"`
+	MaxTotalChangedLines int               `json:"max_total_changed_lines,omitempty"`
+	MaxFunctionLines     int               `json:"max_function_lines,omitempty"`
+	MaxJSXComponentLines int               `json:"max_jsx_component_lines,omitempty"`
+	AllowedPaths         []string          `json:"allowed_paths"`
+	ProtectedPaths       []string          `json:"protected_paths"`
+	HeldPaths            []string          `json:"held_paths"`
+	NoNode               *bool             `json:"no_node,omitempty"`
+	UIPaths              []string          `json:"ui_paths,omitempty"`
+	RequireUIEvidence    bool              `json:"require_ui_evidence,omitempty"`
+	RequireSHAPins       bool              `json:"require_sha_pins,omitempty"`
+	Review               *ReviewConfig     `json:"review,omitempty"`
+	CustomRules          []CustomRule      `json:"custom_rules,omitempty"`
+	PHPVanilla           *PHPVanillaConfig `json:"php_vanilla,omitempty"`
 }
 
 type rawConfig struct {
-	Version            *int              `json:"version"`
-	MinVersion         *string           `json:"min_version"`
-	Packs              *[]string         `json:"packs"`
-	BoardMode          *string           `json:"board_mode"`
-	LeaseTTLHours      *int              `json:"lease_ttl_hours"`
-	QuotaPauseTTLHours *int              `json:"quota_pause_ttl_hours"`
-	MaxFiles           *int              `json:"max_files"`
-	MaxChangedLines    *int              `json:"max_changed_lines"`
-	MaxFunctionLines   *int              `json:"max_function_lines"`
-	AllowedPaths       *[]string         `json:"allowed_paths"`
-	ProtectedPaths     *[]string         `json:"protected_paths"`
-	HeldPaths          *[]string         `json:"held_paths"`
-	NoNode             *bool             `json:"no_node"`
-	UIPaths            *[]string         `json:"ui_paths"`
-	RequireUIEvidence  *bool             `json:"require_ui_evidence"`
-	RequireSHAPins     *bool             `json:"require_sha_pins"`
-	CustomRules        []CustomRule      `json:"custom_rules"`
-	PHPVanilla         *PHPVanillaConfig `json:"php_vanilla"`
+	Version              *int              `json:"version"`
+	MinVersion           *string           `json:"min_version"`
+	Packs                *[]string         `json:"packs"`
+	BoardMode            *string           `json:"board_mode"`
+	LeaseTTLHours        *int              `json:"lease_ttl_hours"`
+	QuotaPauseTTLHours   *int              `json:"quota_pause_ttl_hours"`
+	MaxFiles             *int              `json:"max_files"`
+	MaxChangedLines      *int              `json:"max_changed_lines"`
+	UIMaxChangedLines    *int              `json:"ui_max_changed_lines"`
+	MaxTotalChangedLines *int              `json:"max_total_changed_lines"`
+	MaxFunctionLines     *int              `json:"max_function_lines"`
+	MaxJSXComponentLines *int              `json:"max_jsx_component_lines"`
+	AllowedPaths         *[]string         `json:"allowed_paths"`
+	ProtectedPaths       *[]string         `json:"protected_paths"`
+	HeldPaths            *[]string         `json:"held_paths"`
+	NoNode               *bool             `json:"no_node"`
+	UIPaths              *[]string         `json:"ui_paths"`
+	RequireUIEvidence    *bool             `json:"require_ui_evidence"`
+	RequireSHAPins       *bool             `json:"require_sha_pins"`
+	Review               *ReviewConfig     `json:"review"`
+	CustomRules          []CustomRule      `json:"custom_rules"`
+	PHPVanilla           *PHPVanillaConfig `json:"php_vanilla"`
 }
 
 // Default returns the documented default Slophound configuration.
@@ -73,9 +81,12 @@ func Default() Config {
 		BoardMode:          BoardModeAuto,
 		LeaseTTLHours:      3,
 		QuotaPauseTTLHours: 6,
-		MaxFiles:           40,
-		MaxChangedLines:    1200,
-		MaxFunctionLines:   150,
+		MaxFiles:             40,
+		MaxChangedLines:      1200,
+		UIMaxChangedLines:    2000,
+		MaxTotalChangedLines: 5000,
+		MaxFunctionLines:     150,
+		MaxJSXComponentLines: 250,
 		AllowedPaths: []string{
 			"**",
 		},
@@ -88,7 +99,6 @@ func Default() Config {
 			"bin/**",
 			"lib/**",
 			"packs/**",
-			"tests/**",
 		},
 		HeldPaths: []string{
 			"**/*.lock",
@@ -188,7 +198,7 @@ func Load(dir string) (Config, error) {
 		}
 		cfg.MaxChangedLines = *raw.MaxChangedLines
 	}
-	if err := applyMaxFunctionLines(&cfg, raw.MaxFunctionLines); err != nil {
+	if err := applyVolumeAndReview(&cfg, raw); err != nil {
 		return Config{}, err
 	}
 	if raw.Packs != nil {

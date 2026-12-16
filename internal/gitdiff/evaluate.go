@@ -6,8 +6,21 @@ import (
 	"strings"
 )
 
+// EvaluateOptions controls optional behavior in EvaluateWithOptions.
+type EvaluateOptions struct {
+	// SkipScopeVolume bypasses scope and volume checks (protected-path, held-path,
+	// allowed-path, max-files, max-changed-lines, max-total-changed-lines) while
+	// preserving all security invariants (git-symlink, git-submodule, path-safety, no-node).
+	SkipScopeVolume bool
+}
+
 // Evaluate checks diff entries, tracked paths, and change volume against cfg.
 func Evaluate(res *DiffResult, cfg config.Config) []Violation {
+	return EvaluateWithOptions(res, cfg, EvaluateOptions{})
+}
+
+// EvaluateWithOptions checks diff entries, tracked paths, and change volume against cfg.
+func EvaluateWithOptions(res *DiffResult, cfg config.Config, opts EvaluateOptions) []Violation {
 	if res == nil {
 		return nil
 	}
@@ -75,7 +88,10 @@ func Evaluate(res *DiffResult, cfg config.Config) []Violation {
 				})
 				continue
 			}
-			if pat, matched := matchesAny(p, cfg.ProtectedPaths); matched {
+			if opts.SkipScopeVolume {
+				continue
+			}
+			if pat, protected := matchesProtectedPath(p, cfg); protected {
 				violations = append(violations, Violation{
 					RuleID:  "protected-path",
 					Path:    p,
@@ -101,17 +117,31 @@ func Evaluate(res *DiffResult, cfg config.Config) []Violation {
 		}
 	}
 
-	if cfg.MaxFiles > 0 && len(res.Entries) > cfg.MaxFiles {
-		violations = append(violations, Violation{
-			RuleID:  "max-files",
-			Message: fmt.Sprintf("%d changed files exceeds limit %d", len(res.Entries), cfg.MaxFiles),
-		})
-	}
-	if cfg.MaxChangedLines > 0 && res.TotalChangedLines > cfg.MaxChangedLines {
-		violations = append(violations, Violation{
-			RuleID:  "max-changed-lines",
-			Message: fmt.Sprintf("%d changed lines exceeds limit %d", res.TotalChangedLines, cfg.MaxChangedLines),
-		})
+	if !opts.SkipScopeVolume {
+		if cfg.MaxFiles > 0 && len(res.Entries) > cfg.MaxFiles {
+			violations = append(violations, Violation{
+				RuleID:  "max-files",
+				Message: fmt.Sprintf("%d changed files exceeds limit %d", len(res.Entries), cfg.MaxFiles),
+			})
+		}
+
+		addedLogicLines, uiAddedLogicLines, totalChanged := countVolumeLines(res, cfg)
+		effectiveMaxChanged := cfg.MaxChangedLines
+		if effectiveMaxChanged > 0 && addedLogicLines > 0 && uiAddedLogicLines*100 >= addedLogicLines*70 {
+			effectiveMaxChanged = cfg.UIMaxChangedLines
+		}
+		if effectiveMaxChanged > 0 && addedLogicLines > effectiveMaxChanged {
+			violations = append(violations, Violation{
+				RuleID:  "max-changed-lines",
+				Message: fmt.Sprintf("%d added logic lines exceeds limit %d", addedLogicLines, effectiveMaxChanged),
+			})
+		}
+		if cfg.MaxTotalChangedLines > 0 && totalChanged > cfg.MaxTotalChangedLines {
+			violations = append(violations, Violation{
+				RuleID:  "max-total-changed-lines",
+				Message: fmt.Sprintf("%d total changed lines exceeds limit %d", totalChanged, cfg.MaxTotalChangedLines),
+			})
+		}
 	}
 
 	return violations
@@ -215,6 +245,133 @@ func matchesAny(path string, patterns []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func matchesProtectedPath(p string, cfg config.Config) (string, bool) {
+	hasExplicitAllow := matchesExplicitNonGlobalAllowed(p, cfg.AllowedPaths)
+	isImmutable := MatchGlob(".github/workflows/**", p) || MatchGlob(".slophound.json", p)
+
+	for _, pat := range cfg.ProtectedPaths {
+		if !MatchGlob(pat, p) {
+			continue
+		}
+		if isImmutable || !isDefaultOverridableProtectedPattern(pat) || !hasExplicitAllow {
+			return pat, true
+		}
+	}
+	return "", false
+}
+
+func matchesExplicitNonGlobalAllowed(p string, allowed []string) bool {
+	for _, pat := range allowed {
+		if isGlobalWildcardPattern(pat) {
+			continue
+		}
+		if MatchGlob(pat, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGlobalWildcardPattern(pat string) bool {
+	norm := strings.TrimSpace(pat)
+	norm = strings.TrimPrefix(norm, "./")
+	norm = strings.TrimSuffix(norm, "/")
+	if norm == "" {
+		return true
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == "" {
+			continue
+		}
+		if seg != "*" && seg != "**" {
+			return false
+		}
+	}
+	return true
+}
+
+func isDefaultOverridableProtectedPattern(pat string) bool {
+	switch pat {
+	case "guardrails.config.php", ".agents/**", ".claude/**", "bin/**", "lib/**", "packs/**":
+		return true
+	default:
+		return false
+	}
+}
+
+func countVolumeLines(res *DiffResult, cfg config.Config) (addedLogicLines, uiAddedLogicLines, totalChanged int) {
+	hasEntryNumstat := false
+	entryTotal := 0
+	for _, e := range res.Entries {
+		if e.Additions > 0 || e.Deletions > 0 {
+			hasEntryNumstat = true
+			entryTotal += e.Additions + e.Deletions
+		}
+	}
+
+	totalChanged = res.TotalChangedLines
+	if totalChanged == 0 && hasEntryNumstat {
+		totalChanged = entryTotal
+	}
+
+	if !hasEntryNumstat {
+		if res.TotalAdded > 0 {
+			return res.TotalAdded, 0, totalChanged
+		}
+		if res.TotalDeleted == 0 && res.TotalChangedLines > 0 {
+			return res.TotalChangedLines, 0, totalChanged
+		}
+		return 0, 0, totalChanged
+	}
+
+	for _, e := range res.Entries {
+		if e.Additions <= 0 || isVolumeExcludedPath(e.Path) {
+			continue
+		}
+		addedLogicLines += e.Additions
+		if isUIPath(e.Path, cfg.UIPaths) {
+			uiAddedLogicLines += e.Additions
+		}
+	}
+	return addedLogicLines, uiAddedLogicLines, totalChanged
+}
+
+func isVolumeExcludedPath(p string) bool {
+	norm := strings.ReplaceAll(p, "\\", "/")
+	low := strings.ToLower(norm)
+	if MatchGlob("tests/**", low) || MatchGlob("**/__tests__/**", low) {
+		return true
+	}
+	if MatchGlob("**/*_test.go", low) || MatchGlob("**/*.test.*", low) || MatchGlob("**/*.spec.*", low) {
+		return true
+	}
+	if MatchGlob("**/*.lock", low) || MatchGlob("**/*.snap", low) || MatchGlob("**/*.min.*", low) || MatchGlob("**/*.svg", low) {
+		return true
+	}
+	base := low
+	if idx := strings.LastIndexByte(low, '/'); idx >= 0 {
+		base = low[idx+1:]
+	}
+	switch base {
+	case "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "cargo.lock":
+		return true
+	}
+	return false
+}
+
+func isUIPath(p string, uiPaths []string) bool {
+	if _, matched := matchesAny(p, uiPaths); matched {
+		return true
+	}
+	low := strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	for _, ext := range []string{".css", ".scss", ".html", ".tsx", ".jsx", ".svelte", ".vue"} {
+		if strings.HasSuffix(low, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasTraversalOrAbs(p string) bool {
