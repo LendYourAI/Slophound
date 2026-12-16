@@ -188,6 +188,8 @@ func (a *App) Run(args []string) int {
 		return a.runWork(rest)
 	case "pr-meta":
 		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
+	case "pre-pr":
+		return a.runPrePR(rest)
 	case "review":
 		return prmeta.RunReviewCLI(rest, a.boardDeps())
 	case "review-pack":
@@ -250,6 +252,7 @@ Commands:
   run          Execute command, save full log, and emit token-bounded failure digest
   work         Prepare context or run verification for lendyour.ai UntrustedWorkEnvelope
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
+  pre-pr       Run shift-left pre-PR gate: check guardrails, pr-meta, and diff-line coverage
   review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate
   review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)
   review-gate  Enforce bounded 3-round AI review convergence and head SHA approval gate

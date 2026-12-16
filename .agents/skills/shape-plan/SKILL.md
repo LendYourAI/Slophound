@@ -28,6 +28,7 @@ Ensure the plan explicitly resolves all six points:
 - Otherwise, ask **at most 3–5 short, plain-English questions in one message** (zero jargon dumps).
 - Put a sensible **`(Recommended)`** option first on every question with a one-clause rationale so replying *"defaults"* or *"2B, rest recommended"* resolves all questions cleanly.
 - If the plan touches persistent state or a database, include a question covering **schema migration, backfill, and rollback/backward-compatibility** strategy.
+- For UI or website redesigns, structure the plan into visual waves (**Tokens & typography -> Layout shell -> Per-section/page slices -> Interactive states**) with explicit viewport & browser verification gates.
 - Proactively propose sane defaults for common blind spots (permissions, empty/error states, and v1 scope cuts).
 
 ## 4. Write `PLAN.md` & Stop

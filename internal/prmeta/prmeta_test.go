@@ -311,4 +311,161 @@ func TestValidateUIEvidence(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("expected rc=0 with Screenshots proof, got rc=%d err=%s", rc, errBuf.String())
 	}
+
+	// Structured headless Playwright/Chromium browser verification block passes.
+	for _, browserBody := range []string{
+		"## Summary\nUI polish.\n\n## Verification\nRAN: npx playwright test\nRESULT: pass\nTESTS: Playwright Chromium 1440x900 & 390x844: 0 console errors, 0 CSP errors, overflow pass, contrast pass\nSEEDS: none\nNOT RUN: none\n",
+		"Verified in headless browser at 320px viewport: a11y audit pass, zero console errors.",
+	} {
+		if errs := ValidateUIEvidence(browserBody, []string{"public/assets/app.css"}, cfg); len(errs) != 0 {
+			t.Fatalf("expected structured browser proof %q to pass, got %v", browserBody, errs)
+		}
+	}
+
+	// Browser mention without concrete checks or with unfilled placeholder/stub still fails.
+	for _, badBrowser := range []string{
+		"Playwright: todo",
+		"Chromium 1440x900: <paste console errors>",
+		"Playwright verified",
+	} {
+		if errs := ValidateUIEvidence(badBrowser, []string{"public/assets/app.css"}, cfg); len(errs) == 0 {
+			t.Fatalf("expected incomplete browser proof %q to fail", badBrowser)
+		}
+	}
+}
+
+func TestPRMetaPlaceholderFalsePositivesAndRealPlaceholders(t *testing.T) {
+	allowedVals := []string{
+		"got <nil>",
+		"go test <pkg>",
+		"Result<T> and Map<K, V>",
+		"Promise<string | null> & Array<User> & func<T extends Foo>",
+		`rendered <div class="card">ok</button><Component /><svg viewBox="0 0 24 24">`,
+		`checked <svg ...> icon`,
+	}
+	for _, val := range allowedVals {
+		body := "## Summary\nReal summary.\n\nCloses #85\n\n## Verification\nRAN: go test ./...\nRESULT: " + val + "\nTESTS: " + val + "\nSEEDS: none\nNOT RUN: none\n"
+		if errs := ValidateMetadata("feat(prmeta): allow generic syntax", "feat/85-generics", body); len(errs) != 0 {
+			t.Fatalf("unexpected placeholder rejection for %q: %v", val, errs)
+		}
+	}
+
+	rejectedVals := []string{
+		"<command>", "<commands>", "<N>", "<count>", "<pass|fail>", "<pass/fail>",
+		"<url>", "<reason>", "<TBD>", "<TODO>", "<file>", "<path>", "<sha>",
+		"<branch>", "<issue>", "<description>", "<paste output>", "<fill details>",
+		"<none or details>", "<PR link>", "<bin/check>",
+	}
+	for _, val := range rejectedVals {
+		body := "## Summary\nReal summary.\n\nCloses #85\n\n## Verification\nRAN: " + val + "\nRESULT: pass\nTESTS: 1/1\nSEEDS: none\nNOT RUN: none\n"
+		if errs := ValidateMetadata("feat(prmeta): reject placeholder", "feat/85-placeholder", body); len(errs) == 0 {
+			t.Fatalf("expected placeholder rejection for %q, got none", val)
+		}
+	}
+}
+
+func TestPRMetaGitAutoDetectAndProofFile(t *testing.T) {
+	repoDir := initPRRepo(t)
+	if err := os.WriteFile(filepath.Join(repoDir, ".slophound.json"), []byte(`{"ui_paths":["public/**"],"require_ui_evidence":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoDir, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(repoDir, "public", "index.html"), []byte("<h1>Hi</h1>\n"), 0o644)
+	runGitPR(t, repoDir, "add", "-A")
+	runGitPR(t, repoDir, "commit", "-q", "-m", "feat: add ui page")
+
+	// Omitting --branch, --base, --head auto-detects branch + main...HEAD -> triggers CODEOWNERS & UI evidence!
+	summaryOnly := "## Summary\nAuto-detect git branch and base.\n\nCloses #85\n"
+	proofJSON := `{"command":"go test ./...","exit_code":0,"stdout_sha256":"deadbeef","summary":"PASS: go test ./... (exit 0, 12ms)","duration_ms":12}`
+	if err := os.WriteFile(filepath.Join(repoDir, "proof.json"), []byte(proofJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without UI proof, auto-detected base/head diff catches modified public/index.html.
+	var out, errBuf bytes.Buffer
+	rc := RunPRMeta([]string{
+		"--repo-dir", repoDir,
+		"--title", "feat(ui): auto detect",
+		"--proof", "proof.json",
+		"--body", summaryOnly,
+	}, nil, &out, &errBuf)
+	if rc != 1 || !strings.Contains(errBuf.String(), "require non-empty visual verification proof") {
+		t.Fatalf("expected UI evidence failure via git auto-detection, got rc=%d err=%s", rc, errBuf.String())
+	}
+
+	// With Playwright verification block + --proof (omitting ## Verification), synthesizes ## Verification and prints CODEOWNERS!
+	out.Reset()
+	errBuf.Reset()
+	bodyWithBrowser := summaryOnly + "\nPlaywright Chromium 1440x900 & 390x844: 0 console errors, overflow pass\n"
+	rc = RunPRMeta([]string{
+		"--repo-dir", repoDir,
+		"--title", "feat(ui): auto detect",
+		"--proof=proof.json",
+		"--body", bodyWithBrowser,
+	}, nil, &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("expected rc=0 with --proof + synthesized verification, got rc=%d err=%s", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "CODEOWNERS") || !strings.Contains(out.String(), "lib/core.sh") {
+		t.Fatalf("expected auto-detected CODEOWNERS note, got %s", out.String())
+	}
+
+	// Non-zero exit_code in proof fails (exit 1).
+	_ = os.WriteFile(filepath.Join(repoDir, "bad-proof.json"), []byte(`{"command":"go test ./...","exit_code":1,"stdout_sha256":"deadbeef","summary":"FAIL","duration_ms":5}`), 0o644)
+	out.Reset()
+	errBuf.Reset()
+	rc = RunPRMeta([]string{"--repo-dir", repoDir, "--title", "feat(ui): fail proof", "--proof", "bad-proof.json", "--body", bodyWithBrowser}, nil, &out, &errBuf)
+	if rc != 1 {
+		t.Fatalf("expected rc=1 for non-zero proof exit_code, got rc=%d err=%s", rc, errBuf.String())
+	}
+
+	// Malformed proof JSON fails (exit 2).
+	_ = os.WriteFile(filepath.Join(repoDir, "malformed.json"), []byte(`{bad`), 0o644)
+	out.Reset()
+	errBuf.Reset()
+	rc = RunPRMeta([]string{"--repo-dir", repoDir, "--title", "feat(ui): bad json", "--proof", "malformed.json", "--body", bodyWithBrowser}, nil, &out, &errBuf)
+	if rc != 2 {
+		t.Fatalf("expected rc=2 for malformed proof JSON, got rc=%d err=%s", rc, errBuf.String())
+	}
+
+	// Mismatched RAN: vs --proof command fails (exit 1).
+	out.Reset()
+	errBuf.Reset()
+	mismatchBody := "## Summary\nReal\n\nCloses #85\n\n## Verification\nRAN: pytest\nRESULT: pass\nTESTS: pass\nSEEDS: none\nNOT RUN: none\n"
+	rc = RunPRMeta([]string{"--repo-dir", repoDir, "--title", "chore: mismatch", "--proof", "proof.json", "--body", mismatchBody}, nil, &out, &errBuf)
+	if rc != 1 || !strings.Contains(errBuf.String(), "does not match --proof command") {
+		t.Fatalf("expected rc=1 for RAN/proof mismatch, got rc=%d err=%s", rc, errBuf.String())
+	}
+
+	// Traversal escape in --proof fails confinement (exit 2).
+	out.Reset()
+	errBuf.Reset()
+	rc = RunPRMeta([]string{"--repo-dir", repoDir, "--title", "chore: escape", "--proof", "../escape.json", "--body", bodyWithBrowser}, nil, &out, &errBuf)
+	if rc != 2 {
+		t.Fatalf("expected rc=2 for traversal --proof, got rc=%d err=%s", rc, errBuf.String())
+	}
+
+	// Symlink escape in --proof fails confinement (exit 2) when symlink creation is permitted.
+	outside := filepath.Join(t.TempDir(), "outside-proof.json")
+	_ = os.WriteFile(outside, []byte(proofJSON), 0o644)
+	symPath := filepath.Join(repoDir, "sym-proof.json")
+	if symErr := os.Symlink(outside, symPath); symErr == nil {
+		out.Reset()
+		errBuf.Reset()
+		rc = RunPRMeta([]string{"--repo-dir", repoDir, "--title", "chore: sym", "--proof", "sym-proof.json", "--body", bodyWithBrowser}, nil, &out, &errBuf)
+		if rc != 2 {
+			t.Fatalf("expected rc=2 for symlink --proof, got rc=%d err=%s", rc, errBuf.String())
+		}
+	}
+
+	// Non-git --repo-dir with explicit --branch works cleanly without failing git diff.
+	nonGit := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	rc = RunPRMeta([]string{"--repo-dir", nonGit, "--title", "chore: non-git", "--branch", "chore/non-git", "--body", "## Summary\nWork.\n\n## Verification\nRAN: ok\nRESULT: ok\nTESTS: ok\nSEEDS: none\nNOT RUN: none\n"}, nil, &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("expected rc=0 on non-git --repo-dir, got rc=%d err=%s", rc, errBuf.String())
+	}
 }

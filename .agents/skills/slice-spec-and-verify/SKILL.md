@@ -21,10 +21,11 @@ Define all six properties per block before coding:
 ## 2. Test-First Verification Loop
 1. Add minimal function/CLI stubs and write positive + adversarial tests first.
 2. Run the repo test suite; confirm tests fail on assertions, not syntax.
-3. Implement cleanly until green; never weaken assertions to pass.
-4. Always test high-risk edges: space/`-`/`..` paths, symlinks (`120000`), submodules (`160000`), renames (`previous_filename`), untrusted PR strings, and `init`/`sync` non-destructive idempotency.
+3. Implement cleanly until green; cover error/boundary branches and never weaken assertions.
+4. Always test high-risk edges: space/`-`/`..` paths, symlinks (`120000`), real `os.Symlink` + parent-symlink + abs-path confinement for file ops, CLI `--flag=val`/`""`/missing-value matrices, submodules (`160000`), renames (`previous_filename`), untrusted PR strings, and `init`/`sync` idempotency.
 
 ## 3. Pre-PR Gate (`Reality Checker` — Default: `NEEDS WORK`)
 Never skip checks based on intuition. Before removing Draft / requesting review:
-- Run the repo test suite and `slophound check` **after the final edit** and paste verbatim metrics into PR `## Verification`.
+- Run the repo test suite and `slophound pre-pr` (or `slophound check` + `slophound pr-meta` with `--proof` / coverage via `--coverprofile` or `--lcov`) **after the final edit** and paste verbatim metrics into PR `## Verification`.
+- For UI/frontend changes, attach empirical headless browser / Playwright verification (concrete viewports such as `1440x900` & `390x844` + `0` console/CSP errors, overflow, and contrast/a11y checks) or screenshots.
 - Inspect `git diff origin/main...HEAD`: zero secrets, clean line endings, zero narration comments (*"fixed bug"*), zero stubs/slop, and every invariant (`I1..In`) mapped to a passing test.
