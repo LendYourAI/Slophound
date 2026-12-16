@@ -26,36 +26,16 @@ func inspectDirty(repoDir string) (*DiffResult, error) {
 		baseTree = "HEAD"
 	}
 
-	rawOut, err := runGit(repoDir, "diff", "--raw", "-M", "-C", "--find-copies-harder", "-z", baseTree, "--")
+	entries, addedCount, deletedCount, addedLines, err := runCombinedDiff(repoDir, []string{baseTree})
 	if err != nil {
 		return nil, err
 	}
-	entries := ParseRawDiff(rawOut)
 
 	lsOut, err := runGit(repoDir, "ls-files", "-z")
 	if err != nil {
 		return nil, err
 	}
 	tracked := parseNulStrings(lsOut)
-
-	numOut, err := runGit(repoDir, "diff", "--numstat", "-M", "-z", baseTree, "--")
-	if err != nil {
-		return nil, err
-	}
-	addedCount, deletedCount := ParseNumstat(numOut)
-
-	patchOut, err := runGit(repoDir, "-c", "core.quotePath=false", "diff", "-U0", "-M", "-C", "--find-copies-harder", "--no-color", "--no-ext-diff", "-z", baseTree, "--")
-	if err != nil {
-		return nil, err
-	}
-
-	knownPaths := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Status, "D") && e.OldMode != "120000" && e.OldMode != "160000" && e.NewMode != "120000" && e.NewMode != "160000" {
-			knownPaths[e.Path] = true
-		}
-	}
-	addedLines := ParseUnifiedHunks("", patchOut, knownPaths)
 
 	untrackedOut, err := runGit(repoDir, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
@@ -148,6 +128,7 @@ func inspectUntrackedFile(repoDir, repoReal, rel string) (Entry, []AddedLine, in
 			Text: strings.TrimSuffix(ln, "\r"),
 		})
 	}
+	entry.Additions = len(rawLines)
 	return entry, lines, len(rawLines), true, nil
 }
 

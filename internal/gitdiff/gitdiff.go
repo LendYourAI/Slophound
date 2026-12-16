@@ -26,6 +26,8 @@ type Entry struct {
 	Status       string
 	PreviousPath string
 	Path         string
+	Additions    int
+	Deletions    int
 }
 
 // AddedLine represents a single added line parsed from a unified diff hunk.
@@ -75,13 +77,10 @@ func Inspect(opts Options) (*DiffResult, error) {
 		return nil, err
 	}
 
-	rawArgs := append([]string{"diff", "--raw", "-M", "-C", "--find-copies-harder", "-z"}, diffArgs...)
-	rawArgs = append(rawArgs, "--")
-	rawOut, err := runGit(repoDir, rawArgs...)
+	entries, addedCount, deletedCount, addedLines, err := runCombinedDiff(repoDir, diffArgs)
 	if err != nil {
 		return nil, err
 	}
-	entries := ParseRawDiff(rawOut)
 
 	var lsOut []byte
 	if treeRef != "" {
@@ -93,29 +92,6 @@ func Inspect(opts Options) (*DiffResult, error) {
 		return nil, err
 	}
 	tracked := parseNulStrings(lsOut)
-
-	numArgs := append([]string{"diff", "--numstat", "-M", "-z"}, diffArgs...)
-	numArgs = append(numArgs, "--")
-	numOut, err := runGit(repoDir, numArgs...)
-	if err != nil {
-		return nil, err
-	}
-	addedCount, deletedCount := ParseNumstat(numOut)
-
-	patchArgs := append([]string{"-c", "core.quotePath=false", "diff", "-U0", "-M", "-C", "--find-copies-harder", "--no-color", "--no-ext-diff", "-z"}, diffArgs...)
-	patchArgs = append(patchArgs, "--")
-	patchOut, err := runGit(repoDir, patchArgs...)
-	if err != nil {
-		return nil, err
-	}
-
-	knownPaths := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Status, "D") && e.OldMode != "120000" && e.OldMode != "160000" && e.NewMode != "120000" && e.NewMode != "160000" {
-			knownPaths[e.Path] = true
-		}
-	}
-	addedLines := ParseUnifiedHunks("", patchOut, knownPaths)
 
 	return &DiffResult{
 		DiffSpec:          specLabel,

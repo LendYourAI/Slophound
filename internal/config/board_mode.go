@@ -20,30 +20,32 @@ const (
 	LocalBoardRelPath = ".slophound/board.json"
 )
 
-// Validate checks cross-cutting Config invariants including board_mode and min_version.
+// Validate checks cross-cutting Config invariants including board_mode, volume caps, review, and min_version.
 func (c Config) Validate() error {
 	if _, err := NormalizeBoardMode(c.BoardMode); err != nil {
 		return err
 	}
-	if c.MaxFunctionLines < 0 {
-		return fmt.Errorf("config: max_function_lines must be a non-negative integer")
+	for _, chk := range []struct {
+		val   int
+		field string
+	}{
+		{c.MaxFunctionLines, "max_function_lines"},
+		{c.UIMaxChangedLines, "ui_max_changed_lines"},
+		{c.MaxTotalChangedLines, "max_total_changed_lines"},
+		{c.MaxJSXComponentLines, "max_jsx_component_lines"},
+	} {
+		if chk.val < 0 {
+			return fmt.Errorf("config: %s must be a non-negative integer", chk.field)
+		}
+	}
+	if c.Review != nil && c.Review.MaxRounds < 0 {
+		return fmt.Errorf("config: review.max_rounds must be a non-negative integer")
 	}
 	if strings.TrimSpace(c.MinVersion) != "" {
 		if _, err := ParseSemver(c.MinVersion); err != nil {
 			return fmt.Errorf("config: min_version %w", err)
 		}
 	}
-	return nil
-}
-
-func applyMaxFunctionLines(cfg *Config, raw *int) error {
-	if raw == nil {
-		return nil
-	}
-	if *raw < 0 {
-		return fmt.Errorf("config: max_function_lines must be a non-negative integer")
-	}
-	cfg.MaxFunctionLines = *raw
 	return nil
 }
 
