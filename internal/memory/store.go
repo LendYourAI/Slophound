@@ -245,6 +245,23 @@ func Propose(repoDir string, runner board.Runner, now func() time.Time, req Prop
 		}
 	}
 
+	candidateSet := make([]Card, 0, len(existing)+1)
+	replaced := false
+	for _, ex := range existing {
+		if ex.ID == card.ID {
+			candidateSet = append(candidateSet, card)
+			replaced = true
+		} else {
+			candidateSet = append(candidateSet, ex)
+		}
+	}
+	if !replaced {
+		candidateSet = append(candidateSet, card)
+	}
+	if budgetIssues := ValidateGlobalBudget(candidateSet); len(budgetIssues) > 0 {
+		return Card{}, fmt.Errorf("%s: %s", budgetIssues[0].RuleID, budgetIssues[0].Message)
+	}
+
 	target, err := confineMemoryFile(repoDir, card.ID+".md", true)
 	if err != nil {
 		return Card{}, err

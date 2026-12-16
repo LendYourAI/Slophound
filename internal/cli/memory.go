@@ -62,6 +62,8 @@ func (a *App) runMemoryList(args []string) int {
 			i++
 		case strings.HasPrefix(arg, "--kind="):
 			kindFilter = strings.TrimSpace(strings.TrimPrefix(arg, "--kind="))
+		case strings.HasPrefix(arg, "--kind="):
+			kindFilter = strings.TrimSpace(strings.TrimPrefix(arg, "--kind="))
 		case arg == "--format" && i+1 < len(args):
 			format = strings.TrimSpace(args[i+1])
 			i++
@@ -160,6 +162,8 @@ func (a *App) runMemoryForPaths(args []string) int {
 		case arg == "--kind" && i+1 < len(args):
 			kindFilter = strings.TrimSpace(args[i+1])
 			i++
+		case strings.HasPrefix(arg, "--kind="):
+			kindFilter = strings.TrimSpace(strings.TrimPrefix(arg, "--kind="))
 		case arg == "--format" && i+1 < len(args):
 			format = strings.TrimSpace(args[i+1])
 			i++
@@ -175,6 +179,10 @@ func (a *App) runMemoryForPaths(args []string) int {
 
 	if format != "markdown" && format != "json" {
 		fmt.Fprintf(a.Stderr, "slophound memory for-paths: invalid --format %q (expected markdown or json)\n", format)
+		return 2
+	}
+	if kindFilter != "" && !memory.IsValidKind(kindFilter) {
+		fmt.Fprintf(a.Stderr, "slophound memory for-paths: invalid --kind %q\n", kindFilter)
 		return 2
 	}
 	if len(targets) == 0 {

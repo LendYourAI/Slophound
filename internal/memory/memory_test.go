@@ -343,4 +343,76 @@ func TestSyncAgentDocsIdempotencyAndConfinement(t *testing.T) {
 	if strings.Count(string(after2), MemoryMarkerBegin) != 1 {
 		t.Fatalf("duplicate managed markers written")
 	}
+
+	// Reject '..' in card id and enforce global invariant budget in Propose.
+	if _, err := Propose(repo, runner, nil, ProposeRequest{
+		ID: "mem..bad", Title: "Bad ID", Kind: KindGotcha, Paths: []string{"internal/**"}, Body: "bad id",
+	}); err == nil {
+		t.Fatalf("expected error for '..' inside card id")
+	}
+	if _, err := Propose(repo, runner, nil, ProposeRequest{
+		ID: "mem-global-huge", Title: "Huge global invariant", Kind: KindInvariant,
+		Paths: []string{"**"}, Body: strings.Repeat("x", MaxBodyChars),
+	}); err != nil {
+		t.Fatalf("first large global card unexpected error: %v", err)
+	}
+	if _, err := Propose(repo, runner, nil, ProposeRequest{
+		ID: "mem-global-overbudget", Title: "Overflow global invariant", Kind: KindInvariant,
+		Paths: []string{"**"}, Body: strings.Repeat("y", MaxBodyChars),
+	}); err == nil || !strings.Contains(err.Error(), "memory-size") {
+		t.Fatalf("expected memory-size global budget error from Propose, got %v", err)
+	}
+
+	// Symlink confinement tests across AGENTS.md, CLAUDE.md, .slophound/memory/<id>.md, and .slophound/memory/.
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "escape.md")
+	_ = os.WriteFile(outsideFile, []byte("---\nid: escape\ntitle: Escape\nkind: gotcha\npaths:\n  - \"internal/**\"\nupdated_at: \"2026-12-15T00:00:00Z\"\n---\nhi\n"), 0o644)
+
+	cardLink := filepath.Join(repo, ".slophound", "memory", "mem-link.md")
+	if err := os.Symlink(outsideFile, cardLink); err == nil {
+		if _, loadErr := LoadAll(repo); loadErr == nil {
+			t.Fatalf("expected LoadAll to reject symlinked memory card")
+		}
+		issues, valErr := ValidateRepo(repo)
+		if valErr != nil || len(issues) == 0 {
+			t.Fatalf("expected ValidateRepo to report symlinked memory card, issues=%+v err=%v", issues, valErr)
+		}
+		_ = os.Remove(cardLink)
+	}
+
+	agentsPath := filepath.Join(repo, "AGENTS.md")
+	_ = os.Remove(agentsPath)
+	if err := os.Symlink(outsideFile, agentsPath); err == nil {
+		if _, syncErr := SyncAgentDocs(repo, runner, 350); syncErr == nil {
+			t.Fatalf("expected SyncAgentDocs to refuse symlinked AGENTS.md")
+		}
+		_ = os.Remove(agentsPath)
+	}
+	writeTestFile(t, repo, "AGENTS.md", "# AGENTS.md\n")
+	claudePath := filepath.Join(repo, "CLAUDE.md")
+	_ = os.Remove(claudePath)
+	if err := os.Symlink(outsideFile, claudePath); err == nil {
+		if _, syncErr := SyncAgentDocs(repo, runner, 350); syncErr == nil {
+			t.Fatalf("expected SyncAgentDocs to refuse symlinked CLAUDE.md")
+		}
+		_ = os.Remove(claudePath)
+	}
+
+	memDir := filepath.Join(repo, ".slophound", "memory")
+	_ = os.RemoveAll(memDir)
+	if err := os.Symlink(outside, memDir); err == nil {
+		if _, loadErr := LoadAll(repo); loadErr == nil {
+			t.Fatalf("expected LoadAll to refuse symlinked .slophound/memory directory")
+		}
+		_ = os.Remove(memDir)
+	}
+
+	slopDir := filepath.Join(repo, ".slophound")
+	_ = os.RemoveAll(slopDir)
+	if err := os.Symlink(outside, slopDir); err == nil {
+		if _, loadErr := LoadAll(repo); loadErr == nil {
+			t.Fatalf("expected LoadAll to refuse symlinked .slophound directory")
+		}
+		_ = os.Remove(slopDir)
+	}
 }

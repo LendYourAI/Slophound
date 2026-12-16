@@ -75,8 +75,8 @@ func ValidateCard(c Card, raw string) []ValidationIssue {
 		})
 	}
 
-	if !cardIDRe.MatchString(c.ID) {
-		add("memory-schema", 1, fmt.Sprintf("invalid card id %q (must match ^[a-z0-9][a-z0-9._-]{1,79}$)", c.ID))
+	if !cardIDRe.MatchString(c.ID) || strings.Contains(c.ID, "..") {
+		add("memory-schema", 1, fmt.Sprintf("invalid card id %q (must match ^[a-z0-9][a-z0-9._-]{1,79}$ without '..')", c.ID))
 	} else if c.RelPath != "" {
 		base := strings.TrimSuffix(path.Base(filepath.ToSlash(c.RelPath)), ".md")
 		if base != c.ID {
@@ -206,9 +206,7 @@ func ValidateRepo(repoDir string) ([]ValidationIssue, error) {
 
 	var issues []ValidationIssue
 	seenIDs := make(map[string]string)
-	globalTokens := 0
-	globalCards := 0
-
+	var allCards []Card
 	for _, name := range names {
 		rel := MemoryDirRel + "/" + name
 		full, confErr := confineMemoryFile(repoDir, name, false)
@@ -255,13 +253,28 @@ func ValidateRepo(repoDir string) ([]ValidationIssue, error) {
 				seenIDs[card.ID] = rel
 			}
 		}
-
-		if card.Kind == KindInvariant && hasAnyGlobalGlob(card.Paths) {
-			globalCards++
-			globalTokens += card.Tokens
-		}
+		allCards = append(allCards, card)
 	}
 
+	issues = append(issues, ValidateGlobalBudget(allCards)...)
+	return issues, nil
+}
+
+// ValidateGlobalBudget enforces repo-wide count and token caps for global wildcard invariants.
+func ValidateGlobalBudget(cards []Card) []ValidationIssue {
+	globalCards := 0
+	globalTokens := 0
+	for _, card := range cards {
+		if card.Kind == KindInvariant && hasAnyGlobalGlob(card.Paths) {
+			globalCards++
+			tokens := card.Tokens
+			if tokens <= 0 {
+				tokens = EstimateCardTokens(card)
+			}
+			globalTokens += tokens
+		}
+	}
+	var issues []ValidationIssue
 	if globalCards > MaxGlobalCards {
 		issues = append(issues, ValidationIssue{
 			RuleID:  "memory-size",
@@ -276,7 +289,7 @@ func ValidateRepo(repoDir string) ([]ValidationIssue, error) {
 			Message: fmt.Sprintf("global invariant budget %d tokens exceeds cap %d", globalTokens, MaxGlobalBudgetTokens),
 		})
 	}
-	return issues, nil
+	return issues
 }
 
 func hasAnyGlobalGlob(paths []string) bool {
