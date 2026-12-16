@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -80,19 +79,8 @@ func (a *App) mcpCallMemoryPropose(raw json.RawMessage, workDir string) (string,
 		cliArgs = append(cliArgs, "--force")
 	}
 
-	var outBuf, errBuf bytes.Buffer
-	sub := &App{
-		Stdin:        strings.NewReader(p.Body),
-		Stdout:       &outBuf,
-		Stderr:       &errBuf,
-		Runner:       a.Runner,
-		Now:          a.Now,
-		SelfRoot:     a.SelfRoot,
-		WorkDir:      targetDir,
-		ColorEnabled: false,
-	}
-	code := sub.Run(cliArgs)
-	return joinMCPStreams(outBuf.String(), errBuf.String()), code != 0, nil
+	out, isErr := a.runSubCommandWithStdinForMCP(targetDir, strings.NewReader(p.Body), cliArgs)
+	return out, isErr, nil
 }
 
 func (a *App) mcpCallMemoryStale(raw json.RawMessage, workDir string) (string, bool, error) {
@@ -194,18 +182,4 @@ func (a *App) mcpCallRunCompressed(raw json.RawMessage, workDir string) (string,
 	cliArgs = append(cliArgs, p.Command...)
 	out, isErr := a.runSubCommandForMCP(targetDir, cliArgs)
 	return out, isErr, nil
-}
-
-func joinMCPStreams(outStr, errStr string) string {
-	var b strings.Builder
-	if strings.TrimSpace(outStr) != "" {
-		b.WriteString(strings.TrimSpace(outStr))
-	}
-	if strings.TrimSpace(errStr) != "" {
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(strings.TrimSpace(errStr))
-	}
-	return b.String()
 }

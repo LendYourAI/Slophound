@@ -223,3 +223,37 @@ func TestConfineFileAcceptsRegularFileAndRejectsEscapesAndDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestConfineOutFileValidAndRejectsEscapesAndSymlinks(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	subDir := filepath.Join(root, "artifacts")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ConfineOutFile(root, ".slophound/proof.json")
+	if err != nil || !strings.HasSuffix(got, filepath.Join(".slophound", "proof.json")) {
+		t.Fatalf("ConfineOutFile valid failed: (%q, %v)", got, err)
+	}
+	for _, bad := range []string{"", ".", "artifacts", "../escape.json", filepath.Join(outside, "proof.json")} {
+		if _, err := ConfineOutFile(root, bad); err == nil {
+			t.Fatalf("ConfineOutFile(%q) expected error, got nil", bad)
+		}
+	}
+
+	symDir := filepath.Join(root, "sym-dir")
+	if err := os.Symlink(outside, symDir); err == nil {
+		if _, err := ConfineOutFile(root, "sym-dir/proof.json"); err == nil {
+			t.Fatalf("expected ConfineOutFile error for symlinked parent directory")
+		}
+	}
+	outFile := filepath.Join(outside, "target.json")
+	_ = os.WriteFile(outFile, []byte("{}"), 0o644)
+	symFile := filepath.Join(root, "sym-proof.json")
+	if err := os.Symlink(outFile, symFile); err == nil {
+		if _, err := ConfineOutFile(root, "sym-proof.json"); err == nil {
+			t.Fatalf("expected ConfineOutFile error for symlinked target file")
+		}
+	}
+}

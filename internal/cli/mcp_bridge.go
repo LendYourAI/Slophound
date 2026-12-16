@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/LendYourAI/slophound/internal/mcp"
@@ -66,9 +67,16 @@ func (a *App) mcpHandlers() mcp.ToolHandlers {
 }
 
 func (a *App) runSubCommandForMCP(workDir string, args []string) (string, bool) {
+	return a.runSubCommandWithStdinForMCP(workDir, strings.NewReader(""), args)
+}
+
+func (a *App) runSubCommandWithStdinForMCP(workDir string, stdin io.Reader, args []string) (string, bool) {
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
 	var outBuf, errBuf bytes.Buffer
 	sub := &App{
-		Stdin:        strings.NewReader(""),
+		Stdin:        stdin,
 		Stdout:       &outBuf,
 		Stderr:       &errBuf,
 		Runner:       a.Runner,

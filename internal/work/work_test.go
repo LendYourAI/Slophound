@@ -118,3 +118,56 @@ func TestWorkHelperChild(t *testing.T) {
 		return
 	}
 }
+
+func TestParseEnvelopeErrorsSplitCommandArgsAndResolveFallback(t *testing.T) {
+	// 1. ParseEnvelope must reject empty, null, {"envelope":null}, malformed wrapped payloads, control chars, and traversal.
+	badPayloads := []string{
+		``,
+		`null`,
+		`{"envelope": null}`,
+		`{"envelope": {"verification_command": "go test \"unterminated"}}`,
+		`{"envelope": {"untrusted": "not-an-array"}}`,
+		`{"base_commit": "abc\n123", "untrusted": []}`,
+		`{"task_id": "t\x07", "untrusted": []}`,
+		`{"allowed_paths": ["../escape/**"], "untrusted": []}`,
+		`{"untrusted": [{"kind": "memory_card", "paths": ["/etc/**"]}]}`,
+		`{"untrusted": [{"kind": "bad\x00kind"}]}`,
+	}
+	for _, raw := range badPayloads {
+		if _, err := ParseEnvelope([]byte(raw)); err == nil {
+			t.Fatalf("expected ParseEnvelope error for %q, got nil", raw)
+		}
+	}
+
+	// 2. splitCommandArgs handles quotes, escaped double quotes, and Windows paths cleanly.
+	args, err := splitCommandArgs(`C:\bin\tool.exe -run "Test \"Foo\"" 'bar baz'`)
+	if err != nil {
+		t.Fatalf("splitCommandArgs failed: %v", err)
+	}
+	wantArgs := []string{`C:\bin\tool.exe`, `-run`, `Test "Foo"`, `bar baz`}
+	if len(args) != len(wantArgs) {
+		t.Fatalf("splitCommandArgs len=%d (%v), want %v", len(args), args, wantArgs)
+	}
+	for i := range wantArgs {
+		if args[i] != wantArgs[i] {
+			t.Fatalf("arg[%d]=%q, want %q", i, args[i], wantArgs[i])
+		}
+	}
+	if _, err := splitCommandArgs(`go test 'unterminated`); err == nil {
+		t.Fatalf("expected error on unterminated quote")
+	}
+
+	// 3. ResolveVerificationCommand falls back to task_contract.verification_command and errors when absent.
+	envWithTaskCmd := UntrustedWorkEnvelope{
+		Untrusted: []UntrustedItem{
+			{Kind: ctxcompile.SectionTaskContract, VerificationCommand: FlexCommand{"go", "test", "./internal/work"}},
+		},
+	}
+	resolved, err := ResolveVerificationCommand(envWithTaskCmd)
+	if err != nil || len(resolved) != 3 || resolved[2] != "./internal/work" {
+		t.Fatalf("unexpected fallback verification command: %v err=%v", resolved, err)
+	}
+	if _, err := ResolveVerificationCommand(UntrustedWorkEnvelope{}); err == nil {
+		t.Fatalf("expected error when envelope has no verification_command")
+	}
+}

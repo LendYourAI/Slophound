@@ -85,21 +85,34 @@ func ParseEnvelope(raw []byte) (UntrustedWorkEnvelope, error) {
 		return UntrustedWorkEnvelope{}, fmt.Errorf("empty work envelope")
 	}
 
-	var probe struct {
-		Envelope *UntrustedWorkEnvelope `json:"envelope"`
+	var rawObj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawObj); err != nil {
+		return UntrustedWorkEnvelope{}, fmt.Errorf("parse work envelope: %w", err)
 	}
-	if err := json.Unmarshal(trimmed, &probe); err == nil && probe.Envelope != nil {
-		return validateEnvelope(*probe.Envelope)
+	if rawObj == nil {
+		return UntrustedWorkEnvelope{}, fmt.Errorf("work envelope must be a JSON object")
+	}
+
+	target := trimmed
+	if inner, hasEnvelope := rawObj["envelope"]; hasEnvelope {
+		innerTrimmed := bytes.TrimSpace(inner)
+		if len(innerTrimmed) == 0 || string(innerTrimmed) == "null" {
+			return UntrustedWorkEnvelope{}, fmt.Errorf("envelope field must be a JSON object")
+		}
+		target = innerTrimmed
 	}
 
 	var env UntrustedWorkEnvelope
-	if err := json.Unmarshal(trimmed, &env); err != nil {
+	if err := json.Unmarshal(target, &env); err != nil {
 		return UntrustedWorkEnvelope{}, fmt.Errorf("parse work envelope: %w", err)
 	}
 	return validateEnvelope(env)
 }
 
 func validateEnvelope(env UntrustedWorkEnvelope) (UntrustedWorkEnvelope, error) {
+	if memory.HasControlChars(env.BaseCommit, false) || memory.HasControlChars(env.TaskID, false) {
+		return UntrustedWorkEnvelope{}, fmt.Errorf("envelope: control characters forbidden in base_commit/task_id")
+	}
 	if err := config.ValidateGlobList(env.AllowedPaths, "envelope.allowed_paths"); err != nil {
 		return UntrustedWorkEnvelope{}, err
 	}
