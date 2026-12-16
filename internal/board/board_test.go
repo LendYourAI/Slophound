@@ -221,14 +221,21 @@ func (m *mockRunner) Run(dir string, stdin []byte, name string, args ...string) 
 		switch sub {
 		case "list":
 			labelFilter := ""
+			stateFilter := ""
 			for i := 2; i < len(args); i++ {
 				if args[i] == "--label" && i+1 < len(args) {
 					labelFilter = args[i+1]
+					i++
+				} else if args[i] == "--state" && i+1 < len(args) {
+					stateFilter = args[i+1]
 					i++
 				}
 			}
 			matched := make([]Issue, 0)
 			for _, iss := range m.issues {
+				if stateFilter == "open" && iss.State != "" && !strings.EqualFold(iss.State, "open") {
+					continue
+				}
 				if labelFilter == "" {
 					matched = append(matched, iss)
 					continue
@@ -783,6 +790,19 @@ func TestStatusTextAndJSON(t *testing.T) {
 	if rc := RunStatus([]string{"--repo", "acme/demo", "--now", "2026-01-10T12:00:00Z"}, deps); rc != 0 {
 		t.Fatalf("status text rc=%d err=%s", rc, errBuf.String())
 	}
+	issueListCalls := 0
+	for _, c := range m.calls {
+		if len(c.Args) >= 2 && c.Args[0] == "issue" && c.Args[1] == "list" {
+			issueListCalls++
+			joined := strings.Join(c.Args, " ")
+			if !strings.Contains(joined, "--state open") || !strings.Contains(joined, "--limit 200") || strings.Contains(joined, "--label") {
+				t.Fatalf("expected single open issue list call without --label, got: %s", joined)
+			}
+		}
+	}
+	if issueListCalls != 1 {
+		t.Fatalf("expected exactly 1 gh issue list call in RunStatus, got %d (%+v)", issueListCalls, m.calls)
+	}
 	text := out.String()
 	for _, want := range []string{"#16", "status:in-progress", "2h15m left", "#17", "EXPIRED", "#18", "status:ready", "#19", "status:blocked-human", "#45", "status:needs-review", "#47", "@alice"} {
 		if !strings.Contains(text, want) {
@@ -793,6 +813,7 @@ func TestStatusTextAndJSON(t *testing.T) {
 		t.Fatalf("status should only list PRs awaiting/in review queue, got:\n%s", text)
 	}
 
+	m.calls = nil
 	depsJSON, outJSON, errJSON := makeDeps(work, m)
 	if rc := RunStatus([]string{"--repo", "acme/demo", "--format", "json", "--now", "2026-01-10T12:00:00Z"}, depsJSON); rc != 0 {
 		t.Fatalf("status json rc=%d err=%s", rc, errJSON.String())
@@ -806,6 +827,65 @@ func TestStatusTextAndJSON(t *testing.T) {
 	}
 	if rep.Issues[0].Expired || !rep.Issues[1].Expired {
 		t.Fatalf("unexpected expiry state: %+v", rep.Issues)
+	}
+}
+
+func TestStatusSingleQueryPriorityPartitioningAndDedup(t *testing.T) {
+	_, work := setupOriginAndWorkRepo(t)
+	m := &mockRunner{
+		branchPages: [][]apiBranch{{{Name: "feat/10-multi"}}},
+		commitDates: map[string]string{"feat/10-multi": "2026-01-10T11:30:00Z"},
+		issues: []Issue{
+			{
+				Number:    10,
+				Title:     "feat: multi-label highest priority wins",
+				Assignees: []User{{Login: "alice"}},
+				Labels:    []Label{{Name: "status:ready"}, {Name: "status:in-progress"}},
+				Comments:  []Comment{{CreatedAt: "2026-01-10T11:00:00Z", Body: "Claimed-By: @alice"}},
+			},
+			{
+				Number: 11,
+				Title:  "chore: no status label",
+				Labels: []Label{{Name: "bug"}},
+			},
+			{
+				Number: 12,
+				Title:  "feat: ready slice",
+				Labels: []Label{{Name: "status:ready"}},
+			},
+		},
+	}
+
+	deps, out, errBuf := makeDeps(work, m)
+	if rc := RunStatus([]string{"--repo", "acme/demo", "--format", "json", "--now", "2026-01-10T12:00:00Z"}, deps); rc != 0 {
+		t.Fatalf("status rc=%d err=%s", rc, errBuf.String())
+	}
+	issueListCalls := 0
+	for _, c := range m.calls {
+		if len(c.Args) >= 2 && c.Args[0] == "issue" && c.Args[1] == "list" {
+			issueListCalls++
+			joined := strings.Join(c.Args, " ")
+			if !strings.Contains(joined, "--state open") || !strings.Contains(joined, "--limit 200") || !strings.Contains(joined, "--json number,title,body,url,labels,assignees,updatedAt,comments") {
+				t.Fatalf("unexpected issue list args: %s", joined)
+			}
+		}
+	}
+	if issueListCalls != 1 {
+		t.Fatalf("expected 1 gh issue list call, got %d", issueListCalls)
+	}
+
+	var rep StatusReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal status JSON: %v", err)
+	}
+	if len(rep.Issues) != 2 {
+		t.Fatalf("expected 2 status issues (#10 and #12, excluding unlabeled #11), got %+v", rep.Issues)
+	}
+	if rep.Issues[0].Number != 10 || rep.Issues[0].Status != "status:in-progress" || rep.Issues[0].Expired {
+		t.Fatalf("expected #10 in status:in-progress with fresh TTL, got %+v", rep.Issues[0])
+	}
+	if rep.Issues[1].Number != 12 || rep.Issues[1].Status != "status:ready" {
+		t.Fatalf("expected #12 in status:ready, got %+v", rep.Issues[1])
 	}
 }
 

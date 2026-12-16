@@ -152,14 +152,23 @@ func RunStatus(args []string, deps Deps) int {
 		return 2
 	}
 
+	openIssues, err := fetchOpenIssues(deps, repo)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound status: %v\n", err)
+		return 1
+	}
+
 	byStatus := make(map[string][]Issue, len(statusIssueLabels))
-	for _, lbl := range statusIssueLabels {
-		list, err := fetchIssuesByLabel(deps, repo, lbl)
-		if err != nil {
-			fmt.Fprintf(deps.Stderr, "slophound status: %v\n", err)
-			return 1
+	for _, iss := range openIssues {
+		if iss.Number <= 0 {
+			continue
 		}
-		byStatus[lbl] = list
+		for _, lbl := range statusIssueLabels {
+			if hasLabel(iss, lbl) {
+				byStatus[lbl] = append(byStatus[lbl], iss)
+				break
+			}
+		}
 	}
 
 	activeNums := collectIssueNumbers(byStatus["status:in-progress"], byStatus["status:paused-quota"])

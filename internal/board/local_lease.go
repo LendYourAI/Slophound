@@ -142,6 +142,7 @@ func execLocalSweep(deps Deps, cfg config.Config, nowTime time.Time, dryRun bool
 }
 
 func execLocalSweepWithCooldown(deps Deps, cfg config.Config, nowTime time.Time, dryRun bool, cooldown time.Duration) int {
+	skipLeaseSweep := false
 	if cooldown > 0 {
 		skip, cErr := ShouldSkipSweepCooldown(deps.WorkDir, "local", nowTime, cooldown)
 		if cErr != nil {
@@ -150,79 +151,81 @@ func execLocalSweepWithCooldown(deps Deps, cfg config.Config, nowTime time.Time,
 		}
 		if skip {
 			fmt.Fprintf(deps.Stdout, "slophound sweep: skipped (within %s cooldown)\n", cooldown)
-			return 0
+			skipLeaseSweep = true
 		}
 	}
 
-	lb, found, err := LoadLocalBoard(deps.WorkDir)
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
-		return 1
-	}
-	if !found {
-		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
-		if !dryRun {
-			if err := SaveSweepCache(deps.WorkDir, "local", nowTime); err != nil {
+	if !skipLeaseSweep {
+		lb, found, err := LoadLocalBoard(deps.WorkDir)
+		if err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+			return 1
+		}
+		if !found {
+			fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
+			if !dryRun {
+				if err := SaveSweepCache(deps.WorkDir, "local", nowTime); err != nil {
+					fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
+					return 1
+				}
+			}
+			return 0
+		}
+
+		expiredCount := 0
+		ts := nowTime.UTC().Format(time.RFC3339)
+		for i := range lb.Items {
+			it := &lb.Items[i]
+			if it.Status != LocalStatusInProgress && it.Status != LocalStatusPausedQuota {
+				continue
+			}
+			exp, ttlHours := localItemExpiry(*it, cfg)
+			if exp != nil && !nowTime.After(*exp) {
+				continue
+			}
+
+			expiredCount++
+			branchStr := it.Branch
+			if branchStr == "" {
+				branchStr = "none"
+			}
+			if dryRun {
+				fmt.Fprintf(deps.Stdout, "[dry-run] would expire #%d (status:%s, branches=%s)\n", it.Number, it.Status, branchStr)
+				continue
+			}
+
+			prevStatus := it.Status
+			it.Status = LocalStatusReady
+			it.Labels = SetStatusLabel(it.Labels, LocalStatusReady)
+			it.Assignee = ""
+			it.ClaimedAt = ""
+			it.LeaseExpiresAt = ""
+			it.PausedUntil = ""
+			it.UpdatedAt = ts
+			it.Comments = append(it.Comments, Comment{
+				CreatedAt: ts,
+				Body:      fmt.Sprintf("Lease expired after inactivity (> %dh from %s). Returning to status:ready.", ttlHours, prevStatus),
+			})
+			fmt.Fprintf(deps.Stdout, "slophound sweep: expired #%d -> status:ready\n", it.Number)
+		}
+
+		if !dryRun && expiredCount > 0 {
+			lb.UpdatedAt = ts
+			if err := SaveLocalBoard(deps.WorkDir, lb); err != nil {
 				fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
 				return 1
 			}
 		}
-		return 0
-	}
-
-	expiredCount := 0
-	ts := nowTime.UTC().Format(time.RFC3339)
-	for i := range lb.Items {
-		it := &lb.Items[i]
-		if it.Status != LocalStatusInProgress && it.Status != LocalStatusPausedQuota {
-			continue
+		if expiredCount == 0 {
+			fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
 		}
-		exp, ttlHours := localItemExpiry(*it, cfg)
-		if exp != nil && !nowTime.After(*exp) {
-			continue
-		}
-
-		expiredCount++
-		branchStr := it.Branch
-		if branchStr == "" {
-			branchStr = "none"
-		}
-		if dryRun {
-			fmt.Fprintf(deps.Stdout, "[dry-run] would expire #%d (status:%s, branches=%s)\n", it.Number, it.Status, branchStr)
-			continue
-		}
-
-		prevStatus := it.Status
-		it.Status = LocalStatusReady
-		it.Labels = SetStatusLabel(it.Labels, LocalStatusReady)
-		it.Assignee = ""
-		it.ClaimedAt = ""
-		it.LeaseExpiresAt = ""
-		it.PausedUntil = ""
-		it.UpdatedAt = ts
-		it.Comments = append(it.Comments, Comment{
-			CreatedAt: ts,
-			Body:      fmt.Sprintf("Lease expired after inactivity (> %dh from %s). Returning to status:ready.", ttlHours, prevStatus),
-		})
-		fmt.Fprintf(deps.Stdout, "slophound sweep: expired #%d -> status:ready\n", it.Number)
-	}
-
-	if !dryRun && expiredCount > 0 {
-		lb.UpdatedAt = ts
-		if err := SaveLocalBoard(deps.WorkDir, lb); err != nil {
-			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
-			return 1
-		}
-	}
-	if expiredCount == 0 {
-		fmt.Fprintln(deps.Stdout, "slophound sweep: no expired claims found")
 	}
 
 	if _, err := execLocalUnblock(deps, dryRun); err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound sweep: unblock check failed: %v\n", err)
 		return 1
 	}
-	if !dryRun {
+	if !dryRun && !skipLeaseSweep {
 		if err := SaveSweepCache(deps.WorkDir, "local", nowTime); err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound sweep: %v\n", err)
 			return 1
