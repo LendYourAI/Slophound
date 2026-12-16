@@ -8,9 +8,11 @@ import (
 	"github.com/LendYourAI/slophound/internal/ledger"
 	"github.com/LendYourAI/slophound/internal/plan"
 	"github.com/LendYourAI/slophound/internal/prmeta"
+	"github.com/LendYourAI/slophound/internal/secrets"
 	"github.com/LendYourAI/slophound/internal/syncer"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -186,6 +188,8 @@ func (a *App) Run(args []string) int {
 		return a.runCmdRun(rest)
 	case "work":
 		return a.runWork(rest)
+	case "pr":
+		return a.runPR(rest)
 	case "pr-meta":
 		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
 	case "pre-pr":
@@ -251,6 +255,7 @@ Commands:
   memory       Manage path-scoped git-verified project memory cards (.slophound/memory/)
   run          Execute command, save full log, and emit token-bounded failure digest
   work         Prepare context or run verification for lendyour.ai UntrustedWorkEnvelope
+  pr           Open, sync verification body, mark ready, and merge PRs atomically
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   pre-pr       Run shift-left pre-PR gate: check guardrails, pr-meta, and diff-line coverage
   review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate
@@ -278,5 +283,208 @@ Exit codes:
   0  Pass
   1  Check, guardrail, or validation failure
   2  Usage, configuration, or runtime error
+  3  Circuit-breaker or status:blocked-human stop
 `)
+}
+
+func (a *App) emitPRResult(format string, payload any, renderText func()) int {
+	if format == "json" {
+		if err := writeIndentedJSON(a.Stdout, payload); err != nil {
+			fmt.Fprintf(a.Stderr, "slophound pr: %v\n", err)
+			return 2
+		}
+		return 0
+	}
+	renderText()
+	return 0
+}
+
+func renderPROpenText(w io.Writer, res PROpenResult) {
+	for _, n := range res.MetaNotices {
+		fmt.Fprintln(w, n)
+	}
+	verb := strings.ToUpper(res.Action)
+	if res.DryRun {
+		fmt.Fprintf(w, "slophound pr open: DRY-RUN | repo=%s | branch=%s -> %s | draft=%t", res.Repo, res.Branch, res.Base, res.Draft)
+	} else {
+		fmt.Fprintf(w, "slophound pr open: %s | pr=#%d | url=%s | branch=%s -> %s", verb, res.PRNumber, res.PRURL, res.Branch, res.Base)
+	}
+	if res.TargetLabel != "" {
+		fmt.Fprintf(w, " | label=%s", res.TargetLabel)
+	}
+	fmt.Fprintln(w)
+}
+
+func renderPRReadyText(w io.Writer, res PRReadyResult) {
+	for _, n := range res.MetaNotices {
+		fmt.Fprintln(w, n)
+	}
+	if res.DryRun {
+		fmt.Fprintf(w, "slophound pr ready: DRY-RUN | pr=#%d | was_draft=%t | body_synced=%t | label=status:needs-review\n", res.PRNumber, res.WasDraft, res.BodySynced)
+		return
+	}
+	fmt.Fprintf(w, "slophound pr ready: READY | pr=#%d | label=status:needs-review | synced_issues=%d\n", res.PRNumber, len(res.SyncedIssues))
+}
+
+func renderPRSyncBodyText(w io.Writer, res PRSyncBodyResult) {
+	if res.DryRun {
+		fmt.Fprintf(w, "slophound pr sync-body: DRY-RUN | pr=#%d\n%s", res.PRNumber, res.Verification)
+		return
+	}
+	fmt.Fprintf(w, "slophound pr sync-body: SYNCED | pr=#%d | url=%s\n", res.PRNumber, res.PRURL)
+}
+
+func renderPRMergeText(w io.Writer, res PRMergeResult) {
+	gateStatus := ""
+	if res.ReviewGate != nil {
+		gateStatus = res.ReviewGate.Status
+	}
+	if res.DryRun && res.OK {
+		fmt.Fprintf(w, "slophound pr merge: DRY-RUN READY | pr=#%d | ci=%d passed | review-gate=%s | delete_branch=%t\n", res.PRNumber, res.CIChecksTotal, gateStatus, res.DeleteBranch)
+		return
+	}
+	if res.OK {
+		fmt.Fprintf(w, "slophound pr merge: MERGED | pr=#%d | review-gate=%s | unblocked=%d | local_branch_deleted=%t\n", res.PRNumber, gateStatus, len(res.UnblockedIssues), res.LocalBranchDeleted)
+		return
+	}
+	for _, e := range res.Errors {
+		fmt.Fprintf(w, "slophound pr merge: %s\n", e)
+	}
+}
+
+func printPRUsage(w io.Writer) {
+	fmt.Fprint(w, "Usage: slophound pr <open|ready|sync-body|merge> [options]\n\nSubcommands:\n  open       Populate verification, run pre-pr, secret-scan, open/update PR, sync labels\n  ready      Refresh verification if --proof given, verify pre-pr, mark ready, sync labels\n  sync-body  Deterministically replace or append ## Verification on an existing PR\n  merge      Verify CI checks + review-gate PASS, squash-merge, unblock DAG tasks, clean branch\n")
+}
+
+func printPROpenUsage(w io.Writer) {
+	fmt.Fprint(w, "Usage: slophound pr open --title <title> [--body-file <file> | --body <text>] [options]\nFlags: --title, --body-file, --body, --proof, --base, --head, --repo (-R), --repo-dir, --draft, --skip-paths, --dry-run, --format <text|json>, -h/--help\n")
+}
+
+func printPRReadyUsage(w io.Writer) {
+	fmt.Fprint(w, "Usage: slophound pr ready <pr-ref> [options]\nFlags: --proof, --base, --head, --repo (-R), --repo-dir, --skip-paths, --dry-run, --format <text|json>, -h/--help\n")
+}
+
+func printPRSyncBodyUsage(w io.Writer) {
+	fmt.Fprint(w, "Usage: slophound pr sync-body <pr-ref> [options]\nFlags: --proof, --ran, --result, --tests, --seeds, --not-run, --repo (-R), --repo-dir, --dry-run, --format <text|json>, -h/--help\n")
+}
+
+func printPRMergeUsage(w io.Writer) {
+	fmt.Fprint(w, "Usage: slophound pr merge <pr-ref> [options]\nFlags: --repo (-R), --repo-dir, --auto-track-nits, --delete-branch, --no-delete-branch, --dry-run, --format <text|json>, -h/--help\n")
+}
+
+func scanPRPayloadForSecrets(texts ...string) error {
+	for _, text := range texts {
+		for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+			if ruleID, ok := secrets.MatchLine(line); ok {
+				return fmt.Errorf("refusing GitHub mutation: potential secret detected (%s)", ruleID)
+			}
+		}
+	}
+	return nil
+}
+
+func evaluateStatusCheckRollup(checks []prStatusItem) (failing, pending []string) {
+	for _, c := range checks {
+		name := strings.TrimSpace(c.Name)
+		if name == "" {
+			name = strings.TrimSpace(c.Context)
+		}
+		if name == "" {
+			name = "(unnamed check)"
+		}
+		st, conc, state := strings.ToUpper(strings.TrimSpace(c.Status)), strings.ToUpper(strings.TrimSpace(c.Conclusion)), strings.ToUpper(strings.TrimSpace(c.State))
+		if st != "" || conc != "" || strings.EqualFold(c.Typename, "CheckRun") {
+			if st != "" && st != "COMPLETED" {
+				pending = append(pending, fmt.Sprintf("%s (%s)", name, st))
+			} else if conc == "" {
+				pending = append(pending, fmt.Sprintf("%s (UNKNOWN)", name))
+			} else if conc != "SUCCESS" && conc != "NEUTRAL" && conc != "SKIPPED" {
+				failing = append(failing, fmt.Sprintf("%s (%s)", name, conc))
+			}
+			continue
+		}
+		if state == "FAILURE" || state == "ERROR" {
+			failing = append(failing, fmt.Sprintf("%s (%s)", name, state))
+		} else if state != "SUCCESS" {
+			if state == "" {
+				state = "PENDING"
+			}
+			pending = append(pending, fmt.Sprintf("%s (%s)", name, state))
+		}
+	}
+	return failing, pending
+}
+
+func hasLabelCLI(labels []board.Label, name string) bool {
+	for _, l := range labels {
+		if l.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func isSafeGitRefCLI(ref string) bool {
+	r := strings.TrimSpace(ref)
+	return r != "" && !strings.HasPrefix(r, "-") && !strings.ContainsAny(r, " \t\r\n\x00")
+}
+
+func firstNonEmptyErrCLI(errOut []byte, err error) string {
+	if msg := strings.TrimSpace(string(errOut)); msg != "" {
+		return msg
+	}
+	return err.Error()
+}
+
+var (
+	prVerifHeadingRe = regexp.MustCompile(`^##\s+Verification\s*$`)
+	prNextH2Re       = regexp.MustCompile(`^##\s+`)
+)
+
+func parseExistingVerification(body string) map[string]string {
+	out := make(map[string]string, 5)
+	keys := []string{"RAN", "RESULT", "TESTS", "SEEDS", "NOT RUN"}
+	inVerif := false
+	for _, raw := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		ln := strings.TrimSpace(raw)
+		if !inVerif {
+			inVerif = prVerifHeadingRe.MatchString(ln)
+			continue
+		}
+		if prNextH2Re.MatchString(ln) {
+			break
+		}
+		for _, k := range keys {
+			if strings.HasPrefix(ln, k+":") {
+				out[k] = strings.TrimSpace(strings.TrimPrefix(ln, k+":"))
+			}
+		}
+	}
+	return out
+}
+
+func upsertVerificationSection(body, sec string) string {
+	norm := strings.ReplaceAll(strings.TrimPrefix(body, "\xef\xbb\xbf"), "\r\n", "\n")
+	secTrim := strings.TrimRight(sec, "\n")
+	if strings.TrimSpace(norm) == "" {
+		return secTrim + "\n"
+	}
+	lines := strings.Split(norm, "\n")
+	start, end := -1, len(lines)
+	for i, ln := range lines {
+		if start < 0 && prVerifHeadingRe.MatchString(strings.TrimSpace(ln)) {
+			start = i
+		} else if start >= 0 && prNextH2Re.MatchString(strings.TrimSpace(ln)) {
+			end = i
+			break
+		}
+	}
+	if start < 0 {
+		return strings.TrimRight(norm, "\n") + "\n\n" + secTrim + "\n"
+	}
+	out := append(append([]string{}, lines[:start]...), strings.Split(secTrim, "\n")...)
+	if end < len(lines) {
+		out = append(append(out, ""), lines[end:]...)
+	}
+	return strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n"
 }
