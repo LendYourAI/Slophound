@@ -193,7 +193,7 @@ func TestWorkflowsAndActionSafetyInvariants(t *testing.T) {
 		"linux_amd64",
 		"windows_amd64",
 		"windows_arm64",
-		"prerelease: ${{ contains(github.ref_name, '-') }}",
+		"prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}",
 		"actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
 		"actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
 		"softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65",
@@ -376,7 +376,7 @@ func TestReleaseWorkflowGeneratesValidManifests(t *testing.T) {
 	for _, want := range []string{
 		"- 'v*.*.*'",
 		"linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64",
-		"prerelease: ${{ contains(github.ref_name, '-') }}",
+		"prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}",
 	} {
 		if !strings.Contains(releaseYML, want) {
 			t.Fatalf("release.yml missing %q", want)
