@@ -417,6 +417,12 @@ func (a *App) runCheck(args []string) int {
 		}
 	}
 	var bErr error
+	memFindings, memErr := validateMemoryFindings(repoDir, skipSecrets)
+	if memErr != nil {
+		fmt.Fprintf(a.Stderr, "slophound check: %v\n", memErr)
+		return 2
+	}
+	findings = append(findings, memFindings...)
 	findings, bErr = applyCheckBaseline(repoDir, findings, diffRes, baselinePath, noBaseline)
 	if bErr != nil {
 		fmt.Fprintf(a.Stderr, "slophound check: %v\n", bErr)

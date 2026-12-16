@@ -180,6 +180,8 @@ func (a *App) Run(args []string) int {
 		return a.runExplain(rest)
 	case "context":
 		return a.runContext(rest)
+	case "memory":
+		return a.runMemory(rest)
 	case "pr-meta":
 		return prmeta.RunPRMeta(rest, a.Stdin, a.Stdout, a.Stderr)
 	case "review":
@@ -240,6 +242,7 @@ Commands:
   rules        List built-in guardrail rules from the central catalog (--pack, --category, --format)
   explain      Show rationale and Bad-vs-Good examples for a rule ID
   context      Print concise (<350-token) session-resume briefing for current branch and active task
+  memory       Manage path-scoped git-verified project memory cards (.slophound/memory/)
   pr-meta      Validate PR branch, conventional title, issue link, summary, verification, and CODEOWNERS
   review       Run blind PR review workflows: pack, submit (review + labels + gate), and gate
   review-pack  Generate a prompt-injection-fenced blind PR review dossier (reviewer != author)
