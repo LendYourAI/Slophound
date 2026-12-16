@@ -265,7 +265,7 @@ func TestV05DocsConsistency(t *testing.T) {
 		"--next", "--worktree", "--claim",
 	} {
 		if !strings.Contains(arch, want) {
-			t.Fatalf("docs/architecture.md missing v0.6.0-alpha component %q", want)
+			t.Fatalf("docs/architecture.md missing v0.6.1-alpha component %q", want)
 		}
 	}
 	archRuleRe := regexp.MustCompile("`((?:SLOP|DEP|TS|PY|GO|RS|SQL|GHA|PLAN)-[A-Z0-9-]+)`")
@@ -295,8 +295,8 @@ func TestV05DocsConsistency(t *testing.T) {
 			t.Fatalf("README.md missing timeless feature reference %q", want)
 		}
 	}
-	if Version != "0.6.0-alpha" {
-		t.Fatalf("cli.Version = %q, want 0.6.0-alpha", Version)
+	if Version != "0.6.1-alpha" {
+		t.Fatalf("cli.Version = %q, want 0.6.1-alpha", Version)
 	}
 	for _, verFile := range []string{"internal/syncer/types.go", "internal/mcp/server.go", "action.yml", "install.sh", "install.ps1", "AGENTS.md", "docs/architecture.md", "docs/testing.md"} {
 		body := readRepoFileForDistTests(t, root, verFile)
