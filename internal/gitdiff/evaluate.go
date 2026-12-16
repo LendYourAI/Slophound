@@ -125,21 +125,25 @@ func EvaluateWithOptions(res *DiffResult, cfg config.Config, opts EvaluateOption
 			})
 		}
 
-		addedLogicLines, uiAddedLogicLines, totalChanged := countVolumeLines(res, cfg)
+		bd := countVolumeLines(res, cfg)
 		effectiveMaxChanged := cfg.MaxChangedLines
-		if effectiveMaxChanged > 0 && addedLogicLines > 0 && uiAddedLogicLines*100 >= addedLogicLines*70 {
+		if effectiveMaxChanged > 0 && bd.addedLogic > 0 && bd.uiAddedLogic*100 >= bd.addedLogic*70 {
 			effectiveMaxChanged = cfg.UIMaxChangedLines
 		}
-		if effectiveMaxChanged > 0 && addedLogicLines > effectiveMaxChanged {
+		if effectiveMaxChanged > 0 && bd.addedLogic > effectiveMaxChanged {
+			diffLabel := res.DiffSpec
+			if diffLabel == "" {
+				diffLabel = "none"
+			}
 			violations = append(violations, Violation{
 				RuleID:  "max-changed-lines",
-				Message: fmt.Sprintf("%d added logic lines exceeds limit %d", addedLogicLines, effectiveMaxChanged),
+				Message: fmt.Sprintf("%d added logic lines exceeds limit %d (diff=%s; excluded: tests=%d, assets=%d, deletions=%d; set SLOPHOUND_BASE=<ref> or --base <ref> if stacked)", bd.addedLogic, effectiveMaxChanged, diffLabel, bd.excludedTests, bd.excludedAssets, bd.totalDeleted),
 			})
 		}
-		if cfg.MaxTotalChangedLines > 0 && totalChanged > cfg.MaxTotalChangedLines {
+		if cfg.MaxTotalChangedLines > 0 && bd.totalChanged > cfg.MaxTotalChangedLines {
 			violations = append(violations, Violation{
 				RuleID:  "max-total-changed-lines",
-				Message: fmt.Sprintf("%d total changed lines exceeds limit %d", totalChanged, cfg.MaxTotalChangedLines),
+				Message: fmt.Sprintf("%d total changed lines exceeds limit %d", bd.totalChanged, cfg.MaxTotalChangedLines),
 			})
 		}
 	}
@@ -301,54 +305,85 @@ func isDefaultOverridableProtectedPattern(pat string) bool {
 	}
 }
 
-func countVolumeLines(res *DiffResult, cfg config.Config) (addedLogicLines, uiAddedLogicLines, totalChanged int) {
+type volumeBreakdown struct {
+	addedLogic     int
+	uiAddedLogic   int
+	excludedTests  int
+	excludedAssets int
+	totalDeleted   int
+	totalChanged   int
+}
+
+type volumeExclusionKind uint8
+
+const (
+	volumeExcludeNone volumeExclusionKind = iota
+	volumeExcludeTest
+	volumeExcludeAsset
+)
+
+func countVolumeLines(res *DiffResult, cfg config.Config) volumeBreakdown {
 	hasEntryNumstat := false
 	entryTotal := 0
+	entryDeleted := 0
 	for _, e := range res.Entries {
 		if e.Additions > 0 || e.Deletions > 0 {
 			hasEntryNumstat = true
 			entryTotal += e.Additions + e.Deletions
+			entryDeleted += e.Deletions
 		}
 	}
 
-	totalChanged = res.TotalChangedLines
-	if totalChanged == 0 && hasEntryNumstat {
-		totalChanged = entryTotal
+	bd := volumeBreakdown{
+		totalDeleted: res.TotalDeleted,
+		totalChanged: res.TotalChangedLines,
+	}
+	if bd.totalChanged == 0 && hasEntryNumstat {
+		bd.totalChanged = entryTotal
+	}
+	if bd.totalDeleted == 0 && hasEntryNumstat {
+		bd.totalDeleted = entryDeleted
 	}
 
 	if !hasEntryNumstat {
 		if res.TotalAdded > 0 {
-			return res.TotalAdded, 0, totalChanged
+			bd.addedLogic = res.TotalAdded
+		} else if res.TotalDeleted == 0 && res.TotalChangedLines > 0 {
+			bd.addedLogic = res.TotalChangedLines
 		}
-		if res.TotalDeleted == 0 && res.TotalChangedLines > 0 {
-			return res.TotalChangedLines, 0, totalChanged
-		}
-		return 0, 0, totalChanged
+		return bd
 	}
 
 	for _, e := range res.Entries {
-		if e.Additions <= 0 || isVolumeExcludedPath(e.Path) {
+		if e.Additions <= 0 {
 			continue
 		}
-		addedLogicLines += e.Additions
-		if isUIPath(e.Path, cfg.UIPaths) {
-			uiAddedLogicLines += e.Additions
+		switch classifyVolumeExclusion(e.Path) {
+		case volumeExcludeTest:
+			bd.excludedTests += e.Additions
+		case volumeExcludeAsset:
+			bd.excludedAssets += e.Additions
+		default:
+			bd.addedLogic += e.Additions
+			if isUIPath(e.Path, cfg.UIPaths) {
+				bd.uiAddedLogic += e.Additions
+			}
 		}
 	}
-	return addedLogicLines, uiAddedLogicLines, totalChanged
+	return bd
 }
 
-func isVolumeExcludedPath(p string) bool {
+func classifyVolumeExclusion(p string) volumeExclusionKind {
 	norm := strings.ReplaceAll(p, "\\", "/")
 	low := strings.ToLower(norm)
 	if MatchGlob("tests/**", low) || MatchGlob("**/__tests__/**", low) {
-		return true
+		return volumeExcludeTest
 	}
 	if MatchGlob("**/*_test.go", low) || MatchGlob("**/*.test.*", low) || MatchGlob("**/*.spec.*", low) {
-		return true
+		return volumeExcludeTest
 	}
 	if MatchGlob("**/*.lock", low) || MatchGlob("**/*.snap", low) || MatchGlob("**/*.min.*", low) || MatchGlob("**/*.svg", low) {
-		return true
+		return volumeExcludeAsset
 	}
 	base := low
 	if idx := strings.LastIndexByte(low, '/'); idx >= 0 {
@@ -356,9 +391,9 @@ func isVolumeExcludedPath(p string) bool {
 	}
 	switch base {
 	case "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "cargo.lock":
-		return true
+		return volumeExcludeAsset
 	}
-	return false
+	return volumeExcludeNone
 }
 
 func isUIPath(p string, uiPaths []string) bool {
