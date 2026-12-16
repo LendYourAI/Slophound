@@ -21,6 +21,7 @@ func ReviewCASOptions() board.CASResolveOptions {
 			"Review lease expired",
 			"Lease expired",
 			"Review released",
+			"## Independent AI PR Review",
 		},
 		CheckExpiry: true,
 		DefaultTTL:  ReviewLeaseTTL,
@@ -82,4 +83,45 @@ func AcquireReviewCASClaim(
 		return board.APIComment{}, raceErr
 	}
 	return posted, nil
+}
+
+// hasActiveReviewLease reports whether prComments contain an active, unreleased
+// Review-Claimed-By lease that has not been superseded by a subsequent PR review.
+func hasActiveReviewLease(comments []gateComment, reviews []gateReview, now time.Time) bool {
+	if len(comments) == 0 {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	apiComments := make([]board.APIComment, 0, len(comments))
+	createdByID := make(map[int64]string, len(comments))
+	for i, c := range comments {
+		id := int64(i + 1)
+		apiComments = append(apiComments, board.APIComment{
+			ID:        id,
+			Body:      c.Body,
+			CreatedAt: c.CreatedAt,
+			User:      c.Author,
+		})
+		createdByID[id] = c.CreatedAt
+	}
+	winner, found := board.ResolveCASWinner(apiComments, now, ReviewCASOptions())
+	if !found {
+		return false
+	}
+	claimTime, claimErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(createdByID[winner.CommentID]))
+	if claimErr == nil {
+		for _, r := range reviews {
+			if !reviewHeadingRe.MatchString(r.Body) {
+				continue
+			}
+			if subTime, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(r.SubmittedAt)); err == nil {
+				if !subTime.Before(claimTime) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

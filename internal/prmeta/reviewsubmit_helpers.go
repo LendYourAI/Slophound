@@ -10,12 +10,24 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
 )
 
 var closingIssueRe = regexp.MustCompile(`(?im)\b(?:Closes|Fixes|Resolves)\s+#([1-9][0-9]*)\b`)
+
+var reviewLifecycleLabels = []string{
+	"status:ready",
+	"status:in-progress",
+	"status:needs-review",
+	"status:changes-requested",
+	"status:approved",
+	"status:blocked",
+	"status:blocked-human",
+	"status:paused-quota",
+}
 
 type reviewBodyMeta struct {
 	verdict     string
@@ -25,14 +37,15 @@ type reviewBodyMeta struct {
 }
 
 type submitPRView struct {
-	Number     int           `json:"number"`
-	URL        string        `json:"url"`
-	Body       string        `json:"body"`
-	Author     board.User    `json:"author"`
-	HeadRefOid string        `json:"headRefOid"`
-	Labels     []board.Label `json:"labels"`
-	Reviews    []gateReview  `json:"reviews"`
-	Comments   []gateComment `json:"comments"`
+	Number      int           `json:"number"`
+	URL         string        `json:"url"`
+	Body        string        `json:"body"`
+	Author      board.User    `json:"author"`
+	BaseRefName string        `json:"baseRefName"`
+	HeadRefOid  string        `json:"headRefOid"`
+	Labels      []board.Label `json:"labels"`
+	Reviews     []gateReview  `json:"reviews"`
+	Comments    []gateComment `json:"comments"`
 }
 
 // ValidateReviewBody validates the structured tokens and [DEFECT] rules for a PR review body.
@@ -119,13 +132,31 @@ func fetchPRAndUserForSubmit(deps board.Deps, repo string, prNum int, dryRun, gh
 	if dryRun && (!ghAvailable || repo == "(dry-run)") {
 		return submitPRView{Number: prNum}, "", true, 0
 	}
-	prBytes, prErr, err := deps.Runner.Run(
-		deps.WorkDir, nil, "gh",
-		"pr", "view", strconv.Itoa(prNum),
-		"--repo", repo,
-		"--json", "number,url,body,author,headRefOid,labels,reviews,comments",
+
+	var (
+		prBytes, prErr     []byte
+		prRunErr           error
+		userBytes, userErr []byte
+		userRunErr         error
 	)
-	if err != nil || len(bytes.TrimSpace(prBytes)) == 0 {
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		prBytes, prErr, prRunErr = deps.Runner.Run(
+			deps.WorkDir, nil, "gh",
+			"pr", "view", strconv.Itoa(prNum),
+			"--repo", repo,
+			"--json", "number,url,body,author,baseRefName,headRefOid,labels,reviews,comments",
+		)
+	}()
+	go func() {
+		defer wg.Done()
+		userBytes, userErr, userRunErr = deps.Runner.Run(deps.WorkDir, nil, "gh", "api", "user", "--jq", ".login")
+	}()
+	wg.Wait()
+
+	if prRunErr != nil || len(bytes.TrimSpace(prBytes)) == 0 {
 		if dryRun {
 			return submitPRView{Number: prNum}, "", true, 0
 		}
@@ -138,8 +169,7 @@ func fetchPRAndUserForSubmit(deps board.Deps, repo string, prNum int, dryRun, gh
 		return submitPRView{}, "", false, 2
 	}
 
-	userBytes, userErr, err := deps.Runner.Run(deps.WorkDir, nil, "gh", "api", "user", "--jq", ".login")
-	if err != nil {
+	if userRunErr != nil {
 		if dryRun {
 			return pr, "", true, 0
 		}
@@ -155,53 +185,85 @@ func fetchPRAndUserForSubmit(deps board.Deps, repo string, prNum int, dryRun, gh
 }
 
 func fetchGatePR(deps board.Deps, repo string, prNum int) (gatePR, error) {
-	prBytes, prErr, err := deps.Runner.Run(
-		deps.WorkDir, nil, "gh",
-		"pr", "view", strconv.Itoa(prNum),
-		"--repo", repo,
-		"--json", "number,url,headRefOid,labels,reviews,comments",
-	)
-	if err != nil {
-		return gatePR{}, fmt.Errorf("gh pr view #%d: %s", prNum, strings.TrimSpace(string(prErr)))
-	}
-	var pr gatePR
-	if err := json.Unmarshal(prBytes, &pr); err != nil {
-		return gatePR{}, fmt.Errorf("parse PR JSON: %w", err)
-	}
-	return pr, nil
+	return fetchGatePRWithBase(deps, repo, prNum)
 }
 
-func handleSubmitDryRun(deps board.Deps, repo string, prNum int, reviewFlag, targetLabel string, linkedIssues []int, pr submitPRView, submitBody, currentUser string, offline bool, maxRounds int) int {
-	fmt.Fprintf(deps.Stdout, "[dry-run] would run: gh pr review %d --repo %s %s --body-file -\n", prNum, repo, reviewFlag)
-	fmt.Fprintf(deps.Stdout, "[dry-run] would sync PR #%d labels -> %s\n", prNum, targetLabel)
-	for _, issNum := range linkedIssues {
-		fmt.Fprintf(deps.Stdout, "[dry-run] would sync issue #%d labels -> %s\n", issNum, targetLabel)
-	}
+func handleSubmitDryRun(
+	deps board.Deps,
+	repo string,
+	prNum int,
+	reviewFlag, targetLabel, verdict string,
+	pr submitPRView,
+	submitBody, currentUser string,
+	offline, autoTrackNITs bool,
+	gateOpts GateOptions,
+	nowTime time.Time,
+) int {
 	if offline {
+		fmt.Fprintf(deps.Stdout, "[dry-run] would run: gh pr review %d --repo %s %s --body-file -\n", prNum, repo, reviewFlag)
+		fmt.Fprintf(deps.Stdout, "[dry-run] would sync PR #%d labels -> %s\n", prNum, targetLabel)
+		for _, issNum := range extractClosingIssues(pr.Body) {
+			fmt.Fprintf(deps.Stdout, "[dry-run] would sync issue #%d labels -> %s\n", issNum, targetLabel)
+		}
 		fmt.Fprintln(deps.Stdout, "[dry-run] offline: body format validated; skipped live PR head and review-gate lookup")
 		return 0
 	}
+
 	simPR := gatePR{
-		Number:     pr.Number,
-		URL:        pr.URL,
-		Body:       pr.Body,
-		HeadRefOid: pr.HeadRefOid,
-		Labels:     append([]board.Label(nil), pr.Labels...),
-		Reviews:    append([]gateReview(nil), pr.Reviews...),
-		Comments:   append([]gateComment(nil), pr.Comments...),
+		Number:      pr.Number,
+		URL:         pr.URL,
+		Body:        pr.Body,
+		BaseRefName: pr.BaseRefName,
+		HeadRefOid:  pr.HeadRefOid,
+		Labels:      append([]board.Label(nil), pr.Labels...),
+		Reviews:     append([]gateReview(nil), pr.Reviews...),
+		Comments:    append([]gateComment(nil), pr.Comments...),
 	}
 	simPR.Reviews = append(simPR.Reviews, gateReview{
 		Author:      board.User{Login: currentUser},
 		Body:        submitBody,
 		SubmittedAt: simulatedReviewTimestamp(deps, simPR),
 	})
-	rep := EvaluateReviewGate(simPR, maxRounds)
+	rep := EvaluateReviewGateWithOptions(simPR, gateOpts)
 	rep.Repo = repo
-	writeGateText(deps.Stdout, rep)
-	if !rep.OK {
-		return 1
+
+	if autoTrackNITs && rep.Status == "UNTRACKED-NITS" {
+		if tRes, tErr := TrackUntrackedNITs(TrackNITsOptions{PRNumber: prNum, Repo: repo, DryRun: true}, deps); tErr == nil && !tRes.NoOp {
+			fmt.Fprintf(deps.Stdout, "[dry-run] would auto-track %d NIT(s) into a follow-up issue\n", len(tRes.UntrackedNITs))
+			simPR.Comments = append(simPR.Comments, gateComment{
+				Author:    board.User{Login: currentUser},
+				Body:      "Tracked-In: #999999",
+				CreatedAt: simulatedReviewTimestamp(deps, simPR),
+			})
+			rep = EvaluateReviewGateWithOptions(simPR, gateOpts)
+			rep.Repo = repo
+		}
 	}
-	return 0
+
+	finalLabel := targetLabel
+	targetIssues := extractClosingIssues(pr.Body)
+	if rep.Status == "CIRCUIT-BREAKER" {
+		finalLabel = "status:blocked-human"
+		targetIssues = extractLinkedIssueNumbers(pr.Body)
+	}
+
+	fmt.Fprintf(deps.Stdout, "[dry-run] would run: gh pr review %d --repo %s %s --body-file -\n", prNum, repo, reviewFlag)
+	if hasActiveReviewLease(pr.Comments, pr.Reviews, nowTime) {
+		fmt.Fprintf(deps.Stdout, "[dry-run] would release active review claim on PR #%d\n", prNum)
+	}
+	fmt.Fprintf(deps.Stdout, "[dry-run] would sync PR #%d labels -> %s\n", prNum, finalLabel)
+	for _, issNum := range targetIssues {
+		fmt.Fprintf(deps.Stdout, "[dry-run] would sync issue #%d labels -> %s\n", issNum, finalLabel)
+	}
+	writeGateText(deps.Stdout, rep)
+
+	if rep.Status == "CIRCUIT-BREAKER" {
+		return 3
+	}
+	if rep.OK || (verdict == "REQUEST_CHANGES" && rep.Status == "REQUEST-CHANGES") {
+		return 0
+	}
+	return 1
 }
 
 func simulatedReviewTimestamp(deps board.Deps, pr gatePR) string {
@@ -226,14 +288,27 @@ func simulatedReviewTimestamp(deps board.Deps, pr gatePR) string {
 	return now.UTC().Format(time.RFC3339Nano)
 }
 
-func syncPRLabels(deps board.Deps, repo string, prNum int, existing []board.Label, targetLabel, oppositeLabel string) error {
+func appendRemoveLifecycleLabels(editArgs []string, existing []board.Label, targetLabel string) []string {
+	if len(existing) == 0 {
+		if targetLabel != "status:needs-review" {
+			editArgs = append(editArgs, "--remove-label", "status:needs-review")
+		}
+		return editArgs
+	}
+	for _, lbl := range reviewLifecycleLabels {
+		if lbl == targetLabel {
+			continue
+		}
+		if hasReviewLabel(existing, lbl) {
+			editArgs = append(editArgs, "--remove-label", lbl)
+		}
+	}
+	return editArgs
+}
+
+func syncPRLabels(deps board.Deps, repo string, prNum int, existing []board.Label, targetLabel string) error {
 	editArgs := []string{"pr", "edit", strconv.Itoa(prNum), "--repo", repo}
-	if len(existing) == 0 || hasReviewLabel(existing, "status:needs-review") {
-		editArgs = append(editArgs, "--remove-label", "status:needs-review")
-	}
-	if hasReviewLabel(existing, oppositeLabel) {
-		editArgs = append(editArgs, "--remove-label", oppositeLabel)
-	}
+	editArgs = appendRemoveLifecycleLabels(editArgs, existing, targetLabel)
 	editArgs = append(editArgs, "--add-label", targetLabel)
 	if _, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", editArgs...); err != nil {
 		return fmt.Errorf("gh pr edit #%d: %s", prNum, strings.TrimSpace(string(errOut)))
@@ -241,7 +316,7 @@ func syncPRLabels(deps board.Deps, repo string, prNum int, existing []board.Labe
 	return nil
 }
 
-func syncIssueLabels(deps board.Deps, repo string, issueNum int, targetLabel, oppositeLabel string) error {
+func syncIssueLabels(deps board.Deps, repo string, issueNum int, targetLabel string) error {
 	issBytes, _, issErr := deps.Runner.Run(
 		deps.WorkDir, nil, "gh",
 		"issue", "view", strconv.Itoa(issueNum),
@@ -259,15 +334,7 @@ func syncIssueLabels(deps board.Deps, repo string, issueNum int, targetLabel, op
 	}
 
 	editArgs := []string{"issue", "edit", strconv.Itoa(issueNum), "--repo", repo}
-	if len(existing) == 0 {
-		editArgs = append(editArgs, "--remove-label", "status:needs-review")
-	} else {
-		for _, lbl := range []string{"status:needs-review", oppositeLabel, "status:in-progress"} {
-			if hasReviewLabel(existing, lbl) {
-				editArgs = append(editArgs, "--remove-label", lbl)
-			}
-		}
-	}
+	editArgs = appendRemoveLifecycleLabels(editArgs, existing, targetLabel)
 	editArgs = append(editArgs, "--add-label", targetLabel)
 	if _, errOut, err := deps.Runner.Run(deps.WorkDir, nil, "gh", editArgs...); err != nil {
 		return fmt.Errorf("gh issue edit #%d: %s", issueNum, strings.TrimSpace(string(errOut)))
@@ -322,12 +389,13 @@ func hasReviewLabel(labels []board.Label, name string) bool {
 }
 
 func printReviewCLIUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: slophound review <pack|gate|submit> [options]
+	fmt.Fprint(w, `Usage: slophound review <pack|gate|submit|track-nits> [options]
 
 Subcommands:
-  pack <pr-ref>    Build a prompt-injection-fenced blind PR review dossier
-  submit <pr-ref>  Validate review body, post review, sync PR/issue labels, and run gate
-  gate <pr-ref>    Enforce bounded 3-round AI review convergence and head SHA gate
+  pack <pr-ref>        Build a prompt-injection-fenced blind PR review dossier
+  submit <pr-ref>      Validate review body, post review, sync PR/issue labels, and run gate
+  gate <pr-ref>        Enforce bounded 3-round AI review convergence and head SHA gate
+  track-nits <pr-ref>  Create or append a tracking issue for untracked [NIT] items
 `)
 }
 
@@ -337,8 +405,10 @@ func printReviewSubmitUsage(w io.Writer) {
 Options:
   --body-file <path|->  Path to review Markdown file, or '-' for stdin (required)
   --repo <owner/repo>   Target GitHub repository (defaults to ref or origin remote)
+  --repo-dir <dir>      Repository directory for .slophound.json and rebase checks (default '.')
   --allow-same-user     Allow review on shared login (uses --comment + Owner-Override Note)
-  --max-rounds <N>      Maximum review rounds before CIRCUIT-BREAKER (default 3)
+  --auto-track-nits     Automatically track untracked [NIT] items on APPROVE before gate check
+  --max-rounds <N>      Maximum review rounds before CIRCUIT-BREAKER (default from .slophound.json or 3)
   --dry-run             Validate review body and preview commands without mutating GitHub
   -h, --help            Show review submit usage
 `)

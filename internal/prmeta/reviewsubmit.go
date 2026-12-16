@@ -6,11 +6,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LendYourAI/slophound/internal/board"
+	"github.com/LendYourAI/slophound/internal/config"
 )
 
-// RunReviewCLI dispatches `slophound review <pack|gate|submit>` commands.
+// RunReviewCLI dispatches `slophound review <pack|gate|submit|track-nits>` commands.
 func RunReviewCLI(args []string, deps board.Deps) int {
 	if deps.Stdout == nil {
 		deps.Stdout = io.Discard
@@ -34,6 +36,8 @@ func RunReviewCLI(args []string, deps board.Deps) int {
 		return RunReviewGate(rest, deps)
 	case "submit":
 		return RunReviewSubmit(rest, deps)
+	case "track-nits":
+		return RunReviewTrackNITs(rest, deps)
 	default:
 		fmt.Fprintf(deps.Stderr, "slophound review: unknown subcommand %q\n", sub)
 		printReviewCLIUsage(deps.Stderr)
@@ -41,89 +45,134 @@ func RunReviewCLI(args []string, deps board.Deps) int {
 	}
 }
 
-// RunReviewSubmit validates a structured review body, posts the review via gh,
-// syncs PR and linked Closes #<N> issue labels, and enforces EvaluateReviewGate.
-func RunReviewSubmit(args []string, deps board.Deps) int {
-	deps = normalizeReviewDeps(deps)
+type reviewSubmitCLIArgs struct {
+	prArg         string
+	explicitRepo  string
+	bodyFile      string
+	hasBodyFile   bool
+	repoDir       string
+	allowSameUser bool
+	dryRun        bool
+	autoTrackNITs bool
+	maxRounds     int
+	hasMaxRounds  bool
+}
 
-	var prArg, explicitRepo, bodyFile string
-	allowSameUser := false
-	dryRun := false
-	maxRounds := 3
-	hasBodyFile := false
-
+func parseReviewSubmitArgs(args []string, defaultWorkDir string) (reviewSubmitCLIArgs, bool, error) {
+	parsed := reviewSubmitCLIArgs{
+		repoDir:   defaultWorkDir,
+		maxRounds: 3,
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "-h" || arg == "--help":
-			printReviewSubmitUsage(deps.Stdout)
-			return 0
+			return parsed, true, nil
 		case arg == "--allow-same-user":
-			allowSameUser = true
+			parsed.allowSameUser = true
 		case arg == "--dry-run":
-			dryRun = true
+			parsed.dryRun = true
+		case arg == "--auto-track-nits":
+			parsed.autoTrackNITs = true
 		case arg == "--repo" || arg == "-R":
 			if i+1 >= len(args) {
-				fmt.Fprintf(deps.Stderr, "slophound review submit: %s requires a value\n", arg)
-				return 2
+				return parsed, false, fmt.Errorf("%s requires a value", arg)
 			}
-			explicitRepo = args[i+1]
+			parsed.explicitRepo = args[i+1]
 			i++
 		case strings.HasPrefix(arg, "--repo="):
-			explicitRepo = strings.TrimPrefix(arg, "--repo=")
+			parsed.explicitRepo = strings.TrimPrefix(arg, "--repo=")
+		case arg == "--repo-dir":
+			if i+1 >= len(args) {
+				return parsed, false, fmt.Errorf("--repo-dir requires a value")
+			}
+			parsed.repoDir = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--repo-dir="):
+			parsed.repoDir = strings.TrimPrefix(arg, "--repo-dir=")
 		case arg == "--body-file":
 			if i+1 >= len(args) {
-				fmt.Fprintln(deps.Stderr, "slophound review submit: --body-file requires a value")
-				return 2
+				return parsed, false, fmt.Errorf("--body-file requires a value")
 			}
-			bodyFile = args[i+1]
-			hasBodyFile = true
+			parsed.bodyFile = args[i+1]
+			parsed.hasBodyFile = true
 			i++
 		case strings.HasPrefix(arg, "--body-file="):
-			bodyFile = strings.TrimPrefix(arg, "--body-file=")
-			hasBodyFile = true
+			parsed.bodyFile = strings.TrimPrefix(arg, "--body-file=")
+			parsed.hasBodyFile = true
 		case arg == "--max-rounds":
 			if i+1 >= len(args) {
-				fmt.Fprintln(deps.Stderr, "slophound review submit: --max-rounds requires a value")
-				return 2
+				return parsed, false, fmt.Errorf("--max-rounds requires a value")
 			}
-			n, err := strconv.Atoi(strings.TrimSpace(args[i+1]))
-			if err != nil || n <= 0 {
-				fmt.Fprintln(deps.Stderr, "slophound review submit: --max-rounds must be a positive integer")
-				return 2
+			n, err := parsePositiveFlagInt(args[i+1])
+			if err != nil {
+				return parsed, false, fmt.Errorf("--max-rounds must be a positive integer")
 			}
-			maxRounds = n
+			parsed.maxRounds = n
+			parsed.hasMaxRounds = true
 			i++
 		case strings.HasPrefix(arg, "--max-rounds="):
-			n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(arg, "--max-rounds=")))
-			if err != nil || n <= 0 {
-				fmt.Fprintln(deps.Stderr, "slophound review submit: --max-rounds must be a positive integer")
-				return 2
+			n, err := parsePositiveFlagInt(strings.TrimPrefix(arg, "--max-rounds="))
+			if err != nil {
+				return parsed, false, fmt.Errorf("--max-rounds must be a positive integer")
 			}
-			maxRounds = n
+			parsed.maxRounds = n
+			parsed.hasMaxRounds = true
 		case strings.HasPrefix(arg, "-"):
-			fmt.Fprintf(deps.Stderr, "slophound review submit: unknown option: %s\n", arg)
-			return 2
+			return parsed, false, fmt.Errorf("unknown option: %s", arg)
 		default:
-			if prArg != "" {
-				fmt.Fprintf(deps.Stderr, "slophound review submit: unexpected argument: %s\n", arg)
-				return 2
+			if parsed.prArg != "" {
+				return parsed, false, fmt.Errorf("unexpected argument: %s", arg)
 			}
-			prArg = arg
+			parsed.prArg = arg
 		}
 	}
+	return parsed, false, nil
+}
 
-	prNum, resolvedRepo, err := board.ParseRef(prArg, explicitRepo)
+// RunReviewSubmit validates a structured review body, posts the review via gh,
+// syncs PR and linked issue labels, and enforces EvaluateReviewGateWithOptions.
+func RunReviewSubmit(args []string, deps board.Deps) int {
+	deps = normalizeReviewDeps(deps)
+
+	cliArgs, showHelp, err := parseReviewSubmitArgs(args, deps.WorkDir)
+	if showHelp {
+		printReviewSubmitUsage(deps.Stdout)
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
 		return 2
 	}
-	if !hasBodyFile || strings.TrimSpace(bodyFile) == "" {
+	repoDir := strings.TrimSpace(cliArgs.repoDir)
+	if repoDir == "" {
+		fmt.Fprintln(deps.Stderr, "slophound review submit: --repo-dir must not be empty")
+		return 2
+	}
+	deps.WorkDir = repoDir
+
+	prNum, resolvedRepo, err := board.ParseRef(cliArgs.prArg, cliArgs.explicitRepo)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
+		return 2
+	}
+	if !cliArgs.hasBodyFile || strings.TrimSpace(cliArgs.bodyFile) == "" {
 		fmt.Fprintln(deps.Stderr, "slophound review submit: --body-file <path|-> is required")
 		return 2
 	}
 
-	body, code := readReviewBodyInput(bodyFile, deps.Stdin, deps.Stderr)
+	cfg, err := config.Load(repoDir)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
+		return 2
+	}
+	allowSameUser := cliArgs.allowSameUser || cfg.ReviewAllowSameUser()
+	maxRounds := cfg.ReviewMaxRounds()
+	if cliArgs.hasMaxRounds {
+		maxRounds = cliArgs.maxRounds
+	}
+
+	body, code := readReviewBodyInput(cliArgs.bodyFile, deps.Stdin, deps.Stderr)
 	if code != 0 {
 		return code
 	}
@@ -140,7 +189,7 @@ func RunReviewSubmit(args []string, deps board.Deps) int {
 	if _, isExec := deps.Runner.(board.ExecRunner); isExec {
 		if _, err := exec.LookPath("gh"); err != nil {
 			ghAvailable = false
-			if !dryRun {
+			if !cliArgs.dryRun {
 				fmt.Fprintln(deps.Stderr, "slophound review submit: gh CLI is required")
 				return 2
 			}
@@ -149,7 +198,7 @@ func RunReviewSubmit(args []string, deps board.Deps) int {
 
 	repo, err := board.ResolveRepo(deps, resolvedRepo)
 	if err != nil {
-		if !dryRun {
+		if !cliArgs.dryRun {
 			fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
 			return 2
 		}
@@ -159,7 +208,7 @@ func RunReviewSubmit(args []string, deps board.Deps) int {
 		}
 	}
 
-	pr, currentUser, offlineDryRun, code := fetchPRAndUserForSubmit(deps, repo, prNum, dryRun, ghAvailable)
+	pr, currentUser, offlineDryRun, code := fetchPRAndUserForSubmit(deps, repo, prNum, cliArgs.dryRun, ghAvailable)
 	if code != 0 {
 		return code
 	}
@@ -183,7 +232,7 @@ func RunReviewSubmit(args []string, deps board.Deps) int {
 		}
 	}
 
-	targetLabel, oppositeLabel := verdictLabels(meta.verdict)
+	targetLabel, _ := verdictLabels(meta.verdict)
 	reviewFlag := "--approve"
 	if meta.verdict == "REQUEST_CHANGES" {
 		reviewFlag = "--request-changes"
@@ -195,9 +244,19 @@ func RunReviewSubmit(args []string, deps board.Deps) int {
 		submitBody = ensureOwnerOverrideNote(submitBody, currentUser)
 	}
 
-	linkedIssues := extractClosingIssues(pr.Body)
-	if dryRun {
-		return handleSubmitDryRun(deps, repo, prNum, reviewFlag, targetLabel, linkedIssues, pr, submitBody, currentUser, offlineDryRun, maxRounds)
+	nowTime := time.Now().UTC()
+	if deps.Now != nil {
+		nowTime = deps.Now().UTC()
+	}
+	gateOpts := GateOptions{
+		MaxRounds:            maxRounds,
+		AllowRebaseCarryover: cfg.ReviewAllowRebaseCarryover(),
+		RepoDir:              repoDir,
+		Deps:                 deps,
+	}
+
+	if cliArgs.dryRun {
+		return handleSubmitDryRun(deps, repo, prNum, reviewFlag, targetLabel, meta.verdict, pr, submitBody, currentUser, offlineDryRun, cliArgs.autoTrackNITs, gateOpts, nowTime)
 	}
 
 	if _, revErr, err := deps.Runner.Run(
@@ -209,29 +268,71 @@ func RunReviewSubmit(args []string, deps board.Deps) int {
 		return 1
 	}
 
-	if err := syncPRLabels(deps, repo, prNum, pr.Labels, targetLabel, oppositeLabel); err != nil {
+	if hasActiveReviewLease(pr.Comments, pr.Reviews, nowTime) {
+		releaseMsg := fmt.Sprintf("Review released — submitted %s for %s\n", meta.verdict, shortSHA(meta.checkedHead))
+		if _, relErr, err := deps.Runner.Run(
+			deps.WorkDir, []byte(releaseMsg), "gh",
+			"pr", "comment", strconv.Itoa(prNum), "--repo", repo, "--body-file", "-",
+		); err != nil {
+			fmt.Fprintf(deps.Stderr, "slophound review submit: release CAS lease on #%d: %s\n", prNum, strings.TrimSpace(string(relErr)))
+			return 1
+		}
+	}
+
+	updatedPR, err := fetchGatePRWithBase(deps, repo, prNum)
+	if err != nil {
 		fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
 		return 1
 	}
-	for _, issNum := range linkedIssues {
-		if err := syncIssueLabels(deps, repo, issNum, targetLabel, oppositeLabel); err != nil {
+	rep := EvaluateReviewGateWithOptions(updatedPR, gateOpts)
+	rep.Repo = repo
+
+	if cliArgs.autoTrackNITs && rep.Status == "UNTRACKED-NITS" {
+		trackRes, tErr := TrackUntrackedNITs(TrackNITsOptions{PRNumber: prNum, Repo: repo}, deps)
+		if tErr != nil {
+			fmt.Fprintf(deps.Stderr, "slophound review submit: auto-track-nits: %v\n", tErr)
+			return 1
+		}
+		if !trackRes.NoOp {
+			fmt.Fprintf(deps.Stdout, "slophound review submit: auto-tracked %d NIT(s) in #%d\n", len(trackRes.UntrackedNITs), trackRes.IssueNumber)
+			updatedPR, err = fetchGatePRWithBase(deps, repo, prNum)
+			if err != nil {
+				fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
+				return 1
+			}
+			rep = EvaluateReviewGateWithOptions(updatedPR, gateOpts)
+			rep.Repo = repo
+		}
+	}
+
+	finalLabel := targetLabel
+	targetIssues := extractClosingIssues(pr.Body)
+	if rep.Status == "CIRCUIT-BREAKER" {
+		finalLabel = "status:blocked-human"
+		targetIssues = extractLinkedIssueNumbers(pr.Body)
+	}
+
+	if err := syncPRLabels(deps, repo, prNum, updatedPR.Labels, finalLabel); err != nil {
+		fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
+		return 1
+	}
+	for _, issNum := range targetIssues {
+		if err := syncIssueLabels(deps, repo, issNum, finalLabel); err != nil {
 			fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
 			return 1
 		}
 	}
 
-	updatedPR, err := fetchGatePR(deps, repo, prNum)
-	if err != nil {
-		fmt.Fprintf(deps.Stderr, "slophound review submit: %v\n", err)
-		return 1
+	if rep.Status == "CIRCUIT-BREAKER" {
+		fmt.Fprintf(deps.Stdout, "slophound review submit: CIRCUIT-BREAKER — applied status:blocked-human on PR #%d; human CODEOWNERS intervention required\n", prNum)
+		writeGateText(deps.Stdout, rep)
+		return 3
 	}
-	rep := EvaluateReviewGate(updatedPR, maxRounds)
-	rep.Repo = repo
 
-	fmt.Fprintf(deps.Stdout, "slophound review submit: submitted %s via %s on PR #%d (label -> %s)\n", meta.verdict, reviewFlag, prNum, targetLabel)
+	fmt.Fprintf(deps.Stdout, "slophound review submit: submitted %s via %s on PR #%d (label -> %s)\n", meta.verdict, reviewFlag, prNum, finalLabel)
 	writeGateText(deps.Stdout, rep)
-	if !rep.OK {
-		return 1
+	if rep.OK || (meta.verdict == "REQUEST_CHANGES" && rep.Status == "REQUEST-CHANGES") {
+		return 0
 	}
-	return 0
+	return 1
 }
