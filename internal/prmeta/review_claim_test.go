@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 )
 
 type mockReviewCASRunner struct {
+	mu              sync.Mutex
 	pr              reviewPR
 	currentUser     string
 	diff            string
@@ -27,6 +29,8 @@ func (m *mockReviewCASRunner) Run(_ string, stdin []byte, name string, args ...s
 	if name != "gh" {
 		return nil, []byte("unexpected binary"), errors.New("unexpected binary")
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.calls = append(m.calls, append([]string(nil), args...))
 
 	if len(args) >= 2 && args[0] == "pr" && args[1] == "view" {
@@ -261,5 +265,55 @@ func TestReviewPackClaimCASWinLossExpiryAndSelfReview(t *testing.T) {
 	}
 	if len(mSelf.apiComments[45]) != 0 {
 		t.Fatalf("self-review block must fire before posting review claim comment, got %+v", mSelf.apiComments[45])
+	}
+
+	// 5. Submitted review or "Review released" comment after an active Review-Claimed-By ends the CAS epoch immediately.
+	for _, tc := range []struct {
+		name          string
+		releaseMarker string
+	}{
+		{
+			name:          "submitted_review_comment_ends_epoch",
+			releaseMarker: "## Independent AI PR Review (Round 1)\n\n**Verdict:** `REQUEST_CHANGES`\n**Checked Head:** `deadbeef`",
+		},
+		{
+			name:          "explicit_review_released_ends_epoch",
+			releaseMarker: "Review released — submitted REQUEST_CHANGES for deadbeef",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mEpoch := &mockReviewCASRunner{
+				pr:          basePR,
+				currentUser: "reviewer-round2",
+				diff:        "diff --git a/a.go b/a.go\n",
+				apiComments: map[int][]board.APIComment{
+					45: {
+						{
+							ID:   900,
+							Body: "Review-Claimed-By: @reviewer-a (rev-bot)\nReview-Nonce: 00112233445566778899aabbccddeeff\nReview-Lease-Expires: 2026-01-10T12:55:00Z",
+						},
+						{
+							ID:   905,
+							Body: tc.releaseMarker,
+						},
+					},
+				},
+			}
+			var r2Out, r2Err bytes.Buffer
+			r2RC := RunReviewPack([]string{
+				"45", "--repo", "acme/demo", "--claim", "--agent", "r2-bot", "--now", "2026-01-10T12:05:00Z",
+			}, board.Deps{
+				Runner:  mEpoch,
+				Stdout:  &r2Out,
+				Stderr:  &r2Err,
+				WorkDir: t.TempDir(),
+			})
+			if r2RC != 0 {
+				t.Fatalf("Round 2 --claim after %s should win immediately without waiting 60m, rc=%d err=%s", tc.name, r2RC, r2Err.String())
+			}
+			if len(mEpoch.deletedComments) != 0 {
+				t.Fatalf("expected Round 2 claim to win without deletion, deleted=%v", mEpoch.deletedComments)
+			}
+		})
 	}
 }
