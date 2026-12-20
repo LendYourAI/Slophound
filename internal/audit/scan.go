@@ -18,6 +18,7 @@ type scanStats struct {
 	skippedBinary    int
 	skippedSymlink   int
 	skippedOversized int
+	auditedFiles     []auditedFileStat
 }
 
 func buildFullRepoDiff(repoDir string, maxFileBytes int64) (*gitdiff.DiffResult, map[LineKey]string, scanStats, error) {
@@ -90,6 +91,7 @@ func buildFullRepoDiff(repoDir string, maxFileBytes int64) (*gitdiff.DiffResult,
 		})
 
 		if len(data) == 0 {
+			stats.auditedFiles = append(stats.auditedFiles, auditedFileStat{path: rel, lines: 0})
 			continue
 		}
 		text := string(data)
@@ -97,6 +99,7 @@ func buildFullRepoDiff(repoDir string, maxFileBytes int64) (*gitdiff.DiffResult,
 		if strings.HasSuffix(text, "\n") {
 			rawLines = rawLines[:len(rawLines)-1]
 		}
+		stats.auditedFiles = append(stats.auditedFiles, auditedFileStat{path: rel, lines: len(rawLines)})
 		normRel := NormalizePath(rel)
 		for idx, ln := range rawLines {
 			cleanLine := strings.TrimSuffix(ln, "\r")

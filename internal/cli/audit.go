@@ -228,6 +228,21 @@ func (a *App) renderAuditText(rep audit.Report) {
 		rep.Summary.BaselinedCount,
 		rep.Summary.DurationMS,
 	)
+	if th := rep.Summary.TestHealth; th != nil && th.TestFiles > 0 {
+		fmt.Fprintf(
+			a.Stdout,
+			"slophound audit: tests=%d files (%d lines) | source=%d files (%d lines) | ratio=%.2fx | regression-files=%d\n",
+			th.TestFiles,
+			th.TestLines,
+			th.SourceFiles,
+			th.SourceLines,
+			th.TestToSourceRatio,
+			len(th.RegressionTestFiles),
+		)
+		for _, adv := range th.Advisories {
+			fmt.Fprintf(a.Stdout, "[ADVISORY] %s\n", adv)
+		}
+	}
 }
 
 func auditToCLIReport(rep audit.Report) Report {

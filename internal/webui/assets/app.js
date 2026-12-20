@@ -145,6 +145,13 @@
     metrics.appendChild(metricCard("Working Tree", dirty.finding_count || 0, (dirty.files_changed || 0) + " dirty files"));
     const stacks = (audit.stacks && audit.stacks.length > 0) ? audit.stacks.join(", ") : "none";
     metrics.appendChild(metricCard("Detected Stacks", (audit.stacks || []).length, stacks));
+    if (audit.test_health && audit.test_health.test_files > 0) {
+      const th = audit.test_health;
+      const regCount = (th.regression_test_files || []).length;
+      const ratioStr = Number(th.test_to_source_ratio || 0).toFixed(2) + "x src lines";
+      const testSub = regCount > 0 ? ratioStr + ", " + regCount + " regression" : ratioStr;
+      metrics.appendChild(metricCard("Test Suite", th.test_files + " files", testSub));
+    }
 
     const dirtySummary = document.getElementById("dirty-summary");
     if (dirty.error) {
