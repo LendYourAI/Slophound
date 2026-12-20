@@ -21,6 +21,7 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 		".agents/skills/slice-spec-and-verify/SKILL.md",
 		".agents/skills/task-board-claim/SKILL.md",
 		".agents/skills/token-efficient-context/SKILL.md",
+		".agents/skills/test-audit/SKILL.md",
 		".agents/personas/adversarial-breaker.md",
 		".agents/personas/principal-craftsman.md",
 		".agents/personas/reality-checker.md",
@@ -65,8 +66,8 @@ func TestEmbeddedAssetsCompleteAndClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListSkills() failed: %v", err)
 	}
-	if len(skills) != 12 {
-		t.Fatalf("ListSkills() count = %d, want 12 (%v)", len(skills), skills)
+	if len(skills) != 13 {
+		t.Fatalf("ListSkills() count = %d, want 13 (%v)", len(skills), skills)
 	}
 
 	expectedCounts := map[string]int{
@@ -276,6 +277,7 @@ func TestUniversalSkillsExamplesAndStackNeutrality(t *testing.T) {
 		".agents/skills/slice-spec-and-verify/SKILL.md",
 		".agents/skills/task-board-claim/SKILL.md",
 		".agents/skills/token-efficient-context/SKILL.md",
+		".agents/skills/test-audit/SKILL.md",
 	}
 	forbidden := []string{
 		"go.mod stdlib-only",
@@ -307,8 +309,8 @@ func TestEmbeddedSkillsUseWhenFrontmatter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListSkills() failed: %v", err)
 	}
-	if len(skills) != 12 {
-		t.Fatalf("ListSkills() count = %d, want 12 (%v)", len(skills), skills)
+	if len(skills) != 13 {
+		t.Fatalf("ListSkills() count = %d, want 13 (%v)", len(skills), skills)
 	}
 
 	for _, rel := range skills {

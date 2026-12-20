@@ -51,6 +51,7 @@ func TestInitMultiIDEAutoDetectPacksAndIdempotency(t *testing.T) {
 		".agents/skills/shape-plan/SKILL.md",
 		".agents/skills/create-tasks/SKILL.md",
 		".agents/skills/task-board-claim/SKILL.md",
+		".agents/skills/test-audit/SKILL.md",
 		".agents/skills/go-clean-slice/SKILL.md",
 		".agents/skills/py-clean-slice/SKILL.md",
 		".agents/personas/spec-architect.md",

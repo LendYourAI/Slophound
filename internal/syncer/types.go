@@ -47,6 +47,7 @@ var coreSkills = []string{
 	"slice-spec-and-verify",
 	"independent-pr-review",
 	"token-efficient-context",
+	"test-audit",
 }
 
 var corePersonas = []string{

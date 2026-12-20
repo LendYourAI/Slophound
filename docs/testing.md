@@ -24,3 +24,8 @@
 
 - `internal/cli/docs_test.go`: Validates `README.md` header logos, `<= 140`-line above-`<details>` overview, Mermaid diagram syntax (`flowchart LR` quoted labels, valid `stateDiagram-v2` transitions), authentic CLI output formatting, timeless version/changelog-free prose, zero banned marketing clichés, zero `!` in prose, Go 1.21+ docs parity (`docs/architecture.md` rule IDs), `AGENTS.md` size/line caps, `<= 500`-line / `<= 18,000`-byte Go source caps, and `0.6.1-alpha` consistency across `cli.Version`, `internal/syncer/types.go`, `internal/mcp/server.go`, `action.yml`, `install.sh`, and `install.ps1`.
 - `internal/cli/dist_test.go`: Validates `install.sh` POSIX syntax and `--version` path-traversal rejection, checksum line parsing, `install.ps1` PowerShell `$PWD`-aware path resolution, `action.yml` / `.github/workflows/release.yml` safety (`windows/arm64`, `sarif`, `--pre` prerelease routing), Homebrew/Scoop manifest generation (`slophound.rb`, `slophound.json`), and `-ldflags` `Version` overridability.
+
+## Test-Suite Hygiene & Periodic Pruning
+
+- Extend the owning module's existing `*_test.go` (or stack test file) rather than spawning one-off `*-regression*` files per PR, and update or delete superseded tests when behavior changes (`.agents/skills/slice-spec-and-verify/SKILL.md`).
+- `slophound audit` reports non-blocking `test_health` metrics (test/source counts, line ratio, and standalone `*-regression*` file inventory) tunable via `.slophound.json` `test_hygiene`; after major refactors, use `.agents/skills/test-audit/SKILL.md` to run a focused consolidation and pruning slice.
