@@ -75,12 +75,6 @@ var (
 	rustJustifyRe     = regexp.MustCompile(`(?://|--)\s*\S+|/\*.*\S.*\*/`)
 	phpJustifyRe      = regexp.MustCompile(`(?:--|//)\s*\S+|\([^)]*\S[^)]*\)`)
 
-	testSkipJSRe   = regexp.MustCompile(`\b(?:it|test|describe)\.skip\s*\(|\b(?:xit|xdescribe)\s*\(`)
-	testSkipPyRe   = regexp.MustCompile(`@(?:pytest\.mark\.skip|unittest\.skip)(?:\b|\()`)
-	testSkipGoRe   = regexp.MustCompile(`\bt\.Skip\s*\(`)
-	testSkipRustRe = regexp.MustCompile(`#\[ignore(?:\s*\]|\s*=)`)
-	testSkipPHPRe  = regexp.MustCompile(`->markTestSkipped\s*\(`)
-
 	swallowCatchSingleRe  = regexp.MustCompile(`\bcatch\s*(?:\([^)]*\)\s*)?\{\s*\}`)
 	swallowCatchOpenRe    = regexp.MustCompile(`\bcatch\s*(?:\([^)]*\)\s*)?\{\s*(?://.*)?$`)
 	swallowCloseBraceRe   = regexp.MustCompile(`^\s*\}\s*;?\s*(?://.*)?$`)
@@ -244,6 +238,10 @@ func scanLinesWithRepo(lines []gitdiff.AddedLine, repoDir string, fast bool) []F
 				})
 			}
 		}
+	}
+
+	if !fast {
+		findings = append(findings, scanEmptyTests(lines, repoDir)...)
 	}
 
 	return findings

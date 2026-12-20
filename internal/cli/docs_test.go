@@ -313,7 +313,7 @@ func isKnownRuleID(id string) bool {
 		"min-version": true,
 		"memory-schema": true, "memory-glob": true, "memory-size": true, "memory-secret": true,
 		"SECRET-PATTERN": true, "SENSITIVE-FILE": true,
-		"SLOP-CONFLICT": true, "SLOP-STUB": true, "SLOP-SILENCE": true, "SLOP-TEST-SKIP": true,
+		"SLOP-CONFLICT": true, "SLOP-STUB": true, "SLOP-SILENCE": true, "SLOP-TEST-SKIP": true, "SLOP-TEST-EMPTY": true,
 		"SLOP-SWALLOW": true, "SLOP-DEBUG": true, "SLOP-NARRATION": true, "SLOP-CONFIG-WEAKEN": true,
 		"SLOP-DUP-BLOCK": true, "SLOP-MEGA-FUNC": true,
 		"DEP-LOCKFILE-DRIFT": true, "DEP-UNTRUSTED-SOURCE": true,
