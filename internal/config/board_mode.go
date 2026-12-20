@@ -41,6 +41,9 @@ func (c Config) Validate() error {
 	if c.Review != nil && c.Review.MaxRounds < 0 {
 		return fmt.Errorf("config: review.max_rounds must be a non-negative integer")
 	}
+	if err := validateTestHygiene(c.TestHygiene); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.MinVersion) != "" {
 		if _, err := ParseSemver(c.MinVersion); err != nil {
 			return fmt.Errorf("config: min_version %w", err)

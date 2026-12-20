@@ -153,6 +153,17 @@
       metrics.appendChild(metricCard("Test Suite", th.test_files + " files", testSub));
     }
 
+    const advisoriesBox = document.getElementById("health-advisories");
+    if (advisoriesBox) {
+      const advisories = (audit.test_health && audit.test_health.advisories) || [];
+      if (advisories.length > 0) {
+        advisoriesBox.textContent = "Test Hygiene Advisory: " + advisories.join(" | ");
+        advisoriesBox.hidden = false;
+      } else {
+        advisoriesBox.hidden = true;
+      }
+    }
+
     const dirtySummary = document.getElementById("dirty-summary");
     if (dirty.error) {
       dirtySummary.textContent = dirty.error;

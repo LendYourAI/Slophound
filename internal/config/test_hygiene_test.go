@@ -50,4 +50,22 @@ func TestTestHygieneConfigDefaultsOverridesAndValidation(t *testing.T) {
 			t.Fatalf("Load(%s) err=%v, want error mentioning %q", bad.json, err, bad.want)
 		}
 	}
+
+	// Direct programmatic Config.Validate() must enforce the same non-negative invariants.
+	negInt := -1
+	negFloat := -0.1
+	for _, tc := range []struct {
+		th   *TestHygieneConfig
+		want string
+	}{
+		{&TestHygieneConfig{WarnTestFiles: &negInt}, "warn_test_files"},
+		{&TestHygieneConfig{WarnTestToSourceRatio: &negFloat}, "warn_test_to_source_ratio"},
+		{&TestHygieneConfig{WarnRegressionFiles: &negInt}, "warn_regression_files"},
+	} {
+		c := Default()
+		c.TestHygiene = tc.th
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("Config.Validate(%+v) err=%v, want %q", tc.th, err, tc.want)
+		}
+	}
 }

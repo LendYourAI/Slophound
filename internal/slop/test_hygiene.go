@@ -10,14 +10,15 @@ import (
 
 var (
 	testSkipJSSkipRe  = regexp.MustCompile(`\b(?:it|test|describe)\.skip\s*\(|\b(?:xit|xdescribe)\s*\(`)
-	testSkipJSOnlyRe  = regexp.MustCompile(`\b(?:it|test|describe)\.only\s*\(|(?:^|[^.\w$])(?:fit|fdescribe)\s*\(\s*["'\x60]`)
+	testSkipJSDotOnRe = regexp.MustCompile(`\b(?:it|test|describe)\.only\s*\(`)
+	testSkipJSFitRe   = regexp.MustCompile(`(?:^|[^.\w$])(?:fit|fdescribe)\s*\(\s*["'\x60]`)
 	testSkipGoNowRe   = regexp.MustCompile(`\bt\.SkipNow\s*\(`)
 	testSkipGoRe      = regexp.MustCompile(`\bt\.Skip\s*\(`)
 	testSkipRustRe    = regexp.MustCompile(`#\[ignore\b`)
 	testSkipPHPRe     = regexp.MustCompile(`->markTestSkipped\s*\(`)
 	testSkipPyRe      = regexp.MustCompile(`@(?:pytest\.mark\.skip|unittest\.skip)(?:\s*\(|\b)`)
 	testReasonAlphaRe = regexp.MustCompile(`[A-Za-z0-9]`)
-	testPyReasonKeyRe = regexp.MustCompile(`^\s*reason\s*=\s*(.*)$`)
+	testPyKwargRe     = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$`)
 
 	testEmptyJSSingleRe = regexp.MustCompile(`(?:^|[^.\w$])(?:it|test)\s*\([^)]*,\s*(?:async\s*)?(?:\([^)]*\)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^)]*\))\s*\{\s*\}\s*\)`)
 	testEmptyJSOpenRe   = regexp.MustCompile(`(?:^|[^.\w$])(?:it|test)\s*\([^)]*,\s*(?:async\s*)?(?:\([^)]*\)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^)]*\))\s*\{\s*$`)
@@ -49,13 +50,15 @@ func matchTestSkip(normPath, text string) string {
 	if testSkipJSSkipRe.MatchString(noStr) {
 		return "skipped JS/TS test marker"
 	}
-	if testSkipJSOnlyRe.MatchString(noStr) {
-		return "focused JS/TS test marker (.only/fit/fdescribe)"
+	if isJSExt(normPath) {
+		if testSkipJSDotOnRe.MatchString(noStr) || (isTestPathForEmpty(normPath) && testSkipJSFitRe.MatchString(noStr)) {
+			return "focused JS/TS test marker (.only/fit/fdescribe)"
+		}
 	}
 	if testSkipGoNowRe.MatchString(noStr) {
 		return "skipped Go test (t.SkipNow) without reason"
 	}
-	if loc := testSkipGoRe.FindStringIndex(noStr); loc != nil {
+	for _, loc := range testSkipGoRe.FindAllStringIndex(noStr, -1) {
 		if !callArgHasReason(noComment, loc[1]-1) {
 			return "skipped Go test (t.Skip) without reason"
 		}
@@ -63,7 +66,7 @@ func matchTestSkip(normPath, text string) string {
 	if hasBareRustIgnore(noStr, noComment) {
 		return "skipped Rust test (#[ignore]) without reason"
 	}
-	if loc := testSkipPHPRe.FindStringIndex(noStr); loc != nil {
+	for _, loc := range testSkipPHPRe.FindAllStringIndex(noStr, -1) {
 		if !callArgHasReason(noComment, loc[1]-1) {
 			return "skipped PHP test (->markTestSkipped) without reason"
 		}
@@ -71,7 +74,7 @@ func matchTestSkip(normPath, text string) string {
 
 	noPyComment := StripHashComments(text)
 	noPyStr := StripQuotedLiterals(noPyComment)
-	if loc := testSkipPyRe.FindStringIndex(noPyStr); loc != nil {
+	for _, loc := range testSkipPyRe.FindAllStringIndex(noPyStr, -1) {
 		if !pySkipHasReason(noPyComment, loc[0], loc[1]) {
 			return "skipped Python test decorator without reason"
 		}
@@ -127,15 +130,73 @@ func pySkipHasReason(noPyComment string, matchStart, matchEnd int) bool {
 	if !ok {
 		return false
 	}
-	trimmed := strings.TrimSpace(arg)
-	if trimmed == "" {
+	for _, part := range splitTopLevelArgs(arg) {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			continue
+		}
+		if m := testPyKwargRe.FindStringSubmatch(trimmed); m != nil {
+			if m[1] == "reason" {
+				return testReasonAlphaRe.MatchString(trimStringQuotes(m[2]))
+			}
+			continue
+		}
+		if testReasonAlphaRe.MatchString(trimStringQuotes(trimmed)) {
+			return true
+		}
+	}
+	return false
+}
+
+func splitTopLevelArgs(s string) []string {
+	var parts []string
+	start := 0
+	depth := 0
+	var quote byte
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if quote != '`' && escaped {
+				escaped = false
+				continue
+			}
+			if quote != '`' && c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, s[start:])
+	return parts
+}
+
+func isJSExt(norm string) bool {
+	switch strings.ToLower(path.Ext(norm)) {
+	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
+		return true
+	default:
 		return false
 	}
-	if m := testPyReasonKeyRe.FindStringSubmatch(trimmed); m != nil {
-		trimmed = strings.TrimSpace(m[1])
-	}
-	unquoted := trimStringQuotes(trimmed)
-	return testReasonAlphaRe.MatchString(unquoted)
 }
 
 func extractParenContent(s string, openIdx int) (string, bool) {
@@ -255,21 +316,14 @@ func isTestPathForEmpty(norm string) bool {
 		strings.HasSuffix(lowBase, "_test.php")
 }
 
-func cleanBraceTestLine(text string, isRust bool) string {
-	if isRust {
-		return StripRustLiterals(StripRustSlashComments(text))
-	}
-	return StripSlashSlashComments(StripQuotedLiterals(stripJSONCComments(text)))
-}
-
-func hasOnlyCommentsUntilCloseBrace(lines []gitdiff.AddedLine, openIdx int, isRust bool) bool {
+func hasOnlyCommentsUntilCloseBrace(lines []gitdiff.AddedLine, openIdx int, lang funcLang, lex *braceLexState) bool {
 	cur := lines[openIdx]
 	for j := openIdx + 1; j < len(lines) && j <= openIdx+8; j++ {
 		next := lines[j]
 		if next.Path != cur.Path || next.Line != lines[j-1].Line+1 {
 			return false
 		}
-		clean := cleanBraceTestLine(next.Text, isRust)
+		clean := lex.scanBraceLine(next.Text, lang)
 		if testEmptyCloseRe.MatchString(clean) {
 			return true
 		}
@@ -281,23 +335,25 @@ func hasOnlyCommentsUntilCloseBrace(lines []gitdiff.AddedLine, openIdx int, isRu
 }
 
 func matchEmptyJSTest(lines []gitdiff.AddedLine, idx int) string {
-	clean := cleanBraceTestLine(lines[idx].Text, false)
+	var lex braceLexState
+	clean := lex.scanBraceLine(lines[idx].Text, langTSJS)
 	if testEmptyJSSingleRe.MatchString(clean) {
 		return "empty JS/TS test block has no assertions or behavior"
 	}
-	if testEmptyJSOpenRe.MatchString(clean) && hasOnlyCommentsUntilCloseBrace(lines, idx, false) {
+	if testEmptyJSOpenRe.MatchString(clean) && hasOnlyCommentsUntilCloseBrace(lines, idx, langTSJS, &lex) {
 		return "empty JS/TS test block has no assertions or behavior"
 	}
 	return ""
 }
 
 func matchEmptyGoTest(lines []gitdiff.AddedLine, idx int) string {
-	clean := cleanBraceTestLine(lines[idx].Text, false)
+	var lex braceLexState
+	clean := lex.scanBraceLine(lines[idx].Text, langGo)
 	if testEmptyGoSingleRe.MatchString(clean) || testEmptyGoSubSigRe.MatchString(clean) {
 		return "empty Go test function has no assertions or behavior"
 	}
 	if (testEmptyGoOpenRe.MatchString(clean) || testEmptyGoSubOpRe.MatchString(clean)) &&
-		hasOnlyCommentsUntilCloseBrace(lines, idx, false) {
+		hasOnlyCommentsUntilCloseBrace(lines, idx, langGo, &lex) {
 		return "empty Go test function has no assertions or behavior"
 	}
 	return ""
@@ -305,7 +361,8 @@ func matchEmptyGoTest(lines []gitdiff.AddedLine, idx int) string {
 
 func matchEmptyRustTest(lines []gitdiff.AddedLine, idx int) string {
 	cur := lines[idx]
-	clean := cleanBraceTestLine(cur.Text, true)
+	var attrLex braceLexState
+	clean := attrLex.scanBraceLine(cur.Text, langRust)
 	if !testEmptyRustAttrRe.MatchString(clean) {
 		return ""
 	}
@@ -314,7 +371,8 @@ func matchEmptyRustTest(lines []gitdiff.AddedLine, idx int) string {
 		if next.Path != cur.Path || next.Line != lines[j-1].Line+1 {
 			return ""
 		}
-		nClean := strings.TrimSpace(cleanBraceTestLine(next.Text, true))
+		var sigLex braceLexState
+		nClean := strings.TrimSpace(sigLex.scanBraceLine(next.Text, langRust))
 		if nClean == "" || strings.HasPrefix(nClean, "#[") {
 			continue
 		}
@@ -326,7 +384,7 @@ func matchEmptyRustTest(lines []gitdiff.AddedLine, idx int) string {
 		if tail == "}" {
 			return "empty Rust #[test] function has no assertions or behavior"
 		}
-		if tail == "" && hasOnlyCommentsUntilCloseBrace(lines, j, true) {
+		if tail == "" && hasOnlyCommentsUntilCloseBrace(lines, j, langRust, &sigLex) {
 			return "empty Rust #[test] function has no assertions or behavior"
 		}
 		return ""
@@ -401,7 +459,8 @@ func hasFollowingIndentedPyLine(repoDir, relPath string, afterLine, defIndent in
 }
 
 func matchEmptyPHPTest(lines []gitdiff.AddedLine, idx int) string {
-	clean := strings.TrimSpace(cleanBraceTestLine(lines[idx].Text, false))
+	var lex braceLexState
+	clean := strings.TrimSpace(lex.scanBraceLine(lines[idx].Text, langPHP))
 	m := testEmptyPHPSigRe.FindStringSubmatch(clean)
 	if m == nil {
 		return ""
@@ -410,7 +469,7 @@ func matchEmptyPHPTest(lines []gitdiff.AddedLine, idx int) string {
 	if tail == "}" {
 		return "empty PHP test method has no assertions or behavior"
 	}
-	if tail == "" && hasOnlyCommentsUntilCloseBrace(lines, idx, false) {
+	if tail == "" && hasOnlyCommentsUntilCloseBrace(lines, idx, langPHP, &lex) {
 		return "empty PHP test method has no assertions or behavior"
 	}
 	return ""

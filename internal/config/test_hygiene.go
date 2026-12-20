@@ -42,29 +42,39 @@ func (c Config) TestHygieneWarnRegressionFiles() int {
 	return DefaultWarnRegressionFiles
 }
 
+func validateTestHygiene(raw *TestHygieneConfig) error {
+	if raw == nil {
+		return nil
+	}
+	if raw.WarnTestFiles != nil && *raw.WarnTestFiles < 0 {
+		return fmt.Errorf("config: test_hygiene.warn_test_files must be a non-negative integer")
+	}
+	if raw.WarnTestToSourceRatio != nil && *raw.WarnTestToSourceRatio < 0 {
+		return fmt.Errorf("config: test_hygiene.warn_test_to_source_ratio must be non-negative")
+	}
+	if raw.WarnRegressionFiles != nil && *raw.WarnRegressionFiles < 0 {
+		return fmt.Errorf("config: test_hygiene.warn_regression_files must be a non-negative integer")
+	}
+	return nil
+}
+
 func applyTestHygiene(cfg *Config, raw *TestHygieneConfig) error {
 	if raw == nil {
 		return nil
 	}
+	if err := validateTestHygiene(raw); err != nil {
+		return err
+	}
 	th := TestHygieneConfig{}
 	if raw.WarnTestFiles != nil {
-		if *raw.WarnTestFiles < 0 {
-			return fmt.Errorf("config: test_hygiene.warn_test_files must be a non-negative integer")
-		}
 		v := *raw.WarnTestFiles
 		th.WarnTestFiles = &v
 	}
 	if raw.WarnTestToSourceRatio != nil {
-		if *raw.WarnTestToSourceRatio < 0 {
-			return fmt.Errorf("config: test_hygiene.warn_test_to_source_ratio must be non-negative")
-		}
 		v := *raw.WarnTestToSourceRatio
 		th.WarnTestToSourceRatio = &v
 	}
 	if raw.WarnRegressionFiles != nil {
-		if *raw.WarnRegressionFiles < 0 {
-			return fmt.Errorf("config: test_hygiene.warn_regression_files must be a non-negative integer")
-		}
 		v := *raw.WarnRegressionFiles
 		th.WarnRegressionFiles = &v
 	}

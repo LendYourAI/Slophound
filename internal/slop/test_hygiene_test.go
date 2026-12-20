@@ -18,12 +18,34 @@ func TestSlopTestSkipReasonsAndFocusedMarkers(t *testing.T) {
 		{Path: "pkg/store_test.go", Line: 1, Text: `t.Skip("requires external redis")`},
 		{Path: "pkg/store_test.go", Line: 2, Text: `t.Skipf("unsupported on %s", runtime.GOOS)`},
 		{Path: "tests/StoreTest.php", Line: 1, Text: `$this->markTestSkipped('requires pdo_pgsql');`},
-		// Non-test fit() calls in ML/math code must not false-positive.
+		// Non-test fit() calls (including with string literals) across stacks must not false-positive.
 		{Path: "src/model.ts", Line: 1, Text: `const trained = model.fit(samples);`},
 		{Path: "src/model.ts", Line: 2, Text: `const res = fit(samples, weights);`},
+		{Path: "src/layout.ts", Line: 1, Text: `export const box = fit("contain", 100, 200);`},
+		{Path: "src/ml.py", Line: 1, Text: `model = fit("linear", x, y)`},
+		{Path: "pkg/img.go", Line: 3, Text: `var _ = fit("cover", 10, 20)`},
+		// Multi-kwarg pytest skip with valid reason must be allowed.
+		{Path: "tests/test_env.py", Line: 4, Text: `@pytest.mark.skip(allow_module_level=True, reason="requires docker")`},
 	}
 	if got := ScanLines(clean); len(got) != 0 {
 		t.Fatalf("expected 0 SLOP-TEST-SKIP findings for justified skips and non-test fit(), got %+v", got)
+	}
+
+	// Regression: second bare skip on same line and pytest skip with non-reason kwargs must be flagged.
+	bypassBad := []gitdiff.AddedLine{
+		{Path: "pkg/store_test.go", Line: 1, Text: `if false { t.Skip("valid reason") }; t.Skip()`},
+		{Path: "tests/StoreTest.php", Line: 1, Text: `$a->markTestSkipped('ok'); $b->markTestSkipped();`},
+		{Path: "tests/test_env.py", Line: 1, Text: `@pytest.mark.skip(allow_module_level=True)`},
+		{Path: "tests/test_env.py", Line: 2, Text: `@pytest.mark.skip(reason="", allow_module_level=True)`},
+	}
+	bypassFindings := ScanLines(bypassBad)
+	if len(bypassFindings) != len(bypassBad) {
+		t.Fatalf("got %d SLOP-TEST-SKIP findings for bypass cases, want %d: %+v", len(bypassFindings), len(bypassBad), bypassFindings)
+	}
+	for i, f := range bypassFindings {
+		if f.RuleID != "SLOP-TEST-SKIP" {
+			t.Fatalf("finding %d = %+v, want SLOP-TEST-SKIP", i, f)
+		}
 	}
 
 	// Ensure string literals containing skip/only markers do not self-trigger.
@@ -61,6 +83,9 @@ func TestSlopTestEmptyMultiStack(t *testing.T) {
 		{Path: "tests/test_auth.py", Line: 2, Text: `def test_multi():`},
 		{Path: "tests/test_auth.py", Line: 3, Text: `    # pending`},
 		{Path: "tests/test_auth.py", Line: 4, Text: `    ...`},
+		// Backtick template/raw strings containing // must not hide empty tests.
+		{Path: "src/url.test.ts", Line: 1, Text: "it(`handles https://example.com`, () => {});"},
+		{Path: "internal/http/route_test.go", Line: 1, Text: "\tt.Run(`GET //path`, func(t *testing.T) {})"},
 		// PHP
 		{Path: "tests/AuthTest.php", Line: 1, Text: `public function testEmpty(): void {}`},
 		{Path: "tests/AuthTest.php", Line: 2, Text: `public function testEmptyMulti(): void {`},
@@ -81,6 +106,8 @@ func TestSlopTestEmptyMultiStack(t *testing.T) {
 		{"crates/core/src/lib.rs", 3},
 		{"tests/test_auth.py", 1},
 		{"tests/test_auth.py", 2},
+		{"src/url.test.ts", 1},
+		{"internal/http/route_test.go", 1},
 		{"tests/AuthTest.php", 1},
 		{"tests/AuthTest.php", 2},
 	}
@@ -115,6 +142,12 @@ func TestSlopTestEmptyCleanSuppressedAndFastMode(t *testing.T) {
 		{Path: "internal/auth/auth_test.go", Line: 1, Text: `func TestReal(t *testing.T) { check(t) }`},
 		{Path: "crates/core/src/lib.rs", Line: 1, Text: `#[test]`},
 		{Path: "crates/core/src/lib.rs", Line: 2, Text: `fn real_test() { assert_eq!(2, 1 + 1); }`},
+		// Pointer deref lines starting with * and code after closing */ must not false-positive.
+		{Path: "internal/auth/ptr_test.go", Line: 1, Text: `func TestSetFlag(t *testing.T) {`},
+		{Path: "internal/auth/ptr_test.go", Line: 2, Text: `	*enabled = true`},
+		{Path: "internal/auth/ptr_test.go", Line: 3, Text: `}`},
+		{Path: "src/after_block.test.ts", Line: 1, Text: `it("checks value", () => { /* setup`},
+		{Path: "src/after_block.test.ts", Line: 2, Text: ` */ expect(1).toBe(1); });`},
 		// Non-test file calling a function named test() must not trigger
 		{Path: "src/regex.ts", Line: 1, Text: `test("abc", () => {});`},
 		// Suppressed empty test
