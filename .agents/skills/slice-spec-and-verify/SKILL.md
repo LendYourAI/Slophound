@@ -23,6 +23,10 @@ Define all six properties per block before coding:
 2. Run the repo test suite; confirm tests fail on assertions, not syntax.
 3. Implement cleanly until green; cover error/boundary branches and never weaken assertions.
 4. Always test high-risk edges: space/`-`/`..` paths, symlinks (`120000`), real `os.Symlink` + parent-symlink + abs-path confinement for file ops, CLI `--flag=val`/`""`/missing-value matrices, submodules (`160000`), renames (`previous_filename`), untrusted PR strings, and `init`/`sync` idempotency.
+5. **Keep test suites lean and current:**
+   - **Extend owning suites:** Add new cases to the owning module's existing test file instead of spawning one-off `*-regressions.test.*` or per-PR test files.
+   - **Update or delete obsolete tests:** When behavior is changed or replaced, rewrite or remove superseded tests—never leave dead assertions or pile redundant tests beside stale ones.
+   - **Test contracts, not churn:** Assert observable behavior and invariants; skip unit tests for trivial wiring, static copy/CSS class regexes, or mock-only tautologies, and never commit skipped/empty test blocks (`SLOP-TEST-SKIP`, `SLOP-TEST-EMPTY`).
 
 ## 3. Pre-PR Gate (`Reality Checker` — Default: `NEEDS WORK`)
 Never skip checks based on intuition. Before removing Draft / requesting review:

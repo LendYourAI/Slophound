@@ -23,4 +23,4 @@ Load this skill when editing `.ts`, `.tsx`, `.js`, `.jsx`, or test suites in a T
 ## 3. Clean Control Flow & Deterministic Tests
 - Keep functions small and early-return oriented. Never write empty `catch {}` blocks (`SLOP-SWALLOW`); either handle, wrap with context, or rethrow.
 - Remove `console.log` / `debugger` statements (`SLOP-DEBUG`) and placeholder stubs (`SLOP-STUB`) before staging.
-- Never disable tests with `.skip`, `.only`, or commented assertions (`SLOP-TEST-SKIP`). Verify both error paths and happy paths in `vitest` / `node --test` / `tsc --noEmit`.
+- Never disable or leave empty tests (`.skip`, `.only`, empty test bodies; `SLOP-TEST-SKIP`, `SLOP-TEST-EMPTY`). Extend the owning module's existing test file instead of spawning one-off `*-regressions.test.*` files, update or delete superseded tests when behavior changes, and verify both error paths and happy paths in `vitest` / `node --test` / `tsc --noEmit`.

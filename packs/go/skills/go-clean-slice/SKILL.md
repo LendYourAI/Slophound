@@ -20,5 +20,5 @@ Load this skill when modifying `.go` packages, CLI commands, HTTP handlers, or d
 
 ## 3. Concurrency & Table-Driven Tests
 - Keep goroutine lifetimes bounded (contexts, waitgroups, closed channels); avoid shared mutable globals.
-- Write table-driven tests (`t.Run`, `t.TempDir()`) covering edge inputs, error paths, and concurrency races (`go vet ./...`, `go test -race -count=1 ./...`).
+- Write table-driven tests (`t.Run`, `t.TempDir()`) in the owning `*_test.go` file covering edge inputs, error paths, and concurrency races (`go vet ./...`, `go test -race -count=1 ./...`); update or delete superseded tests instead of spawning per-PR regression files, and never leave bare `t.Skip` or empty tests (`SLOP-TEST-SKIP`, `SLOP-TEST-EMPTY`).
 - Ensure every file uses LF line endings and zero placeholder `TODO` markers or `fmt.Println` debug prints (`SLOP-DEBUG`).
