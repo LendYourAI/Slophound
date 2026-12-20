@@ -118,7 +118,7 @@ jobs:
 <details>
 <summary><strong>Supported IDEs, Agent Harnesses &amp; Models</strong></summary>
 
-All adapters share the universal `AGENTS.md` contract, `.agents/skills/` playbooks (`shape-plan`, `create-tasks`, `task-board-claim`, `slice-spec-and-verify`, `independent-pr-review`), `.agents/personas/`, and `slophound mcp` stdio JSON-RPC 2.0 tools (`slophound_check`, `slophound_status`, `slophound_doctor`, `slophound_context`, `slophound_review_pack`, `slophound_review_gate`, `slophound_plan_check`, `slophound_plan_preview`, `slophound_explain`, `slophound_audit`).
+All adapters share the universal `AGENTS.md` contract, `.agents/skills/` playbooks (`shape-plan`, `create-tasks`, `task-board-claim`, `slice-spec-and-verify`, `independent-pr-review`, `test-audit`), `.agents/personas/`, and `slophound mcp` stdio JSON-RPC 2.0 tools (`slophound_check`, `slophound_status`, `slophound_doctor`, `slophound_context`, `slophound_review_pack`, `slophound_review_gate`, `slophound_plan_check`, `slophound_plan_preview`, `slophound_explain`, `slophound_audit`).
 
 | Agent / IDE / Runtime | Auto-Generated Adapters &amp; Hooks | Supported Models &amp; Transports |
 |---|---|---|
@@ -144,7 +144,7 @@ Every analyzer is compiled into the standalone Go binary with zero external runt
 
 | Pack | Auto-Detection Triggers | Deterministic Checks |
 |---|---|---|
-| **Universal** (`always on`) | Runs on every diff and audit | `SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, `SLOP-CONFIG-WEAKEN`, `SLOP-DUP-BLOCK`, `SLOP-MEGA-FUNC`, `DEP-LOCKFILE-DRIFT`, `DEP-UNTRUSTED-SOURCE`, path/symlink/rename gates, secret scanning, `no_node`, `custom_rules` |
+| **Universal** (`always on`) | Runs on every diff and audit | `SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-TEST-EMPTY`, `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, `SLOP-CONFIG-WEAKEN`, `SLOP-DUP-BLOCK`, `SLOP-MEGA-FUNC`, `DEP-LOCKFILE-DRIFT`, `DEP-UNTRUSTED-SOURCE`, path/symlink/rename gates, secret scanning, `no_node`, `custom_rules` |
 | **TypeScript / JS** (`typescript`) | `tsconfig.json` or `package.json` | `TS-UNPINNED-DEP`, `TS-PUBLIC-SECRET`, `TS-ANY`, `TS-EVAL`, `TS-DANGEROUS-HTML` |
 | **Python** (`python`) | `pyproject.toml`, `setup.py`, or `requirements.txt` | `PY-SHELL-INJECT`, `PY-UNSAFE-EVAL`, `PY-MUTABLE-DEFAULT`, `PY-WILDCARD-IMPORT`, `PY-FSTRING-SQL` |
 | **Go AST** (`go`) | `go.mod` | `go/parser` + `go/ast` checks: `GO-SQL-SPRINTF`, `GO-PROD-PANIC`, `GO-TODO-CONTEXT`, `GO-DEFAULT-HTTP` |

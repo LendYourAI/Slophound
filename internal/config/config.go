@@ -42,8 +42,9 @@ type Config struct {
 	UIPaths              []string          `json:"ui_paths,omitempty"`
 	RequireUIEvidence    bool              `json:"require_ui_evidence,omitempty"`
 	RequireSHAPins       bool              `json:"require_sha_pins,omitempty"`
-	Review               *ReviewConfig     `json:"review,omitempty"`
-	CustomRules          []CustomRule      `json:"custom_rules,omitempty"`
+	Review               *ReviewConfig      `json:"review,omitempty"`
+	TestHygiene          *TestHygieneConfig `json:"test_hygiene,omitempty"`
+	CustomRules          []CustomRule       `json:"custom_rules,omitempty"`
 	PHPVanilla           *PHPVanillaConfig `json:"php_vanilla,omitempty"`
 }
 
@@ -67,8 +68,9 @@ type rawConfig struct {
 	UIPaths              *[]string         `json:"ui_paths"`
 	RequireUIEvidence    *bool             `json:"require_ui_evidence"`
 	RequireSHAPins       *bool             `json:"require_sha_pins"`
-	Review               *ReviewConfig     `json:"review"`
-	CustomRules          []CustomRule      `json:"custom_rules"`
+	Review               *ReviewConfig      `json:"review"`
+	TestHygiene          *TestHygieneConfig `json:"test_hygiene"`
+	CustomRules          []CustomRule       `json:"custom_rules"`
 	PHPVanilla           *PHPVanillaConfig `json:"php_vanilla"`
 }
 

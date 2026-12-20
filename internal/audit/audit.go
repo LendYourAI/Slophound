@@ -47,10 +47,11 @@ type Summary struct {
 	RawFindingCount  int      `json:"raw_finding_count"`
 	BaselinedCount   int      `json:"baselined_count"`
 	StaleBaseline    int      `json:"stale_baseline,omitempty"`
-	ErrorCount       int      `json:"error_count"`
-	WarningCount     int      `json:"warning_count"`
-	Stacks           []string `json:"stacks,omitempty"`
-	DurationMS       int64    `json:"duration_ms"`
+	ErrorCount       int         `json:"error_count"`
+	WarningCount     int         `json:"warning_count"`
+	Stacks           []string    `json:"stacks,omitempty"`
+	TestHealth       *TestHealth `json:"test_health,omitempty"`
+	DurationMS       int64       `json:"duration_ms"`
 }
 
 // Report is the structured output of `slophound audit`.
@@ -237,6 +238,7 @@ func RunDetailed(opts Options) (*ScanResult, error) {
 			ErrorCount:       errCount,
 			WarningCount:     warnCount,
 			Stacks:           stacks,
+			TestHealth:       computeTestHealth(stats.auditedFiles, cfg),
 			DurationMS:       time.Since(start).Milliseconds(),
 		},
 		Findings: activeFindings,

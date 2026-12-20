@@ -242,3 +242,31 @@ func TestUICLIValidationAndMCPAuditBridge(t *testing.T) {
 		t.Fatalf("unexpected mcpCallAudit report: %+v", rep)
 	}
 }
+
+func TestAuditCLIRendersTestHealthAndAdvisoriesNonBlocking(t *testing.T) {
+	repo := initCLIRepo(t)
+	writeFileCLI(t, repo, "pkg/app.go", "package pkg\n\nfunc Run() int { return 1 }\n")
+	writeFileCLI(t, repo, "pkg/app_regression_1_test.go", "package pkg\n\nimport \"testing\"\n\nfunc TestR1(t *testing.T) { _ = Run() }\n")
+	writeFileCLI(t, repo, "pkg/app_regression_2_test.go", "package pkg\n\nimport \"testing\"\n\nfunc TestR2(t *testing.T) { _ = Run() }\n")
+	writeFileCLI(t, repo, "pkg/app_regression_3_test.go", "package pkg\n\nimport \"testing\"\n\nfunc TestR3(t *testing.T) { _ = Run() }\n")
+	runGitCLI(t, repo, "add", ".")
+	runGitCLI(t, repo, "commit", "-m", "tests", "-q")
+
+	var out, errBuf bytes.Buffer
+	app := NewApp(&out, &errBuf)
+	if code := app.Run([]string{"audit", "--repo-dir", repo}); code != 0 {
+		t.Fatalf("audit with advisories code = %d, want 0 (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+	got := out.String()
+	for _, want := range []string{
+		"PASS | score=100/100",
+		"tests=3 files",
+		"source=1 files",
+		"regression-files=3",
+		"[ADVISORY]",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("audit output missing %q:\n%s", want, got)
+		}
+	}
+}

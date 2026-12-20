@@ -20,4 +20,4 @@ Load this skill when modifying `.py` modules, CLI entrypoints, data access, or `
 ## 3. Error Discipline & Testing
 - Never write empty `except:` or bare `except Exception: pass` blocks (`SLOP-SWALLOW`); catch specific exception classes and propagate or log structured context.
 - Remove `print()`, `breakpoint()`, and `pdb` traces (`SLOP-DEBUG`), plus placeholder `NotImplementedError` / `...` stubs in finished slices (`SLOP-STUB`).
-- Keep `pytest` suites deterministic with `tmp_path`, explicit fixtures, and negative/boundary assertions—never add unconditional `@pytest.mark.skip` without condition & reason (`SLOP-TEST-SKIP`).
+- Keep `pytest` suites deterministic with `tmp_path`, explicit fixtures, and negative/boundary assertions in the owning module's test file—update or delete superseded tests when behavior changes, and never add bare skips or empty test functions (`SLOP-TEST-SKIP`, `SLOP-TEST-EMPTY`).

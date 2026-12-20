@@ -78,5 +78,8 @@ func applyVolumeAndReview(cfg *Config, raw rawConfig) error {
 		}
 		cfg.Review = &rv
 	}
+	if err := applyTestHygiene(cfg, raw.TestHygiene); err != nil {
+		return err
+	}
 	return nil
 }

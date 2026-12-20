@@ -12,7 +12,7 @@
 - `internal/gitdiff/`: Runs `git diff --raw -M -C -z` and `--unified=0`, enforcing path/traversal/symlink/submodule/rename/size/`no_node` rules.
 - `internal/secrets/`: Detects credential tokens, private keys, sensitive filenames, and high-entropy secret literals.
 - `internal/rules/`: Central rule metadata catalog (`rules`, `explain`) covering universal, `slop`, `supply-chain`, `plan`, and language-pack rules with `BadExample`/`GoodExample` guidance and SARIF descriptors.
-- `internal/slop/`: Universal anti-slop and supply-chain scanner (`SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, multi-line `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, `SLOP-CONFIG-WEAKEN`, `SLOP-DUP-BLOCK`, `SLOP-MEGA-FUNC`, `DEP-LOCKFILE-DRIFT`, `DEP-UNTRUSTED-SOURCE`, and declarative `custom_rules`).
+- `internal/slop/`: Universal anti-slop and supply-chain scanner (`SLOP-CONFLICT`, `SLOP-STUB`, `SLOP-SILENCE`, `SLOP-TEST-SKIP`, `SLOP-TEST-EMPTY`, multi-line `SLOP-SWALLOW`, `SLOP-DEBUG`, `SLOP-NARRATION`, `SLOP-CONFIG-WEAKEN`, `SLOP-DUP-BLOCK`, `SLOP-MEGA-FUNC`, `DEP-LOCKFILE-DRIFT`, `DEP-UNTRUSTED-SOURCE`, and declarative `custom_rules`).
 - `internal/audit/`: Full-repository tracked-file scanner (`audit`) computing a deterministic 0-100 health score and `.slophound-baseline.json` SHA256 fingerprint ratchet (`baseline create|check|status`).
 - `internal/packs/`: Registry (`internal/packs/all/`) and 7 Go-native analyzers:
   - `typescript` (`TS-ANY`, `TS-EVAL`, `TS-DANGEROUS-HTML`, `TS-PUBLIC-SECRET`, `TS-UNPINNED-DEP`)

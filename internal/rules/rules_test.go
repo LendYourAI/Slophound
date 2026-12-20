@@ -71,7 +71,7 @@ func TestCatalogCoversAllExistingAndV05RuleIDs(t *testing.T) {
 		"github-pat", "github-token", "aws-access-key", "pem-private-key",
 		"lya-service-token", "slack-token", "provider-api-key", "secret-assignment", "sensitive-file",
 		// universal slop + v0.5
-		"SLOP-CONFLICT", "SLOP-STUB", "SLOP-SILENCE", "SLOP-TEST-SKIP",
+		"SLOP-CONFLICT", "SLOP-STUB", "SLOP-SILENCE", "SLOP-TEST-SKIP", "SLOP-TEST-EMPTY",
 		"SLOP-SWALLOW", "SLOP-DEBUG", "SLOP-NARRATION", "SLOP-CONFIG-WEAKEN",
 		"SLOP-DUP-BLOCK", "SLOP-MEGA-FUNC", "DEP-LOCKFILE-DRIFT", "DEP-UNTRUSTED-SOURCE",
 		// typescript, python, go, rust, sql-migrations, github-actions

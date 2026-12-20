@@ -434,7 +434,7 @@ func buildReviewDossier(in reviewDossierInput) string {
 		if in.gateReport.Status == "REBASE-VERIFY-NEEDED" {
 			fmt.Fprintf(&b, "> **Rebase Verification Pass:** %s. Inspect the incremental delta and any overlapping/sensitive base changes first.\n\n", fenceText(in.gateReport.RebaseReason, "UNTRUSTED_PR_METADATA"))
 		} else {
-			b.WriteString("> **Severity-Gated Delta Audit:** Verify Round-1 `[DEFECT]` fixes, audit `prevHead..head` for regressions, and flag any concrete `SECURITY` or high-impact runtime `BUG`s. Route exploratory untouched-line `TEST-GAP` ideas to tracked `[NIT]`s (`slophound review track-nits`).\n\n")
+			b.WriteString("> **Severity-Gated Delta Audit:** Verify Round-1 `[DEFECT]` fixes, audit `prevHead..head` for regressions, and flag any concrete `SECURITY` or high-impact runtime `BUG`s. Route exploratory untouched-line `TEST-GAP`/`TEST-SLOP` ideas to tracked `[NIT]`s (`slophound review track-nits`).\n\n")
 		}
 		writeFencedSection(&b, "", "UNTRUSTED_PRIOR_REVIEW", extractPriorReviewSummary(prevEntry, roundNum-1))
 

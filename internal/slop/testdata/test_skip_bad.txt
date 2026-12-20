@@ -3,8 +3,18 @@ test.skip("flaky test", () => {});
 describe.skip("auth suite", () => {});
 xit("old behavior", () => {});
 xdescribe("legacy", () => {});
+it.only("focused test", () => {});
+test.only("focused test", () => {});
+describe.only("focused suite", () => {});
+fit("focused jasmine test", () => {});
+fdescribe("focused jasmine suite", () => {});
 @pytest.mark.skip
-@unittest.skip("broken")
-t.Skip("flaky")
+@pytest.mark.skip(reason="")
+@unittest.skip("")
+t.Skip()
+t.Skip("")
+t.SkipNow()
 #[ignore]
-$this->markTestSkipped('todo');
+#[ignore = ""]
+$this->markTestSkipped();
+$this->markTestSkipped('');

@@ -153,38 +153,6 @@ func matchSilence(normPath, text string) string {
 	return ""
 }
 
-func matchTestSkip(normPath, text string) string {
-	// Strip quoted strings so regex/string literals do not self-trigger,
-	// and strip // comments while keeping Rust #[ignore] and lifetimes intact.
-	if strings.HasSuffix(strings.ToLower(normPath), ".rs") {
-		noComment := StripRustSlashComments(text)
-		noStr := StripRustLiterals(noComment)
-		if testSkipRustRe.MatchString(noStr) {
-			return "skipped Rust test (#[ignore])"
-		}
-		return ""
-	}
-	noStr := StripQuotedLiterals(text)
-	noComment := StripSlashSlashComments(noStr)
-	if testSkipJSRe.MatchString(noComment) {
-		return "skipped JS/TS test marker"
-	}
-	if testSkipGoRe.MatchString(noComment) {
-		return "skipped Go test (t.Skip)"
-	}
-	if testSkipRustRe.MatchString(noComment) {
-		return "skipped Rust test (#[ignore])"
-	}
-	if testSkipPHPRe.MatchString(noComment) {
-		return "skipped PHP test (->markTestSkipped)"
-	}
-	noPyComment := StripHashComments(noStr)
-	if testSkipPyRe.MatchString(noPyComment) {
-		return "skipped Python test decorator"
-	}
-	return ""
-}
-
 func matchSwallow(lines []gitdiff.AddedLine, idx int) string {
 	cur := lines[idx]
 	noStr := StripQuotedLiterals(cur.Text)

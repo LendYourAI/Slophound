@@ -19,5 +19,5 @@ Load this skill when editing Rust crates (`Cargo.toml`, `src/**/*.rs`, `tests/**
 
 ## 3. Scope, Clippy & Testing
 - Keep lifetime annotations (`'a`, `'static`) minimal and idiomatic; prefer borrowing slices (`&[T]`, `&str`) over unnecessary `.clone()` allocations.
-- Keep unit tests inside `#[cfg(test)] mod tests { ... }` or `tests/` integration binaries, without skipped `#[ignore]` tests (`SLOP-TEST-SKIP`).
+- Keep unit tests inside `#[cfg(test)] mod tests { ... }` or owning `tests/` modules without bare `#[ignore]` or empty tests (`SLOP-TEST-SKIP`, `SLOP-TEST-EMPTY`); extend existing suites and remove superseded tests instead of spawning per-PR regression files.
 - Verify every slice with `cargo clippy --all-targets -- -D warnings` and `cargo test`.
