@@ -28,7 +28,7 @@
 - `internal/mcp/`: Zero-dependency line-delimited JSON-RPC 2.0 stdio server (`slophound mcp`) with strict workspace path confinement (`ConfineDir` and `ConfineFile`), exposing `slophound_check`, `slophound_status`, `slophound_doctor`, `slophound_context`, `slophound_review_pack`, `slophound_review_gate`, `slophound_plan_check`, `slophound_plan_preview`, `slophound_explain`, and `slophound_audit`.
 - `internal/webui/`: Embedded, read-only local HTTP dashboard (`slophound ui`) bound strictly to `127.0.0.1` with strict CSP headers showing audit scores, baselines, board leases, git worktrees, and rule catalogs.
 - `internal/syncer/`: Symlink-confined target-repo scaffolding and skill/persona synchronization (`slophound init`, `slophound sync`, `slophound deinit`).
-- `internal/upgrade/`: Explicit `slophound update` / `slophound upgrade` (`self-update`) client using 10s-timeout `net/http`, `--pre`/`--prerelease` channel selection, pre-extraction SHA256 verification against `checksums.txt`, traversal/symlink-rejecting archive extraction, atomic binary swap (Windows `.exe.old`), and `slophound uninstall`.
+- `internal/upgrade/`: Explicit `slophound update` / `slophound upgrade` (`self-update`) client using streaming `net/http` with transport + stall timeouts and live download progress bars (no flat total timeout), `--pre`/`--prerelease` channel selection, pre-extraction SHA256 verification against `checksums.txt`, traversal/symlink-rejecting archive extraction, atomic binary swap (Windows `.exe.old`), and `slophound uninstall`.
 
 ## Verification
 
