@@ -22,6 +22,7 @@ const (
 	progressBarWidth             = 24
 	progressRefreshInterval      = 80 * time.Millisecond
 	downloadChunkBytes           = 32 * 1024
+	maxInitialDownloadAlloc      = 4 * 1024 * 1024
 )
 
 // newDefaultHTTPClient constructs an *http.Client with transport-level connection and
@@ -118,8 +119,8 @@ func httpGetWithProgress(client *http.Client, url string, cfg downloadOptions) (
 	}
 
 	var buf bytes.Buffer
-	if resp.ContentLength > 0 && (cfg.limit <= 0 || resp.ContentLength <= cfg.limit) {
-		buf.Grow(int(resp.ContentLength))
+	if prealloc := initialDownloadPrealloc(resp.ContentLength, cfg.limit); prealloc > 0 {
+		buf.Grow(prealloc)
 	}
 
 	chunk := make([]byte, downloadChunkBytes)
@@ -161,14 +162,15 @@ func httpGetWithProgress(client *http.Client, url string, cfg downloadOptions) (
 }
 
 type progressRenderer struct {
-	w          io.Writer
-	label      string
-	total      int64
-	tty        bool
-	startedAt  time.Time
-	lastRender time.Time
-	frame      int
-	dirtyTTY   bool
+	w           io.Writer
+	label       string
+	total       int64
+	tty         bool
+	startedAt   time.Time
+	lastRender  time.Time
+	frame       int
+	dirtyTTY    bool
+	maxTTYWidth int
 }
 
 func newProgressRenderer(w io.Writer, label string, total int64, tty bool) *progressRenderer {
@@ -222,24 +224,32 @@ func (p *progressRenderer) abort() {
 
 func (p *progressRenderer) renderTTY(done int64, final bool) {
 	speed := formatSpeed(done, time.Since(p.startedAt))
-	var line string
+	var content string
 	if p.total > 0 {
 		pct := int((done * 100) / p.total)
 		if final || pct > 100 {
 			pct = 100
 		}
 		bar := formatProgressBar(done, p.total, progressBarWidth)
-		line = fmt.Sprintf("\rDownloading %s [%s] %3d%%  %s/%s  %s/s   ",
+		content = fmt.Sprintf("Downloading %s [%s] %3d%%  %s/%s  %s/s",
 			p.label, bar, pct, formatByteSize(done), formatByteSize(p.total), speed)
 	} else if final {
-		line = fmt.Sprintf("\rDownloaded %s (%s, %s/s)                    ",
+		content = fmt.Sprintf("Downloaded %s (%s, %s/s)",
 			p.label, formatByteSize(done), speed)
 	} else {
 		bar := formatIndeterminateBar(p.frame, progressBarWidth)
 		p.frame++
-		line = fmt.Sprintf("\rDownloading %s [%s]  %s  %s/s   ",
+		content = fmt.Sprintf("Downloading %s [%s]  %s  %s/s",
 			p.label, bar, formatByteSize(done), speed)
 	}
+	if len(content) > p.maxTTYWidth {
+		p.maxTTYWidth = len(content)
+	}
+	pad := ""
+	if len(content) < p.maxTTYWidth {
+		pad = strings.Repeat(" ", p.maxTTYWidth-len(content))
+	}
+	line := "\r" + content + pad
 	if final {
 		line += "\n"
 		p.dirtyTTY = false
@@ -247,6 +257,20 @@ func (p *progressRenderer) renderTTY(done int64, final bool) {
 		p.dirtyTTY = true
 	}
 	_, _ = io.WriteString(p.w, line)
+}
+
+func initialDownloadPrealloc(contentLength, limit int64) int {
+	if contentLength <= 0 {
+		return 0
+	}
+	n := contentLength
+	if limit > 0 && n > limit {
+		n = limit
+	}
+	if n > maxInitialDownloadAlloc {
+		n = maxInitialDownloadAlloc
+	}
+	return int(n)
 }
 
 func formatProgressBar(done, total int64, width int) string {

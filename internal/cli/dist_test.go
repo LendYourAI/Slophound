@@ -232,6 +232,12 @@ func TestInstallersSafetyInvariants(t *testing.T) {
 	if !strings.Contains(installSH, `cd -- "$SLOPHOUND_INSTALL_DIR" && pwd`) {
 		t.Errorf("install.sh must resolve SLOPHOUND_INSTALL_DIR to an absolute path before setting GOBIN")
 	}
+	if strings.Contains(installSH, `-- "$src_url" -o`) {
+		t.Errorf("install.sh must place curl -o \"$dest_path\" before -- \"$src_url\" so curl parses -o as an option")
+	}
+	if !strings.Contains(installSH, `-o "$dest_path" -- "$src_url"`) {
+		t.Errorf("install.sh missing curl -o \"$dest_path\" -- \"$src_url\" argument order")
+	}
 	for _, required := range []string{
 		"SLOPHOUND_VERSION",
 		"SLOPHOUND_INSTALL_DIR",

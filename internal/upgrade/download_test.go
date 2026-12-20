@@ -229,4 +229,26 @@ func TestFormatProgressBarAndByteSize(t *testing.T) {
 	if got := formatByteSize(5 * 1024 * 1024); got != "5.0 MiB" {
 		t.Fatalf("formatByteSize(5MiB) = %q", got)
 	}
+	if got := initialDownloadPrealloc(1<<30, 0); got != maxInitialDownloadAlloc {
+		t.Fatalf("initialDownloadPrealloc(1GiB, 0) = %d, want %d", got, maxInitialDownloadAlloc)
+	}
+	if got := initialDownloadPrealloc(1024, 512); got != 512 {
+		t.Fatalf("initialDownloadPrealloc(1024, 512) = %d, want 512", got)
+	}
+	if got := initialDownloadPrealloc(-1, 1024); got != 0 {
+		t.Fatalf("initialDownloadPrealloc(-1, 1024) = %d, want 0", got)
+	}
+
+	// Verify unknown-length final TTY line pads to at least the widest prior frame.
+	var buf bytes.Buffer
+	pr := newProgressRenderer(&buf, "slophound_0.7.0_linux_amd64.tar.gz", -1, true)
+	pr.renderTTY(1024*1024, false)
+	pr.renderTTY(1024*1024, true)
+	frames := strings.Split(strings.TrimPrefix(strings.TrimSuffix(buf.String(), "\n"), "\r"), "\r")
+	if len(frames) != 2 {
+		t.Fatalf("expected 2 TTY frames, got %d (%q)", len(frames), buf.String())
+	}
+	if len(frames[1]) < len(frames[0]) {
+		t.Fatalf("final TTY frame shorter than prior frame (%d < %d): %q vs %q", len(frames[1]), len(frames[0]), frames[1], frames[0])
+	}
 }

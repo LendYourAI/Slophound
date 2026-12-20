@@ -32,20 +32,20 @@ type Options struct {
 	TargetVersion     string
 	IncludePrerelease bool
 	CheckOnly         bool
-	Sync            bool
-	RepoDir         string
-	GOOS            string
-	GOARCH          string
-	ExecPath        string
-	HTTPClient      *http.Client
-	StallTimeout    time.Duration
-	ForceProgressTTY bool
-	APIBaseURL      string
-	DownloadBaseURL string
-	Repo            string
-	Stdout          io.Writer
-	Stderr          io.Writer
-	RunSync         func(repoDir string, updated bool, execPath string) int
+	Sync              bool
+	RepoDir           string
+	GOOS              string
+	GOARCH            string
+	ExecPath          string
+	HTTPClient        *http.Client
+	StallTimeout      time.Duration
+	ForceProgressTTY  bool
+	APIBaseURL        string
+	DownloadBaseURL   string
+	Repo              string
+	Stdout            io.Writer
+	Stderr            io.Writer
+	RunSync           func(repoDir string, updated bool, execPath string) int
 }
 
 // Result summarizes the outcome of Run.

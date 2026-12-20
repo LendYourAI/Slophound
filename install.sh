@@ -146,9 +146,9 @@ download_file() {
   show_progress="${3:-0}"
   if command -v curl >/dev/null 2>&1; then
     if [ "$show_progress" -eq 1 ] && [ -t 2 ]; then
-      curl -fSL --progress-bar --connect-timeout 15 --speed-time 30 --speed-limit 1 --proto '=https' --tlsv1.2 -- "$src_url" -o "$dest_path"
+      curl -fSL --progress-bar --connect-timeout 15 --speed-time 30 --speed-limit 1 --proto '=https' --tlsv1.2 -o "$dest_path" -- "$src_url"
     else
-      curl -fsSL --connect-timeout 15 --speed-time 30 --speed-limit 1 --proto '=https' --tlsv1.2 -- "$src_url" -o "$dest_path"
+      curl -fsSL --connect-timeout 15 --speed-time 30 --speed-limit 1 --proto '=https' --tlsv1.2 -o "$dest_path" -- "$src_url"
     fi
   elif command -v wget >/dev/null 2>&1; then
     if [ "$show_progress" -eq 1 ] && [ -t 2 ]; then
