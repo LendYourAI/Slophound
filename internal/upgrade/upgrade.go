@@ -21,7 +21,6 @@ const (
 	defaultRepo            = "LendYourAI/slophound"
 	defaultAPIBaseURL      = "https://api.github.com"
 	defaultDownloadBaseURL = "https://github.com"
-	defaultHTTPTimeout     = 10 * time.Second
 	maxMetadataBytes       = 1024 * 1024
 )
 
@@ -39,6 +38,8 @@ type Options struct {
 	GOARCH          string
 	ExecPath        string
 	HTTPClient      *http.Client
+	StallTimeout    time.Duration
+	ForceProgressTTY bool
 	APIBaseURL      string
 	DownloadBaseURL string
 	Repo            string
@@ -152,7 +153,7 @@ func Run(opts Options) (Result, error) {
 	baseDL := strings.TrimRight(opts.DownloadBaseURL, "/")
 	dlPrefix := fmt.Sprintf("%s/%s/releases/download/%s", baseDL, opts.Repo, tag)
 
-	checksumsData, err := httpGetBytes(opts.HTTPClient, dlPrefix+"/checksums.txt", "", maxMetadataBytes)
+	checksumsData, err := httpGetBytes(opts.HTTPClient, dlPrefix+"/checksums.txt", "", maxMetadataBytes, opts.StallTimeout)
 	if err != nil {
 		return Result{}, fmt.Errorf("fetch checksums.txt: %w", err)
 	}
@@ -161,7 +162,13 @@ func Run(opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	archiveData, err := httpGetBytes(opts.HTTPClient, dlPrefix+"/"+assetName, "", maxBinaryBytes)
+	archiveData, err := httpGetWithProgress(opts.HTTPClient, dlPrefix+"/"+assetName, downloadOptions{
+		limit:        maxBinaryBytes,
+		stallTimeout: opts.StallTimeout,
+		progressOut:  opts.Stderr,
+		label:        assetName,
+		forceTTY:     opts.ForceProgressTTY,
+	})
 	if err != nil {
 		return Result{}, fmt.Errorf("download %s: %w", assetName, err)
 	}
@@ -209,7 +216,10 @@ func withDefaults(opts Options) Options {
 		opts.GOARCH = runtime.GOARCH
 	}
 	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{Timeout: defaultHTTPTimeout}
+		opts.HTTPClient = newDefaultHTTPClient()
+	}
+	if opts.StallTimeout <= 0 {
+		opts.StallTimeout = defaultStallTimeout
 	}
 	if strings.TrimSpace(opts.APIBaseURL) == "" {
 		opts.APIBaseURL = defaultAPIBaseURL
@@ -242,11 +252,11 @@ func resolveReleaseTag(opts Options) (tag string, cleanVer string, pinned bool, 
 
 	baseAPI := strings.TrimRight(opts.APIBaseURL, "/")
 	if opts.IncludePrerelease {
-		return resolvePrereleaseTag(opts.HTTPClient, baseAPI, opts.Repo)
+		return resolvePrereleaseTag(opts.HTTPClient, baseAPI, opts.Repo, opts.StallTimeout)
 	}
 
 	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", baseAPI, opts.Repo)
-	raw, err := httpGetBytes(opts.HTTPClient, apiURL, "application/vnd.github+json", maxMetadataBytes)
+	raw, err := httpGetBytes(opts.HTTPClient, apiURL, "application/vnd.github+json", maxMetadataBytes, opts.StallTimeout)
 	if err != nil {
 		return "", "", false, fmt.Errorf("query latest release: %w", err)
 	}
@@ -267,9 +277,9 @@ func resolveReleaseTag(opts Options) (tag string, cleanVer string, pinned bool, 
 	return payload.TagName, clean, false, nil
 }
 
-func resolvePrereleaseTag(client *http.Client, baseAPI, repo string) (tag string, cleanVer string, pinned bool, err error) {
+func resolvePrereleaseTag(client *http.Client, baseAPI, repo string, stallTimeout time.Duration) (tag string, cleanVer string, pinned bool, err error) {
 	apiURL := fmt.Sprintf("%s/repos/%s/releases?per_page=20", baseAPI, repo)
-	raw, err := httpGetBytes(client, apiURL, "application/vnd.github+json", maxMetadataBytes)
+	raw, err := httpGetBytes(client, apiURL, "application/vnd.github+json", maxMetadataBytes, stallTimeout)
 	if err != nil {
 		return "", "", false, fmt.Errorf("query releases: %w", err)
 	}
@@ -355,27 +365,6 @@ func resolveExecPath(explicit string) (string, error) {
 		p = resolved
 	}
 	return p, nil
-}
-
-func httpGetBytes(client *http.Client, url, accept string, limit int64) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "slophound-upgrade")
-	if accept != "" {
-		req.Header.Set("Accept", accept)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
-	}
-	return readBounded(resp.Body, limit)
 }
 
 func swapBinaryAtomic(targetPath string, binBytes []byte, goos string) error {

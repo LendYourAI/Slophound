@@ -143,10 +143,19 @@ esac
 download_file() {
   src_url="$1"
   dest_path="$2"
+  show_progress="${3:-0}"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --proto '=https' --tlsv1.2 -- "$src_url" -o "$dest_path"
+    if [ "$show_progress" -eq 1 ] && [ -t 2 ]; then
+      curl -fSL --progress-bar --connect-timeout 15 --speed-time 30 --speed-limit 1 --proto '=https' --tlsv1.2 -- "$src_url" -o "$dest_path"
+    else
+      curl -fsSL --connect-timeout 15 --speed-time 30 --speed-limit 1 --proto '=https' --tlsv1.2 -- "$src_url" -o "$dest_path"
+    fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -q --https-only --output-document="$dest_path" -- "$src_url"
+    if [ "$show_progress" -eq 1 ] && [ -t 2 ]; then
+      wget --https-only --connect-timeout=15 --read-timeout=30 --progress=bar:force --output-document="$dest_path" -- "$src_url"
+    else
+      wget -q --https-only --connect-timeout=15 --read-timeout=30 --output-document="$dest_path" -- "$src_url"
+    fi
   else
     printf 'install.sh: curl or wget is required to download release artifacts.\n' >&2
     return 127
@@ -224,7 +233,7 @@ if [ -z "$asset_name" ] || ! printf '%s' "$expected_sha" | grep -Eq '^[0-9a-f]{6
 fi
 
 archive_path="${tmp_dir}/${asset_name}"
-if ! download_file "${base_url}/${asset_name}" "$archive_path"; then
+if ! download_file "${base_url}/${asset_name}" "$archive_path" 1; then
   printf 'install.sh: failed to download %s/%s\n' "$base_url" "$asset_name" >&2
   fallback_go_install
   exit 0
